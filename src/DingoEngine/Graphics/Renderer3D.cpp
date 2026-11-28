@@ -2298,7 +2298,7 @@ namespace Dingo
 			twin->SetMetallic(source->GetMetallic());
 			twin->SetOcclusion(source->GetOcclusion());
 			twin->SetNormalScale(source->GetNormalScale());
-				twin->SetFlatNormals(source->GetFlatNormals());
+			twin->SetFlatNormals(source->GetFlatNormals());
 		}
 		else
 		{
