@@ -36,6 +36,10 @@ Material* steel = renderer.CreatePbrMaterial(PbrMaterialParams()
 | `Occlusion` | R. |
 | `Emissive` | sRGB-encoded RGBA8; multiplies `Emissive`. |
 
+`FlatNormals` shades each triangle with its face normal (from the screen-space derivatives of the world
+position) instead of the interpolated vertex normals, for hard-edged low-poly meshes that share
+vertices. A normal map still perturbs the face normal; instancing and shadow passes are unaffected.
+
 `SurfaceOverride::Metallic` overrides a mesh's metallic factor on a PBR material.
 `Renderer3D::Statistics::PbrDraws` counts PBR draws.
 
