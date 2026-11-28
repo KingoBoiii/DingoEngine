@@ -103,6 +103,7 @@ namespace Dingo
 		void RunChecks();
 		void CheckUniform();
 		void CheckEnvironmentAmbient();
+		void CheckFailedDispatchClear();
 		void CheckHeightFalloff();
 		void CheckPhase();
 		void CheckShafts();
