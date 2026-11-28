@@ -468,6 +468,7 @@ namespace Dingo
 			[this] { CheckNormalMap(); },
 			[this] { CheckImport(); },
 			[this] { CheckSceneSkinned(); },
+			[this] { CheckFlatNormals(); },
 		};
 	}
 
@@ -615,6 +616,61 @@ namespace Dingo
 			const glm::vec3 read = CellCentre(images[0], 0, 0);
 			Check(LargestDelta(read, expected) <= k_Tolerance,
 				std::format("PBR 1: with an ambient light, an emissive colour and a tinted mesh colour the centre texel matches the CPU evaluation (read {}, expected {})", Rgb(read), Rgb(expected)));
+		});
+	}
+
+	void PbrMaterialTest::CheckFlatNormals()
+	{
+		const glm::vec3 tilted = glm::normalize(glm::vec3(0.8f, 0.0f, 0.6f));
+		const std::vector<MeshVertex> vertices = {
+			{ { -0.5f, -0.5f, 0.0f }, tilted, { 0.0f, 0.0f } },
+			{ {  0.5f, -0.5f, 0.0f }, tilted, { 1.0f, 0.0f } },
+			{ {  0.5f,  0.5f, 0.0f }, tilted, { 1.0f, 1.0f } },
+			{ { -0.5f,  0.5f, 0.0f }, tilted, { 0.0f, 1.0f } },
+		};
+		Mesh* quad = Mesh::Create(vertices, { 0, 1, 2, 2, 3, 0 });
+		m_Meshes.push_back(quad);
+
+		const glm::vec3 base{ 0.9f, 0.5f, 0.2f };
+		const glm::vec3 lightColor{ 1.0f, 0.9f, 0.8f };
+		constexpr float intensity = 0.6f;
+		Material* smooth = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_Smooth").SetCullMode(CullMode::None))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetRoughness(0.5f));
+		Material* flat = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_Flat").SetCullMode(CullMode::None))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetRoughness(0.5f)
+			.SetFlatNormals(true));
+
+		Framebuffer* targets[2] = { CreateTarget(k_CellPixels, k_CellPixels), CreateTarget(k_CellPixels, k_CellPixels) };
+		Material* materials[2] = { smooth, flat };
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			Render(targets[i], ViewProjection(1, 1), k_Black, [&](Renderer3D& renderer)
+			{
+				LightFromCamera(renderer, lightColor, intensity, glm::vec3(0.0f));
+				renderer.SubmitMesh(quad, glm::mat4(1.0f), glm::vec4(1.0f), materials[i]);
+			});
+		}
+
+		ReadAll({ targets[0], targets[1] }, [=, this](const std::vector<TexturePixels>& images)
+		{
+			Surface surface;
+			surface.Base = base;
+			surface.Roughness = 0.5f;
+			surface.Light = lightColor * intensity;
+			const glm::vec3 expectedSmooth = Reference(surface, tilted);
+			const glm::vec3 expectedFlat = Reference(surface);
+			const glm::vec3 readSmooth = CellCentre(images[0], 0, 0);
+			const glm::vec3 readFlat = CellCentre(images[1], 0, 0);
+			Check(LargestDelta(readSmooth, expectedSmooth) <= k_Tolerance,
+				std::format("PBR 12: without FlatNormals a quad whose vertex normals are tilted is shaded with them (read {}, expected {})", Rgb(readSmooth), Rgb(expectedSmooth)));
+			Check(LargestDelta(readFlat, expectedFlat) <= k_Tolerance,
+				std::format("PBR 12: with FlatNormals the same quad is shaded with its face normal, +z (read {}, expected {})", Rgb(readFlat), Rgb(expectedFlat)));
+			Check(LargestDelta(expectedSmooth, expectedFlat) > 8.0f / 255.0f,
+				"PBR 12: the tilted vertex normals and the face normal give visibly different pictures");
 		});
 	}
 

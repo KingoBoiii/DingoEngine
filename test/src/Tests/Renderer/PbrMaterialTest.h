@@ -37,7 +37,9 @@ namespace Dingo
 	//     file without the flag has no PBR shader and one mip;
 	// 11. a Scene entity with a SkinnedMeshRendererComponent whose Material is null draws a PBR-imported
 	//     Fox through the PBR path (Scene::RenderEntities3D), and the Fox imported without the flag
-	//     through none.
+	//     through none;
+	// 12. a quad whose vertex normals are tilted away from its face is shaded with them by default and
+	//     with its face normal (+z) under PbrMaterialParams::FlatNormals, as the CPU evaluation says.
 	// Check 1 also renders the roughness-0.1 column under a light dim enough that its peak does not clip.
 	class PbrMaterialTest : public GraphicsTest
 	{
@@ -76,6 +78,7 @@ namespace Dingo
 		void CheckNormalMap();
 		void CheckImport();
 		void CheckSceneSkinned();
+		void CheckFlatNormals();
 
 	private:
 		TestChecks m_Checks;
