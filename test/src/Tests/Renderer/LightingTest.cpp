@@ -680,6 +680,8 @@ namespace Dingo
 			const float band = fade->empty() ? 0.5f : std::strtof(std::string(*fade).c_str(), nullptr);
 			m_BudgetFade = band > 0.0f ? band : 0.5f;
 		}
+		if (auto ground = args.Get("ground"))
+			m_GroundCore = ground->empty() ? 2.0f : std::strtof(std::string(*ground).c_str(), nullptr);
 		if (auto specular = args.Get("specular"))
 			m_Specular = *specular != "off";
 
@@ -872,6 +874,15 @@ namespace Dingo
 			}
 		}
 
+		if (m_GroundCore >= 0.0f)
+		{
+			for (PointLight& light : lighting.PointLights)
+			{
+				light.FalloffMode = LightFalloffMode::GroundPlane;
+				light.CoreRadius = m_GroundCore;
+			}
+		}
+
 		return lighting;
 	}
 
@@ -902,6 +913,9 @@ namespace Dingo
 	void LightingTest::DrawScene(Renderer3D& renderer) const
 	{
 		renderer.DrawBox(BoxTransform({ 0.0f, -0.1f, 0.0f }, { 20.0f, 0.2f, 12.0f }), k_FloorColor);
+
+		if (m_GroundCore >= 0.0f)
+			renderer.DrawBox(BoxTransform({ 0.0f, 2.0f, -6.0f }, { 20.0f, 4.0f, 0.2f }), k_FloorColor);
 
 		for (float x : k_PillarXs)
 		{
@@ -1003,6 +1017,8 @@ namespace Dingo
 			Entity entity = m_LightEntities[next++];
 			entity.GetComponent<Transform3DComponent>().Position = light.Position;
 			entity.GetComponent<PointLightComponent>() = PointLightComponent(light.Color, light.Intensity, light.Range);
+			entity.GetComponent<PointLightComponent>().FalloffMode = light.FalloffMode;
+			entity.GetComponent<PointLightComponent>().CoreRadius = light.CoreRadius;
 		}
 		for (const SpotLight& light : lighting.SpotLights)
 		{
