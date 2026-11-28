@@ -209,8 +209,8 @@ void main()
 		if (!(distanceSquared < rangeSquared))
 			continue;
 
+		float falloff = DE_LocalLightFalloff(light, toLight, distanceSquared);
 		toLight *= inversesqrt(max(distanceSquared, 1e-8));
-		float falloff = 1.0 - distanceSquared / rangeSquared;
 		float cone = clamp(dot(-toLight, light.SpotDirection.xyz) * light.Color.w + light.SpotDirection.w, 0.0, 1.0);
 		float shadow = 1.0;
 		if (ShadowCounts.w > 0 && dot(normal, toLight) > 0.0 && cone > 0.0)

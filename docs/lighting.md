@@ -28,6 +28,8 @@ stays off until a material asks for it.
 | `Intensity` | 1.0 (`AmbientLightComponent`: 0.1) | Brightness. For point and spot lights, the brightness at the light. |
 | `Direction` | (-0.4, -1, -0.35) for directional | The way the light travels. |
 | `Range` | 10 | Point and spot only, in world units. The light reaches exactly zero here. |
+| `FalloffMode` | `Spherical` | Point only. `GroundPlane` measures the falloff by the horizontal distance `\|(x, z)\|` to the light, so a wall and the floor at its foot get the same pool; the light is still zero past `Range` in 3D. |
+| `CoreRadius` | 0 | Point, `GroundPlane` only. Horizontal distance in world units that stays at full intensity before the soft tail to `Range`. |
 | `InnerConeAngle`, `OuterConeAngle` | 20, 30 | Spot only, degrees from the cone's axis. |
 | `Enabled` | true | Point and spot components only. |
 
@@ -489,7 +491,7 @@ appended after them, so a shader that declares only those three keeps compiling 
 | 112 | `vec4 AmbientColor` | rgb = colour × intensity, all ambient summed. |
 | 128 | `ivec4 LightCounts` | x = directional lights, y = point and spot lights in use. |
 | 144 | `DirectionalLight DirectionalLights[4]` | 32 bytes each: `vec4 Direction` (xyz, not normalised), `vec4 Color` (rgb × intensity). |
-| 272 | `LocalLight LocalLights[32]` | 48 bytes each: `vec4 PositionRange` (xyz, w = range), `vec4 Color` (rgb × intensity, w = cone scale), `vec4 SpotDirection` (xyz normalised, w = cone offset). |
+| 272 | `LocalLight LocalLights[32]` | 48 bytes each: `vec4 PositionRange` (xyz, w = range), `vec4 Color` (rgb × intensity, w = cone scale), `vec4 SpotDirection` (xyz normalised, w = cone offset; a `GroundPlane` point light has y = -2 - `CoreRadius` instead). |
 | 1808 | `vec4 FogColor` | rgb = the fog's colour, a = its `MaxOpacity`. |
 | 1824 | `vec4 FogParams` | x = `Start`, y = `End`, z = `Density`, w = the `FogMode` (0 none, 1 linear, 2 exponential, 3 exponential squared). |
 | 1840 | `vec4 EnvironmentParams` | x = 1 when image-based lighting is on, y = `Intensity` × `LightingIntensity`, z and w = cos and sin of −`Rotation`. |
@@ -503,7 +505,10 @@ implementation. Either stage may declare binding 0 (the lit shader's vertex stag
 `ViewProjection`). Loop to `LightCounts`, never to the array size: entries past the counts hold
 stale data. The cone factor is `saturate(dot(-toLight, SpotDirection.xyz) * Color.w +
 SpotDirection.w)`, squared; for a point light `Color.w` is 0 and `SpotDirection.w` is 1, so it is
-always 1.
+always 1. The falloff is `1 - d^2 / Range^2`, squared, for a spherical light. For a `GroundPlane`
+point light `SpotDirection.y` is below -1.5; call `DE_LocalLightFalloff(light, toLight,
+distanceSquared)` from `Renderer3DCamera.glsl` to get the falloff term for either kind. A custom
+shader with its own falloff formula keeps the spherical falloff.
 
 The prefix carries **only the first directional light**, and no point or spot light. In a scene
 with no directional light it still carries the default light's direction, so a shader using the old
