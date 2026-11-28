@@ -294,7 +294,7 @@ namespace Dingo
 
 		const uint64_t byteCount = layerBytes * layerCount;
 		std::vector<uint8_t> copy(data, data + byteCount);
-		Renderer::RunAfterFrame([texture = m_Handle, copy = std::move(copy), mip, firstLayer, layerCount, layerBytes, rowPitch, depthPitch]()
+		Renderer::RunAfterFrame([texture = m_Handle, copy = std::move(copy), mip, firstLayer, layerCount, layerBytes, rowPitch, depthPitch, uploadNow]()
 		{
 			uploadNow(texture, copy.data(), mip, firstLayer, layerCount, layerBytes, rowPitch, depthPitch);
 		});
