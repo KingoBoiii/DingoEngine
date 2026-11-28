@@ -297,7 +297,8 @@ namespace Dingo
 		m_Renderer->Clear(k_Clear);
 		if (submit)
 			submit(*m_Renderer);
-		m_Renderer->SetEnvironment(sky);
+		if (sky.Environment || !submit)
+			m_Renderer->SetEnvironment(sky);
 		m_Renderer->EndScene();
 		Renderer::SetRenderTarget(previous);
 		return m_Renderer->GetStatistics();
@@ -359,6 +360,167 @@ namespace Dingo
 		CheckDiscIsolation();
 		CheckTint();
 		CheckNight();
+		CheckMoon();
+		CheckStars();
+	}
+
+	void ProceduralSkyTest::CheckMoon()
+	{
+		Environment* night = MakeEnvironment("ProceduralSkyTest moon sky", MakeSky(-30.0f, 0.0f), 32);
+		if (!night)
+		{
+			Check(false, "Procedural Sky 14: the moon environment is created");
+			return;
+		}
+
+		SceneEnvironment sky;
+		sky.Environment = night;
+		sky.FollowSun = false;
+		sky.TintSun = false;
+		sky.Lighting = false;
+		const glm::mat4 up = ShotMatrix(ToSun(20.0f, 0.0f));
+		const glm::mat4 down = ShotMatrix(ToSun(-10.0f, 0.0f));
+
+		auto moonAt = [](float elevation, float phase)
+		{
+			SkyMoon moon;
+			moon.Direction = Travel(elevation, 0.0f);
+			moon.Phase = phase;
+			moon.DiscRadius = 6.0f;
+			return moon;
+		};
+
+		Framebuffer* none = NewTarget("ProceduralSkyTest moon none");
+		Framebuffer* full = NewTarget("ProceduralSkyTest moon full");
+		Framebuffer* fresh = NewTarget("ProceduralSkyTest moon new");
+		Framebuffer* belowNone = NewTarget("ProceduralSkyTest moon below none");
+		Framebuffer* below = NewTarget("ProceduralSkyTest moon below");
+		RenderShot(none, up, sky);
+		sky.Moon = moonAt(20.0f, 0.5f);
+		RenderShot(full, up, sky);
+		sky.Moon = moonAt(20.0f, 0.0f);
+		RenderShot(fresh, up, sky);
+		sky.Moon.reset();
+		RenderShot(belowNone, down, sky);
+		sky.Moon = moonAt(-10.0f, 0.5f);
+		RenderShot(below, down, sky);
+		sky.Moon.reset();
+
+		Framebuffer* lit = NewTarget("ProceduralSkyTest moonlit sphere");
+		Framebuffer* unlit = NewTarget("ProceduralSkyTest moonless sphere");
+		const glm::mat4 front = ShotMatrix(glm::vec3(0.0f, 0.0f, -1.0f));
+		auto scene = [this](float moonIntensity)
+		{
+			return [this, moonIntensity](Renderer3D& renderer)
+			{
+				Scene world("Procedural Sky Moon");
+				Entity sphere = world.CreateEntity("Sphere");
+				sphere.AddComponent<Transform3DComponent>(Transform3DComponent(glm::vec3(0.0f, 0.0f, -4.0f), glm::vec3(3.0f)));
+				sphere.AddComponent<MeshRendererComponent>(MeshRendererComponent(renderer.GetSphereMesh())).Material = m_Diffuse;
+				DayNightCycleComponent& cycle = world.CreateEntity("Clock").AddComponent<DayNightCycleComponent>();
+				cycle.TimeOfDay = 0.0f;
+				cycle.MoonIntensity = moonIntensity;
+				world.SubmitLights(renderer);
+				world.RenderEntities3D(renderer);
+			};
+		};
+		SceneEnvironment empty;
+		RenderShot(lit, front, empty, scene(0.5f));
+		RenderShot(unlit, front, empty, scene(0.0f));
+
+		ReadTargets({ none, full, fresh, belowNone, below, lit, unlit }, [this](const std::vector<TexturePixels>& images)
+		{
+			for (const TexturePixels& image : images)
+			{
+				if (image.Data.empty())
+				{
+					Check(false, "Procedural Sky 14: the moon shots read back");
+					return;
+				}
+			}
+			const float lift = MaxDifference(Pixel(images[1], 16, 16), Pixel(images[0], 16, 16));
+			const float newLift = MaxDifference(Pixel(images[2], 16, 16), Pixel(images[0], 16, 16));
+			Check(lift > 0.1f && newLift < lift * 0.5f,
+				std::format("Procedural Sky 14: a full moon at +20 degrees lights the disc ({:.3f}) and a new moon much less ({:.3f})", lift, newLift));
+			uint32_t differing = 0;
+			Check(SameImage(images[3], images[4], differing),
+				std::format("Procedural Sky 14: a moon at -10 degrees draws no disc ({} pixels differ)", differing));
+			const float spherePixel = MaxDifference(Pixel(images[5], 16, 16), Pixel(images[6], 16, 16));
+			Check(spherePixel > 0.02f,
+				std::format("Procedural Sky 14: a DayNightCycleComponent at midnight lights a sphere with the moon ({:.3f} brighter than with MoonIntensity 0)", spherePixel));
+		});
+	}
+
+	void ProceduralSkyTest::CheckStars()
+	{
+		Environment* night = MakeEnvironment("ProceduralSkyTest stars night", MakeSky(-30.0f, 0.0f), 32);
+		if (!night)
+		{
+			Check(false, "Procedural Sky 15: the star environments are created");
+			return;
+		}
+
+		SceneEnvironment sky;
+		sky.FollowSun = false;
+		sky.TintSun = false;
+		sky.Lighting = false;
+		const glm::mat4 up = ShotMatrix(ToSun(50.0f, 0.0f), 1.0f, 90.0f);
+		const glm::mat4 down = ShotMatrix(ToSun(-40.0f, 0.0f), 1.0f, 60.0f);
+
+		Framebuffer* none = NewTarget("ProceduralSkyTest stars none");
+		Framebuffer* shown = NewTarget("ProceduralSkyTest stars shown");
+		Framebuffer* groundNone = NewTarget("ProceduralSkyTest stars ground none");
+		Framebuffer* groundShown = NewTarget("ProceduralSkyTest stars ground shown");
+		sky.Environment = night;
+		RenderShot(none, up, sky);
+		RenderShot(groundNone, down, sky);
+		sky.Stars = SkyStars{ 1.0f, 4.0f };
+		RenderShot(shown, up, sky);
+		RenderShot(groundShown, down, sky);
+
+		Framebuffer* clock = NewTarget("ProceduralSkyTest stars clock");
+		Framebuffer* clockOff = NewTarget("ProceduralSkyTest stars clock off");
+		Framebuffer* noon = NewTarget("ProceduralSkyTest stars noon");
+		Framebuffer* noonOff = NewTarget("ProceduralSkyTest stars noon off");
+		auto scene = [this, night](float timeOfDay, float starIntensity)
+		{
+			return [this, night, timeOfDay, starIntensity](Renderer3D& renderer)
+			{
+				Scene world("Procedural Sky Stars");
+				world.CreateEntity("Sky").AddComponent<SkyboxComponent>(SkyboxComponent(night));
+				DayNightCycleComponent& cycle = world.CreateEntity("Clock").AddComponent<DayNightCycleComponent>();
+				cycle.TimeOfDay = timeOfDay;
+				cycle.StarIntensity = starIntensity;
+				cycle.StarDensity = 4.0f;
+				world.SubmitLights(renderer);
+			};
+		};
+		SceneEnvironment empty;
+		RenderShot(clock, up, empty, scene(0.0f, 1.0f));
+		RenderShot(clockOff, up, empty, scene(0.0f, 0.0f));
+		RenderShot(noon, up, empty, scene(12.0f, 1.0f));
+		RenderShot(noonOff, up, empty, scene(12.0f, 0.0f));
+
+		ReadTargets({ none, shown, groundNone, groundShown, clock, clockOff, noon, noonOff }, [this](const std::vector<TexturePixels>& images)
+		{
+			for (const TexturePixels& image : images)
+			{
+				if (image.Data.empty())
+				{
+					Check(false, "Procedural Sky 15: the star shots read back");
+					return;
+				}
+			}
+			uint32_t starred = 0, ground = 0, midnight = 0, midday = 0;
+			SameImage(images[0], images[1], starred);
+			SameImage(images[2], images[3], ground);
+			SameImage(images[4], images[5], midnight);
+			SameImage(images[6], images[7], midday);
+			Check(starred > 8, std::format("Procedural Sky 15: stars draw in a night sky ({} pixels differ)", starred));
+			Check(ground == 0, std::format("Procedural Sky 15: no stars below the horizon ({} pixels differ)", ground));
+			Check(midnight > 8, std::format("Procedural Sky 15: a DayNightCycleComponent at midnight draws stars ({} pixels differ)", midnight));
+			Check(midday == 0, std::format("Procedural Sky 15: and none at noon ({} pixels differ)", midday));
+		});
 	}
 
 	void ProceduralSkyTest::CheckRejections()
@@ -1224,15 +1386,17 @@ namespace Dingo
 
 		{
 			const Viewport viewport{ 0.0f, halfHeight, halfWidth, halfHeight };
-			const float elevation = 30.0f + 40.0f * std::sin(m_Time * 0.25f);
-			const glm::vec3 travel = Travel(elevation, 60.0f);
-			SceneEnvironment sky;
-			sky.Environment = m_Sweep;
+			Scene world("Procedural Sky Day Night");
+			world.CreateEntity("Sky").AddComponent<SkyboxComponent>(SkyboxComponent(m_Sweep));
+			DayNightCycleComponent& cycle = world.CreateEntity("Clock").AddComponent<DayNightCycleComponent>();
+			cycle.TimeOfDay = std::fmod(m_Time * 0.6f + 8.0f, 24.0f);
+			cycle.PathYaw = 200.0f;
+			cycle.MoonPhase = 0.35f;
+			cycle.MoonDiscRadius = 2.0f;
 			Renderer::SetViewport(viewport);
-			m_Renderer->BeginScene(ShotMatrix(glm::normalize(glm::vec3(0.4f, 0.1f, -1.0f)), viewport.Width / viewport.Height));
-			SubmitLight(*m_Renderer, travel);
+			m_Renderer->BeginScene(ShotMatrix(glm::normalize(glm::vec3(0.4f, 0.35f, -1.0f)), viewport.Width / viewport.Height));
+			world.SubmitLights(*m_Renderer);
 			SubmitSpheres(*m_Renderer, true);
-			m_Renderer->SetEnvironment(sky);
 			m_Renderer->EndScene();
 		}
 

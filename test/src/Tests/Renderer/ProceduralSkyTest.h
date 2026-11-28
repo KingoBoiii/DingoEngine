@@ -68,6 +68,8 @@ namespace Dingo
 		void CheckTint();
 		void CheckFogTint(Environment* environment, const glm::vec3& travel, const glm::vec3& transmittance);
 		void CheckNight();
+		void CheckMoon();
+		void CheckStars();
 		void CheckRejections();
 		void StepRebake();
 		void StepFollow();

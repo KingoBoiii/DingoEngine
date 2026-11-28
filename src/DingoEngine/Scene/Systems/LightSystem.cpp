@@ -3,6 +3,7 @@
 #include "DingoEngine/Scene/Components.h"
 #include "DingoEngine/Scene/Systems/HierarchySystem.h"
 
+#include "DingoEngine/Graphics/LightMath.h"
 #include "DingoEngine/Graphics/Renderer3D.h"
 
 namespace Dingo::Internal::LightSystem
@@ -149,7 +150,7 @@ namespace Dingo::Internal::LightSystem
 
 		// Chosen like the fog: the camera's own, else the first on an entity without a camera, else,
 		// for a pass that names no camera, the first on one with.
-		void SubmitSkybox(const entt::registry& registry, Renderer3D& renderer, entt::entity camera)
+		void SubmitSkybox(const entt::registry& registry, Renderer3D& renderer, entt::entity camera, const std::optional<SkyMoon>& moon, const std::optional<SkyStars>& stars)
 		{
 			const SkyboxComponent* chosen = nullptr;
 			if (camera != entt::null && registry.valid(camera))
@@ -202,6 +203,8 @@ namespace Dingo::Internal::LightSystem
 			environment.LightingIntensity = chosen->LightingIntensity;
 			environment.FollowSun = chosen->FollowSun;
 			environment.TintSun = chosen->TintSun;
+			environment.Moon = moon;
+			environment.Stars = stars;
 			renderer.SetEnvironment(environment);
 		}
 	}
@@ -263,6 +266,46 @@ namespace Dingo::Internal::LightSystem
 				ambient += glm::vec3(legacyAmbient);
 		};
 		DE_SUPPRESS_DEPRECATED_END
+
+		std::optional<SkyMoon> moon;
+		std::optional<SkyStars> stars;
+		for (entt::entity entity : InEntityOrder<DayNightCycleComponent>(registry))
+		{
+			const DayNightCycleComponent& cycle = registry.get<const DayNightCycleComponent>(entity);
+			hasLight = true;
+			if (!cycle.Enabled || HierarchySystem::IsInactive(registry, entity))
+				continue;
+
+			const glm::vec3 sunTravel = cycle.SunTravelDirection(std::isfinite(cycle.TimeOfDay) ? cycle.TimeOfDay : 12.0f);
+			if (!IsFinite(sunTravel))
+				continue;
+
+			const float sunFactor = glm::smoothstep(-0.04f, 0.02f, -sunTravel.y);
+			renderer.SubmitLight(DirectionalLight{ sunTravel, cycle.SunColor, cycle.SunIntensity * sunFactor,
+				cycle.SunCastShadows && sunFactor > 0.01f, cycle.SunShadowStrength, 0xFFFFFFFFu, cycle.SunVolumetricIntensity });
+			noteLight(entity);
+
+			const float phase = std::isfinite(cycle.MoonPhase) ? std::clamp(cycle.MoonPhase, 0.0f, 1.0f) : 0.5f;
+			const float illumination = 0.5f - 0.5f * std::cos(glm::two_pi<float>() * phase);
+			const float moonFactor = glm::smoothstep(-0.02f, 0.15f, sunTravel.y) * illumination;
+			if (moonFactor * cycle.MoonIntensity > 0.0f)
+				renderer.SubmitLight(DirectionalLight{ -sunTravel, cycle.MoonColor, cycle.MoonIntensity * moonFactor, false, 1.0f, 0xFFFFFFFFu, cycle.MoonVolumetricIntensity });
+
+			if (!moon)
+			{
+				SkyMoon sky;
+				sky.Direction = -sunTravel;
+				sky.Color = cycle.MoonColor;
+				sky.Intensity = cycle.MoonDiscIntensity;
+				sky.DiscRadius = cycle.MoonDiscRadius;
+				sky.Phase = phase;
+				moon = sky;
+
+				const float night = 1.0f - glm::smoothstep(-0.24f, -0.035f, -sunTravel.y);
+				if (std::isfinite(cycle.StarIntensity) && std::isfinite(cycle.StarDensity) && cycle.StarIntensity * night > 0.0f && cycle.StarDensity > 0.0f)
+					stars = SkyStars{ cycle.StarIntensity * night, cycle.StarDensity };
+			}
+		}
 
 		// An inactive light still counts as the scene's choice of lighting, as a disabled one does.
 		for (entt::entity entity : InEntityOrder<DirectionalLightComponent>(registry))
@@ -330,7 +373,7 @@ namespace Dingo::Internal::LightSystem
 
 		SubmitFog(registry, renderer, clearColor, camera);
 		SubmitFogVolumes(registry, renderer, memo);
-		SubmitSkybox(registry, renderer, camera);
+		SubmitSkybox(registry, renderer, camera, moon, stars);
 	}
 
 }

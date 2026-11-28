@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -224,6 +225,34 @@ namespace Dingo
 		bool m_SkyWarned = false;
 	};
 
+	/// A moon drawn in a procedural sky by Renderer3D's skybox: a disc with a phase. It lights nothing and
+	/// never re-bakes the sky; DayNightCycleComponent submits it together with a directional light.
+	struct SkyMoon
+	{
+		/// World-space direction the moon's light travels, as DirectionalLight::Direction (it need not be
+		/// unit length, and must not be zero). The moon sits in the opposite direction.
+		glm::vec3 Direction{ 0.4f, 1.0f, 0.35f };
+		/// Colour of the disc in sRGB, each channel 0 or more.
+		glm::vec3 Color{ 0.8f, 0.86f, 1.0f };
+		/// Linear radiance of a fully lit disc, 0 or more; the post-process bloom catches it. 0 draws no moon.
+		float Intensity = 4.0f;
+		/// Angular radius of the disc in degrees, 0 to 10; 0 draws no moon. The real moon is 0.26.
+		float DiscRadius = 1.2f;
+		/// Lit fraction of the cycle, 0 to 1 (other values wrap): 0 and 1 are a new moon (dark), 0.5 is full, below 0.5 the right
+		/// edge is lit and above it the left, as seen from the ground.
+		float Phase = 0.5f;
+	};
+
+	/// Stars drawn in a procedural sky by Renderer3D's skybox: fixed points on the sphere, clipped at the horizon
+	/// and hidden behind the moon. They light nothing; DayNightCycleComponent fades them in as the sun sets.
+	struct SkyStars
+	{
+		/// Linear radiance multiplier of the stars, 0 or more; 0 draws none.
+		float Intensity = 1.0f;
+		/// Multiplier on how many stars there are, 0 to 4; 1 is about 3000 over the sphere.
+		float Density = 1.0f;
+	};
+
 	/// What Renderer3D::SetEnvironment hands a scene: which Environment to draw as the sky, and how.
 	struct SceneEnvironment
 	{
@@ -252,6 +281,12 @@ namespace Dingo
 		/// shafts redden at sunset and go dark at night; it needs FollowSun to agree with the sky.
 		/// Ignored for a panorama.
 		bool TintSun = true;
+		/// A moon to draw in a procedural sky, after the cube lookup; unset draws none. Ignored for a panorama.
+		/// The moon is clipped at the horizon like the sun and is not tinted by the atmosphere.
+		std::optional<SkyMoon> Moon;
+		/// Stars to draw in a procedural sky, under the sun and moon discs; unset draws none. Ignored for a panorama.
+		/// They are added to the cube's radiance, so they only show where the sky is dark.
+		std::optional<SkyStars> Stars;
 	};
 
 }

@@ -765,8 +765,11 @@ namespace Dingo
 			glm::vec4 Volume{ 0.0f }; // x = 1: the froxel volume fogs the sky, y = the texture coordinate of its last slice
 			glm::vec4 Sun{ 0.0f }; // xyz = direction toward the sun, w = cosine of the disc's radius, 0 = no disc
 			glm::vec4 SunDisc{ 0.0f }; // rgb = the disc's linear radiance, w = the horizon's y: the disc is clipped below it
+			glm::vec4 Moon{ 0.0f }; // xyz = direction toward the moon, w = cosine of the disc's radius, 0 = no moon
+			glm::vec4 MoonDisc{ 0.0f }; // rgb = the disc's linear radiance, w = the phase angle in radians
+			glm::vec4 Stars{ 0.0f }; // x = linear radiance, y = density, z = the horizon's y: stars are clipped below it, 0 x = no stars
 		};
-		static_assert(sizeof(SkyboxData) == 128, "SkyboxData must match the std140 block in Skybox.glsl");
+		static_assert(sizeof(SkyboxData) == 176, "SkyboxData must match the std140 block in Skybox.glsl");
 		struct SkyboxEntry
 		{
 			Material* Sky = nullptr;
