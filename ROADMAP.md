@@ -720,12 +720,44 @@ A minor release: additions and fixes. Existing lit materials and shipped games l
 - **Background Test start-up** ([#336](https://github.com/KingoBoiii/DingoEngine/pull/336), [#334](https://github.com/KingoBoiii/DingoEngine/issues/334)): timing checks are skipped for a stretch that
   began before the first update.
 
-Left for 1.3.1: [#337](https://github.com/KingoBoiii/DingoEngine/issues/337) (deferred texture uploads) and [#344](https://github.com/KingoBoiii/DingoEngine/issues/344) (fog ambient following the sky).
+Done in 1.3.1: [#337](https://github.com/KingoBoiii/DingoEngine/issues/337) (deferred texture uploads) and [#344](https://github.com/KingoBoiii/DingoEngine/issues/344) (fog ambient following the sky).
 
 **Test**: the owner ran the v1.3 phases on an RX 7900 XTX (Vulkan, DX11, DX12, validation layers on,
 0 VUIDs); the results are in the comments on [#343](https://github.com/KingoBoiii/DingoEngine/pull/343), [#345](https://github.com/KingoBoiii/DingoEngine/pull/345), [#340](https://github.com/KingoBoiii/DingoEngine/pull/340), [#336](https://github.com/KingoBoiii/DingoEngine/pull/336) and
 [#335](https://github.com/KingoBoiii/DingoEngine/pull/335). Build Windows and Build Linux passed on the merge commit.
 Release assets: 32 (Dustlight included).
+
+---
+
+## v1.3.1 — Day/Night Cycle, Sky-lit Fog and Lighting Options
+**Status**: in progress (release branch `v1.3.1`).
+
+A patch release that also adds public API; the owner chose to ship the additions in 1.3.1 instead of
+waiting for 1.4. Nothing is removed, and every new option is off or unchanged by default.
+
+- **Day/night cycle** ([#353](https://github.com/KingoBoiii/DingoEngine/pull/353)): `DayNightCycleComponent` runs a clock (`TimeOfDay`, `DayLength`) that
+  moves a sun and a moon along a tiltable path, both submitted as directional lights (the sun stays the
+  main light, the moon casts no shadows). `SceneEnvironment::Moon` draws a phased moon disc and
+  `SceneEnvironment::Stars` draws stars that fade in as the sun sinks. [Environment](docs/environment.md),
+  [Scenes and ECS](docs/scenes-and-ecs.md).
+- **Ground-plane falloff for point lights** ([#352](https://github.com/KingoBoiii/DingoEngine/pull/352), [#350](https://github.com/KingoBoiii/DingoEngine/issues/350)): `PointLight` and `PointLightComponent`
+  gain `FalloffMode` (`Spherical` default, `GroundPlane`) and `CoreRadius`, so a lamp pool looks the
+  same on a pillar and on the floor at its foot. [Lighting](docs/lighting.md).
+- **PBR flat normals** ([#351](https://github.com/KingoBoiii/DingoEngine/pull/351), [#349](https://github.com/KingoBoiii/DingoEngine/issues/349)): `PbrMaterialParams::FlatNormals` shades each triangle with
+  its face normal, so hard-edged low-poly meshes read faceted. Off by default. [PBR](docs/pbr.md).
+- **Sky-lit fog ambient and AO fade** ([#346](https://github.com/KingoBoiii/DingoEngine/pull/346), [#344](https://github.com/KingoBoiii/DingoEngine/issues/344), [#341](https://github.com/KingoBoiii/DingoEngine/issues/341)): with an environment on, the
+  froxel fog's ambient comes from the sky's mean radiance instead of `AmbientColor`, and SSAO fades
+  with the volume's transmittance so it no longer darkens light scattered through dense fog.
+  [Volumetrics](docs/volumetrics.md).
+- **Deferred texture uploads** ([#338](https://github.com/KingoBoiii/DingoEngine/pull/338), [#337](https://github.com/KingoBoiii/DingoEngine/issues/337)): `Texture::Upload` between frames no longer submits
+  its own command list while the render thread may be submitting; it takes effect at the next frame's
+  start. [2D rendering](docs/rendering-2d.md).
+- **CI** ([#348](https://github.com/KingoBoiii/DingoEngine/pull/348)): `build.yml` is the single push entry for master builds and skips docs-only pushes.
+
+**Test**: the owner ran each PR's cases on an RX 7900 XTX (Debug, Vulkan with validation, DX11, DX12 with
+the debug layer); the results are in the comments on [#346](https://github.com/KingoBoiii/DingoEngine/pull/346), [#338](https://github.com/KingoBoiii/DingoEngine/pull/338), [#352](https://github.com/KingoBoiii/DingoEngine/pull/352), [#351](https://github.com/KingoBoiii/DingoEngine/pull/351) and the
+description of [#353](https://github.com/KingoBoiii/DingoEngine/pull/353). Build Windows and Build Linux must pass on the release commit before it is tagged.
+Release assets: 32.
 
 ---
 
