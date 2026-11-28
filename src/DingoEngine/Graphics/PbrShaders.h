@@ -27,7 +27,7 @@ namespace Dingo::Internal
 		glm::vec4 BaseColor{ 1.0f };
 		glm::vec4 Emissive{ 0.0f };  // rgb = colour, a = strength
 		glm::vec4 Surface{ 0.0f };   // x = metallic, y = roughness, z = occlusion strength, w = normal scale
-		glm::ivec4 Flags{ 0 };       // x = fog target: 0 FogColor, 1 black, 2 white; y = 1 translucent; z = 1 has a normal map
+		glm::ivec4 Flags{ 0 };       // x = fog target: 0 FogColor, 1 black, 2 white; y = 1 translucent; z = 1 has a normal map; w = 1 flat normals
 	};
 	static_assert(sizeof(PbrMaterialData) == 64, "PbrMaterialData must match the std140 block in Renderer3D_Pbr.glsl");
 

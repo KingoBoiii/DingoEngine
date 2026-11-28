@@ -34,7 +34,7 @@ layout(std140, binding = 1) uniform MaterialData
 	vec4 PbrBaseColor;
 	vec4 PbrEmissive; // rgb = colour, a = strength
 	vec4 PbrSurface;  // x = metallic, y = roughness, z = occlusion strength, w = normal scale
-	ivec4 PbrFlags;   // x = fog target: 0 FogColor, 1 black, 2 white; y = 1 translucent; z = 1 has a normal map
+	ivec4 PbrFlags;   // x = fog target: 0 FogColor, 1 black, 2 white; y = 1 translucent; z = 1 has a normal map; w = 1 flat normals
 };
 
 layout(binding = 2) uniform texture2D u_Albedo;
@@ -179,6 +179,13 @@ void main()
 	vec3 emissive = SrgbToLinear(emissiveSample.rgb) * emissiveColor * emissiveStrength;
 
 	vec3 geometricNormal = normalize(v_Normal);
+	if (PbrFlags.w != 0)
+	{
+		vec3 faceNormal = cross(dFdx(v_WorldPosition), dFdy(v_WorldPosition));
+		float faceLength = length(faceNormal);
+		if (faceLength > 0.0)
+			geometricNormal = (dot(faceNormal, geometricNormal) < 0.0 ? -faceNormal : faceNormal) / faceLength;
+	}
 	vec3 normal = PerturbNormal(geometricNormal, v_WorldPosition, v_TexCoord, normalSample.xyz, PbrSurface.w, PbrFlags.z != 0);
 
 	vec3 diffuseColor = baseColor * (1.0 - metallic);

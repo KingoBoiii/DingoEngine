@@ -371,6 +371,16 @@ namespace Dingo
 		m_Font = Font::Create("fonts/Inter-Bold.ttf");
 		m_ExactSphere = Mesh::CreateSphere(k_SphereRadius, k_ExactRings, k_ExactSegments);
 		m_SmallSphere = Mesh::CreateSphere(k_SphereRadius, 16, 16);
+		m_FacetSphere = Mesh::CreateSphere(k_SphereRadius, 8, 8);
+		m_Meshes.push_back(m_FacetSphere);
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			m_FacetMaterials[i] = CreatePbr(PbrMaterialParams()
+				.SetMaterial(MaterialParams().SetDebugName("PbrTest_Facet"))
+				.SetBaseColor({ 0.8f, 0.75f, 0.7f, 1.0f })
+				.SetRoughness(0.5f)
+				.SetFlatNormals(i == 1));
+		}
 
 		const std::vector<MeshVertex> vertices = {
 			{ { -0.5f, -0.5f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
@@ -468,6 +478,7 @@ namespace Dingo
 			[this] { CheckNormalMap(); },
 			[this] { CheckImport(); },
 			[this] { CheckSceneSkinned(); },
+			[this] { CheckFlatNormals(); },
 		};
 	}
 
@@ -615,6 +626,72 @@ namespace Dingo
 			const glm::vec3 read = CellCentre(images[0], 0, 0);
 			Check(LargestDelta(read, expected) <= k_Tolerance,
 				std::format("PBR 1: with an ambient light, an emissive colour and a tinted mesh colour the centre texel matches the CPU evaluation (read {}, expected {})", Rgb(read), Rgb(expected)));
+		});
+	}
+
+	void PbrMaterialTest::CheckFlatNormals()
+	{
+		const glm::vec3 tilted = glm::normalize(glm::vec3(0.8f, 0.0f, 0.6f));
+		const std::vector<MeshVertex> vertices = {
+			{ { -0.5f, -0.5f, 0.0f }, tilted, { 0.0f, 0.0f } },
+			{ {  0.5f, -0.5f, 0.0f }, tilted, { 1.0f, 0.0f } },
+			{ {  0.5f,  0.5f, 0.0f }, tilted, { 1.0f, 1.0f } },
+			{ { -0.5f,  0.5f, 0.0f }, tilted, { 0.0f, 1.0f } },
+		};
+		Mesh* quad = Mesh::Create(vertices, { 0, 1, 2, 2, 3, 0 });
+		m_Meshes.push_back(quad);
+
+		const glm::vec3 base{ 0.9f, 0.5f, 0.2f };
+		const glm::vec3 lightColor{ 1.0f, 0.9f, 0.8f };
+		constexpr float intensity = 0.6f;
+		Material* smooth = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_Smooth").SetCullMode(CullMode::None))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetRoughness(0.5f));
+		Material* flat = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_Flat").SetCullMode(CullMode::None))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetRoughness(0.5f)
+			.SetFlatNormals(true));
+
+		Framebuffer* targets[5];
+		for (Framebuffer*& target : targets)
+			target = CreateTarget(k_CellPixels, k_CellPixels);
+		Mesh* meshes[5] = { quad, quad, quad, m_SmallSphere, m_SmallSphere };
+		Material* materials[5] = { smooth, flat, flat, smooth, flat };
+		const glm::mat4 transforms[5] = { glm::mat4(1.0f), glm::mat4(1.0f), glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f)), glm::mat4(1.0f), glm::mat4(1.0f) };
+		for (uint32_t i = 0; i < 5; ++i)
+		{
+			Render(targets[i], ViewProjection(1, 1), k_Black, [&](Renderer3D& renderer)
+			{
+				LightFromCamera(renderer, lightColor, intensity, glm::vec3(0.0f));
+				renderer.SubmitMesh(meshes[i], transforms[i], glm::vec4(1.0f), materials[i]);
+			});
+		}
+
+		ReadAll({ targets[0], targets[1], targets[2], targets[3], targets[4] }, [=, this](const std::vector<TexturePixels>& images)
+		{
+			Surface surface;
+			surface.Base = base;
+			surface.Roughness = 0.5f;
+			surface.Light = lightColor * intensity;
+			const glm::vec3 expectedSmooth = Reference(surface, tilted);
+			const glm::vec3 expectedFlat = Reference(surface);
+			const glm::vec3 readSmooth = CellCentre(images[0], 0, 0);
+			const glm::vec3 readFlat = CellCentre(images[1], 0, 0);
+			Check(LargestDelta(readSmooth, expectedSmooth) <= k_Tolerance,
+				std::format("PBR 12: without FlatNormals a quad whose vertex normals are tilted is shaded with them (read {}, expected {})", Rgb(readSmooth), Rgb(expectedSmooth)));
+			Check(LargestDelta(readFlat, expectedFlat) <= k_Tolerance,
+				std::format("PBR 12: with FlatNormals the same quad is shaded with its face normal, +z (read {}, expected {})", Rgb(readFlat), Rgb(expectedFlat)));
+			Check(LargestDelta(expectedSmooth, expectedFlat) > 8.0f / 255.0f,
+				"PBR 12: the tilted vertex normals and the face normal give visibly different pictures");
+			const glm::vec3 readMirrored = CellCentre(images[2], 0, 0);
+			Check(LargestDelta(readMirrored, expectedFlat) <= k_Tolerance,
+				std::format("PBR 12: a mirrored quad (negative scale, no culling) under FlatNormals is lit by its face normal too (read {}, expected {})", Rgb(readMirrored), Rgb(expectedFlat)));
+			float worst = 0.0f;
+			const uint32_t differing = CountDiffering(images[3], images[4], 4.0f / 255.0f, worst);
+			Check(differing > 100 && differing != ~0u,
+				std::format("PBR 12: a 16 x 16 sphere shaded flat differs from the same sphere shaded smooth ({} px differ by more than 4/255, up to {:.0f}/255)", differing, worst * 255.0f));
 		});
 	}
 
@@ -1282,6 +1359,12 @@ namespace Dingo
 				* glm::scale(glm::mat4(1.0f), glm::vec3(k_PanelScale));
 			m_Renderer->SubmitMesh(m_ExactSphere, transform, glm::vec4(1.0f), m_PanelMaterials[i]);
 		}
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			const glm::mat4 transform = glm::translate(glm::mat4(1.0f), { k_PanelCentreX + (static_cast<float>(i) - 0.5f) * k_PanelSpacing * 1.4f, -2.9f, 0.0f })
+				* glm::scale(glm::mat4(1.0f), glm::vec3(k_PanelScale));
+			m_Renderer->SubmitMesh(m_FacetSphere, transform, glm::vec4(1.0f), m_FacetMaterials[i]);
+		}
 		m_Renderer->EndScene();
 	}
 
@@ -1311,6 +1394,10 @@ namespace Dingo
 		const char* const names[3] = { "flat", "normal map", "scale 2" };
 		for (uint32_t i = 0; i < 3; ++i)
 			renderer2D.DrawText(names[i], m_Font, glm::vec2(k_PanelCentreX + (static_cast<float>(i) - 1.0f) * k_PanelSpacing, -1.2f), 0.24f, centered);
+		const char* const facetNames[2] = { "smooth", "FlatNormals" };
+		for (uint32_t i = 0; i < 2; ++i)
+			renderer2D.DrawText(facetNames[i], m_Font, glm::vec2(k_PanelCentreX + (static_cast<float>(i) - 0.5f) * k_PanelSpacing * 1.4f, -3.85f), 0.24f, centered);
+		renderer2D.DrawText("Low-poly sphere, light upper left", m_Font, glm::vec2(k_PanelCentreX, -4.3f), 0.26f, centered);
 		renderer2D.DrawText("Normal map, light upper left", m_Font, glm::vec2(k_PanelCentreX, k_GridScale * 3.0f), 0.26f, centered);
 		renderer2D.EndScene();
 	}

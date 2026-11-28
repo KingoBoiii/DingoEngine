@@ -1114,6 +1114,7 @@ namespace Dingo
 		target.SetRoughness(source.GetRoughness());
 		target.SetOcclusion(source.GetOcclusion());
 		target.SetNormalScale(source.GetNormalScale());
+		target.SetFlatNormals(source.GetFlatNormals());
 		target.SetEmissiveColor(source.GetEmissiveColor());
 		target.SetEmissiveStrength(source.GetEmissiveStrength());
 	}

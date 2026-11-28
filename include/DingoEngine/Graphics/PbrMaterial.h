@@ -37,6 +37,9 @@ namespace Dingo
 		float     EmissiveStrength  = 1.0f;                       ///< Multiplies Emissive.
 		float     Ao                = 1.0f;                       ///< Occlusion strength: 0 ignores the occlusion map.
 		float     NormalScale       = 1.0f;                       ///< Normal-map strength; 0 is flat.
+		/// Shades each triangle with its own face normal instead of the interpolated vertex normals, so
+		/// hard-edged low-poly meshes with shared vertices read faceted. A normal map still applies on top.
+		bool      FlatNormals       = false;
 
 		Dingo::Texture* AlbedoMap            = nullptr; ///< sRGB-encoded RGBA8; null is white.
 		Dingo::Texture* NormalMap            = nullptr; ///< Tangent-space, green = +v; null is flat.
@@ -56,6 +59,7 @@ namespace Dingo
 		PbrMaterialParams& SetEmissiveStrength(float strength)          { EmissiveStrength = strength; return *this; }
 		PbrMaterialParams& SetAo(float ao)                              { Ao = ao; return *this; }
 		PbrMaterialParams& SetNormalScale(float scale)                  { NormalScale = scale; return *this; }
+		PbrMaterialParams& SetFlatNormals(bool flat)                    { FlatNormals = flat; return *this; }
 		PbrMaterialParams& SetAlbedoMap(Dingo::Texture* texture)        { AlbedoMap = texture; return *this; }
 		PbrMaterialParams& SetNormalMap(Dingo::Texture* texture)        { NormalMap = texture; return *this; }
 		PbrMaterialParams& SetMetallicRoughnessMap(Dingo::Texture* texture) { MetallicRoughnessMap = texture; return *this; }

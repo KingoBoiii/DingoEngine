@@ -89,6 +89,9 @@ namespace Dingo
 		float       Metallic               = 0.0f; ///< 0 dielectric to 1 metal; read only by the PBR shader.
 		float       Occlusion              = 1.0f; ///< Ambient occlusion multiplier; read only by the PBR shader.
 		float       NormalScale            = 1.0f; ///< Normal-map strength; read only by the PBR shader.
+		/// Shade with the per-triangle normal from screen-space derivatives of the world position, not the
+		/// vertex normals; read only by the PBR shader. A normal map still perturbs the flat normal.
+		bool        FlatNormals            = false;
 
 		///@{
 		/// Each setter sets the field of the same name and returns *this, for chaining.
@@ -118,6 +121,7 @@ namespace Dingo
 		MaterialParams& SetMetallic(float metallic)                       { Metallic = metallic; return *this; }
 		MaterialParams& SetOcclusion(float occlusion)                     { Occlusion = occlusion; return *this; }
 		MaterialParams& SetNormalScale(float scale)                       { NormalScale = scale; return *this; }
+		MaterialParams& SetFlatNormals(bool flat)                         { FlatNormals = flat; return *this; }
 		///@}
 	};
 
@@ -284,6 +288,7 @@ namespace Dingo
 		float             GetMetallic()         const { return m_Params.Metallic; }
 		float             GetOcclusion()        const { return m_Params.Occlusion; }
 		float             GetNormalScale()      const { return m_Params.NormalScale; }
+		bool              GetFlatNormals()      const { return m_Params.FlatNormals; }
 		///@}
 		///@{
 		/// Change the lit shader's surface settings at run time; free to call every frame and read
@@ -299,6 +304,7 @@ namespace Dingo
 		void SetMetallic(float metallic)               { m_Params.Metallic = metallic; }
 		void SetOcclusion(float occlusion)             { m_Params.Occlusion = occlusion; }
 		void SetNormalScale(float scale)               { m_Params.NormalScale = scale; }
+		void SetFlatNormals(bool flat)                 { m_Params.FlatNormals = flat; }
 		///@}
 
 	private:
