@@ -21,6 +21,56 @@ TEST_SUITE("LightMath")
 		CHECK(GetLightAttenuation(light, light.Position + glm::vec3(0.0f, 0.0f, 50.0f)) == doctest::Approx(0.0f));
 	}
 
+	TEST_CASE("a ground-plane point light falls off by horizontal distance past its core")
+	{
+		PointLight light;
+		light.Range = 10.0f;
+		light.FalloffMode = LightFalloffMode::GroundPlane;
+		light.CoreRadius = 4.0f;
+
+		CHECK(GetLightAttenuation(light, { 0.0f, 5.0f, 0.0f }) == doctest::Approx(1.0f));
+		CHECK(GetLightAttenuation(light, { 4.0f, 0.0f, 0.0f }) == doctest::Approx(1.0f));
+		CHECK(GetLightAttenuation(light, { 7.0f, 0.0f, 0.0f }) == doctest::Approx(0.5625f));
+		CHECK(GetLightAttenuation(light, { 0.0f, 3.0f, -7.0f }) == doctest::Approx(0.5625f));
+		CHECK(GetLightAttenuation(light, { 0.0f, 11.0f, 0.0f }) == doctest::Approx(0.0f));
+
+		light.CoreRadius = 0.0f;
+		PointLight spherical = light;
+		spherical.FalloffMode = LightFalloffMode::Spherical;
+		CHECK(GetLightAttenuation(light, { 5.0f, 0.0f, 0.0f }) == doctest::Approx(GetLightAttenuation(spherical, { 5.0f, 0.0f, 0.0f })));
+		CHECK(GetLightAttenuation(light, { 0.0f, 5.0f, 0.0f }) == doctest::Approx(1.0f));
+	}
+
+	TEST_CASE("a ground-plane core is clamped under the range and a bad one counts as 0")
+	{
+		PointLight light;
+		light.Range = 10.0f;
+		light.FalloffMode = LightFalloffMode::GroundPlane;
+
+		light.CoreRadius = 50.0f;
+		CHECK(Internal::GetGroundCoreRadius(light) == doctest::Approx(9.99f));
+		CHECK(std::isfinite(GetLightAttenuation(light, { 9.995f, 0.0f, 0.0f })));
+		CHECK(GetLightAttenuation(light, { 9.0f, 0.0f, 0.0f }) == doctest::Approx(1.0f));
+
+		light.CoreRadius = std::numeric_limits<float>::quiet_NaN();
+		CHECK(Internal::GetGroundCoreRadius(light) == 0.0f);
+		light.CoreRadius = std::numeric_limits<float>::infinity();
+		CHECK(Internal::GetGroundCoreRadius(light) == 0.0f);
+		light.CoreRadius = -3.0f;
+		CHECK(Internal::GetGroundCoreRadius(light) == 0.0f);
+	}
+
+	TEST_CASE("the ground-plane marker is only set for a ground-plane point light")
+	{
+		PointLight light;
+		light.CoreRadius = 2.0f;
+		CHECK(Internal::GetGroundPlaneMarker(light) == glm::vec3(0.0f));
+		CHECK(Internal::GetGroundPlaneMarker(SpotLight{}) == glm::vec3(0.0f));
+
+		light.FalloffMode = LightFalloffMode::GroundPlane;
+		CHECK(Internal::GetGroundPlaneMarker(light) == glm::vec3(0.0f, -4.0f, 0.0f));
+	}
+
 	TEST_CASE("unusable lights weigh nothing")
 	{
 		PointLight dark;

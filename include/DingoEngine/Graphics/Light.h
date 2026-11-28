@@ -40,6 +40,13 @@ namespace Dingo
 		float VolumetricIntensity = 1.0f;
 	};
 
+	/// How a PointLight's brightness falls off with distance; see PointLight::FalloffMode.
+	enum class LightFalloffMode
+	{
+		Spherical,  ///< By the distance from the light in 3D (the default).
+		GroundPlane ///< By the distance on the ground plane (x and z only), so a wall and the floor at its foot get the same pool.
+	};
+
 	/// A light radiating in all directions from a point, fading to zero at Range.
 	struct PointLight
 	{
@@ -58,6 +65,15 @@ namespace Dingo
 		float ShadowStrength = 1.0f; ///< Shadow darkness, clamped to 0..1.
 		uint32_t ShadowCasterGroups = 0xFFFFFFFFu; ///< See DirectionalLight::ShadowCasterGroups.
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
+		/// Spherical measures the falloff from the light in 3D. GroundPlane measures it by the
+		/// horizontal distance d = |(x, z)| to the light: full strength up to CoreRadius, then
+		/// (1 - t^2)^2 with t = (d - CoreRadius) / (Range - CoreRadius), whatever the height. The light
+		/// is still zero beyond Range in 3D, so it stays inside the sphere the budget, shadows and
+		/// culling use.
+		LightFalloffMode FalloffMode = LightFalloffMode::Spherical;
+		/// GroundPlane only: horizontal distance in world units that stays at full intensity. Clamped
+		/// to 0 up to just under Range; a non-finite value counts as 0.
+		float CoreRadius = 0.0f;
 	};
 
 	/// A cone of light from a point, fading to zero at Range and at the outer cone angle.
@@ -256,7 +272,8 @@ namespace Dingo
 
 	/// The weight Renderer3D's lit shader gives the light at `point`, from 0 to 1, for gameplay
 	/// tests such as "is the player inside that cone": falloff^2 for a point light and
-	/// falloff^2 * cone^2 for a spot, where falloff = 1 - d^2 / Range^2 (0 from Range on) and the
+	/// falloff^2 * cone^2 for a spot, where falloff = 1 - d^2 / Range^2 (0 from Range on; for a
+	/// GroundPlane point light, 1 - t^2 as PointLight::FalloffMode describes) and the
 	/// cone is set up exactly as SubmitLight sets it up. It leaves out the surface's N.L, Color,
 	/// Intensity, shadows and the frame's light budget, and is 0 for a light SubmitLight rejects as
 	/// unusable.

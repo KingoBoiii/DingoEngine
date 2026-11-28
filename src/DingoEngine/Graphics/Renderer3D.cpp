@@ -2675,7 +2675,7 @@ namespace Dingo
 		const Internal::LightCone cone = Internal::GetLightCone(light);
 		candidate->Data.PositionRange = glm::vec4(light.Position, light.Range);
 		candidate->Data.Color = glm::vec4(light.Color * light.Intensity, cone.Scale);
-		candidate->Data.SpotDirection = glm::vec4(cone.Axis, cone.Offset);
+		candidate->Data.SpotDirection = glm::vec4(cone.Axis + Internal::GetGroundPlaneMarker(light), cone.Offset);
 		candidate->Brightness = Strength(light.Color) * light.Intensity;
 		candidate->CastShadows = light.CastShadows;
 		candidate->ShadowCasterGroups = light.ShadowCasterGroups;

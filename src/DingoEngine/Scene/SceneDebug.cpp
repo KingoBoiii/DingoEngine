@@ -675,6 +675,8 @@ namespace Dingo
 					Add(section, "Color", Text(light->Color));
 					Add(section, "Intensity", Text(light->Intensity));
 					Add(section, "Range", Text(light->Range));
+					Add(section, "Falloff", light->FalloffMode == LightFalloffMode::GroundPlane ? "GroundPlane" : "Spherical");
+					Add(section, "Core radius", Text(light->CoreRadius));
 					Add(section, "Cast shadows", Text(light->CastShadows));
 					Add(section, "Shadow strength", Text(light->ShadowStrength));
 					Add(section, "Caster groups", Hex(light->ShadowCasterGroups));

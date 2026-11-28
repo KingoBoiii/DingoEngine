@@ -44,6 +44,26 @@ namespace Dingo::Internal
 		return {};
 	}
 
+	// The full-intensity horizontal radius of a GroundPlane point light, kept under Range so the soft
+	// tail never has zero width.
+	inline float GetGroundCoreRadius(const PointLight& light)
+	{
+		const float core = std::isfinite(light.CoreRadius) ? light.CoreRadius : 0.0f;
+		return glm::clamp(core, 0.0f, light.Range * 0.999f);
+	}
+
+	// A GroundPlane point light puts -2 - core in SpotDirection.y, which no spot axis (unit length)
+	// and no spherical point light (zero) can: Renderer3DCamera.glsl's DE_LocalLightFalloff reads it back.
+	inline glm::vec3 GetGroundPlaneMarker(const PointLight& light)
+	{
+		return light.FalloffMode == LightFalloffMode::GroundPlane ? glm::vec3(0.0f, -2.0f - GetGroundCoreRadius(light), 0.0f) : glm::vec3(0.0f);
+	}
+
+	inline glm::vec3 GetGroundPlaneMarker(const SpotLight&)
+	{
+		return glm::vec3(0.0f);
+	}
+
 	// 1 at the inner angle, 0 at the outer one. Below about 1 degree the cosines are too close in
 	// float to reach 1.
 	inline LightCone GetLightCone(const SpotLight& light)

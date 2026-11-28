@@ -285,6 +285,8 @@ namespace Dingo
 		float ShadowStrength = 1.0f; ///< How dark its shadows are, 0 (none) to 1 (full).
 		uint32_t ShadowCasterGroups = 0xFFFFFFFFu; ///< See DirectionalLight.
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
+		LightFalloffMode FalloffMode = LightFalloffMode::Spherical; ///< See PointLight::FalloffMode.
+		float CoreRadius = 0.0f; ///< See PointLight::CoreRadius.
 
 		/// A white light of intensity 1 and range 10.
 		PointLightComponent() = default;
@@ -548,7 +550,8 @@ namespace Dingo
 	inline PointLight PointLightComponent::ToLight(const Transform3DComponent& transform) const
 	{
 		return PointLight{ .Position = transform.Position, .Color = Color, .Intensity = Intensity, .Range = Range,
-			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity };
+			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity,
+			.FalloffMode = FalloffMode, .CoreRadius = CoreRadius };
 	}
 
 	inline SpotLight SpotLightComponent::ToLight(const Transform3DComponent& transform) const

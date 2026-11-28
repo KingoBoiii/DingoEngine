@@ -15,8 +15,20 @@ struct LocalLight
 {
 	vec4 PositionRange; // xyz = world position, w = range
 	vec4 Color;         // rgb = colour × intensity, w = cone scale
-	vec4 SpotDirection; // xyz = the way the cone points, w = cone offset
+	vec4 SpotDirection; // xyz = the way the cone points, w = cone offset; y < -1.5: a ground-plane point light with core radius -2 - y
 };
+
+// The falloff term (before squaring) of a local light at `offset` from it, inside its range sphere.
+float DE_LocalLightFalloff(LocalLight light, vec3 offset, float distanceSquared)
+{
+	float range = light.PositionRange.w;
+	if (light.SpotDirection.y > -1.5)
+		return 1.0 - distanceSquared / (range * range);
+
+	float core = -2.0 - light.SpotDirection.y;
+	float t = clamp((length(offset.xz) - core) / max(range - core, 1e-4), 0.0, 1.0);
+	return 1.0 - t * t;
+}
 
 layout(std140, binding = 0) uniform CameraData
 {

@@ -894,7 +894,7 @@ namespace Dingo
 		{
 			glm::vec4 PositionRange{ 0.0f }; // xyz = world position, w = range
 			glm::vec4 Color{ 0.0f };         // rgb = colour x intensity, w = cone scale
-			glm::vec4 SpotDirection{ 0.0f }; // xyz = the way the cone points, w = cone offset
+			glm::vec4 SpotDirection{ 0.0f }; // xyz = the way the cone points (a ground-plane point light: y = -2 - core radius), w = cone offset
 		};
 
 		struct LocalLightCandidate

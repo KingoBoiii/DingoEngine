@@ -120,8 +120,8 @@ vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, o
 		if (scatter <= 0.0 || !(distanceSquared < rangeSquared))
 			continue;
 
+		float falloff = DE_LocalLightFalloff(lamp, fromLight, distanceSquared);
 		fromLight *= inversesqrt(max(distanceSquared, 1e-8));
-		float falloff = 1.0 - distanceSquared / rangeSquared;
 		float cone = clamp(dot(fromLight, lamp.SpotDirection.xyz) * lamp.Color.w + lamp.SpotDirection.w, 0.0, 1.0);
 		if (cone <= 0.0)
 			continue;

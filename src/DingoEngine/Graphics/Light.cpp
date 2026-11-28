@@ -22,7 +22,13 @@ namespace Dingo
 
 			const Internal::LightCone cone = Internal::GetLightCone(light);
 			const glm::vec3 direction = toPoint * (1.0f / std::sqrt(std::max(distanceSquared, 1e-8f)));
-			const float falloff = 1.0f - distanceSquared / rangeSquared;
+			float falloff = 1.0f - distanceSquared / rangeSquared;
+			if (const glm::vec3 marker = Internal::GetGroundPlaneMarker(light); marker.y < -1.5f)
+			{
+				const float core = -2.0f - marker.y;
+				const float t = glm::clamp((glm::length(glm::vec2(toPoint.x, toPoint.z)) - core) / std::max(light.Range - core, 1e-4f), 0.0f, 1.0f);
+				falloff = 1.0f - t * t;
+			}
 			const float coneFactor = glm::clamp(glm::dot(direction, cone.Axis) * cone.Scale + cone.Offset, 0.0f, 1.0f);
 			return (falloff * falloff) * (coneFactor * coneFactor);
 		}
