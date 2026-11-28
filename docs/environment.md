@@ -215,6 +215,38 @@ cube lookup: its radiance is `SunDiscIntensity x SunIntensity x SunColor x trans
 darkening and an antialiased edge, and the post-process bloom catches it. The disc, its radius and its intensity
 never re-bake the sky. Below the horizon it fades out over one degree.
 
+### Day and night, and the moon
+
+`DayNightCycleComponent` runs the clock for a procedural sky. Put it on any entity (one per scene), next to a `SkyboxComponent`
+whose `Environment` is procedural, and leave `FollowSun` and `TintSun` on:
+
+```cpp
+Entity sky = scene.CreateEntity("Sky");
+sky.AddComponent<SkyboxComponent>(environment);
+sky.AddComponent<DayNightCycleComponent>(18.0f, 90.0f);   // start at 18:00, a 90 second day
+```
+
+- `Scene::OnUpdate` advances `TimeOfDay` (hours, 0 to 24; 6 sunrise, 12 noon, 18 sunset) by `24 / DayLength`
+  per second; `DayLength = 0` freezes it, and you can set `TimeOfDay` yourself at any time.
+- Every frame the component submits the **sun** and the **moon** as directional lights, so do not add a
+  `DirectionalLightComponent` for them. The sun is submitted first and is the main light that the sky follows. It
+  fades out around the horizon and casts shadows when `SunCastShadows` is on and the sun is up.
+- The moon sits opposite the sun, so it rises as the sun sets. Its light is `MoonIntensity` x the phase's
+  illumination (`MoonPhase`: 0 and 1 new, 0.5 full) x a fade over the first few degrees above the horizon. It
+  casts no shadows.
+- The skybox draws the moon as a disc of `MoonDiscRadius` degrees and `MoonDiscIntensity` radiance, shaded
+  to the phase, clipped at the horizon like the sun. It never re-bakes the sky. `MoonDiscRadius = 0` hides the disc
+  and keeps the light.
+- Stars (`StarIntensity`, `StarDensity`; 0 intensity turns them off) fade in as the sun sinks from 2 to 14 degrees
+  below the horizon and out as it rises. They are fixed points on the sphere, added to the sky's radiance only
+  where it is dark, clipped at the horizon and hidden behind the moon. They light nothing and never re-bake the sky.
+- `PathYaw` turns the daily path about +Y; `PathTilt` leans it away from the zenith. `SunTravelDirection(hours)`
+  gives the sun's direction at any time.
+- The moon adds no ambient light: with `SkyboxComponent::Lighting` on, night ambient is the sky's `NightColor`,
+  so raise it (for example to (0.01, 0.014, 0.03)) for a brighter night.
+- Without the component, the same disc is available from `SceneEnvironment::Moon` (a `SkyMoon`), which draws the
+  disc only, and `SceneEnvironment::Stars` (a `SkyStars`) draws the stars.
+
 ### Cost
 
 A bake runs in one frame, at most once per environment per frame (a second scene that frame with another sun

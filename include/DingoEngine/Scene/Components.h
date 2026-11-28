@@ -17,9 +17,11 @@
 #include "DingoEngine/Audio/AudioEngine.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -428,6 +430,65 @@ namespace Dingo
 			: Environment(environment), Intensity(intensity), Rotation(rotation) {}
 	};
 
+	/// A sun and a moon that cross the sky as the scene's clock runs. The scene advances TimeOfDay every
+	/// update; every frame the component submits a sun and a moon as directional lights (do not also add a
+	/// DirectionalLightComponent for them) and hands the sky the moon to draw as a disc with a phase. The
+	/// sun is submitted first, so it is the scene's main directional light unless another light casts
+	/// shadows: a SkyboxComponent with a procedural sky follows it, so the sky turns with the day. The moon
+	/// always sits opposite the sun, rises as the sun sets and fades out below the horizon. The moon casts
+	/// no shadows and adds no ambient light of its own: lift the sky's NightColor for a brighter night.
+	/// Use one per scene: each enabled one submits its own sun and moon (the scene holds 4 directional lights),
+	/// and only the first, in entity order, draws the moon and stars in the sky. The clock runs on Scene::OnUpdate's
+	/// capped step, so a long stall slows it rather than skipping time.
+	struct DayNightCycleComponent
+	{
+		/// Hour of the day, 0 to 24: 6 is sunrise, 12 noon, 18 sunset, 0 midnight. Wrapped into range each update.
+		float TimeOfDay = 12.0f;
+		/// Real seconds one full day takes, 0 or more; 0 freezes the clock at TimeOfDay.
+		float DayLength = 120.0f;
+		/// Degrees the daily path is turned about +Y: 0 rises at +X and sets at -X.
+		float PathYaw = 0.0f;
+		/// Degrees the path leans from straight overhead toward +Z, -90 to 90: 0 passes through the zenith at noon.
+		float PathTilt = 25.0f;
+
+		glm::vec3 SunColor{ 1.0f, 0.96f, 0.9f }; ///< RGB colour of the sunlight, multiplied by SunIntensity.
+		float SunIntensity = 1.0f; ///< Brightness of the sun above the horizon.
+		bool SunCastShadows = false; ///< As DirectionalLightComponent::CastShadows, for the sun while it is up.
+		float SunShadowStrength = 1.0f; ///< As DirectionalLightComponent::ShadowStrength.
+		float SunVolumetricIntensity = 1.0f; ///< As DirectionalLightComponent::VolumetricIntensity.
+
+		glm::vec3 MoonColor{ 0.55f, 0.65f, 1.0f }; ///< RGB colour of the moonlight, multiplied by MoonIntensity and the phase.
+		float MoonIntensity = 0.12f; ///< Brightness of a full moon above the horizon; 0 switches the moon's light off.
+		float MoonVolumetricIntensity = 1.0f; ///< As DirectionalLightComponent::VolumetricIntensity.
+		/// Lit fraction of the moon's cycle, 0 to 1: 0 and 1 are new (no light, dark disc), 0.5 is full. It scales the light.
+		float MoonPhase = 0.5f;
+		/// Angular radius of the moon's disc in degrees, 0 to 10; 0 draws no disc (the light stays).
+		float MoonDiscRadius = 1.2f;
+		/// Linear radiance of the full disc, 0 or more; see SkyMoon::Intensity.
+		float MoonDiscIntensity = 4.0f;
+
+		/// Linear radiance of the stars at full night, 0 or more; 0 draws none. They fade in as the sun sinks
+		/// from 2 degrees to 14 degrees below the horizon and out again as it rises, and hide behind the moon.
+		float StarIntensity = 1.0f;
+		/// Multiplier on the number of stars, 0 to 4; see SkyStars::Density.
+		float StarDensity = 1.0f;
+
+		/// False takes this component out of the clock and the lighting without removing it.
+		bool Enabled = true;
+
+		/// Noon, a 120 second day, a full moon.
+		DayNightCycleComponent() = default;
+		/// Copies all fields.
+		DayNightCycleComponent(const DayNightCycleComponent&) = default;
+		/// A cycle that starts at `timeOfDay` hours and takes `dayLength` real seconds a day.
+		explicit DayNightCycleComponent(float timeOfDay, float dayLength = 120.0f)
+			: TimeOfDay(timeOfDay), DayLength(dayLength) {}
+
+		/// The direction the sunlight travels at `timeOfDay` hours (unit length); the moon's light travels the
+		/// opposite way. Pure: it reads PathYaw and PathTilt only.
+		glm::vec3 SunTravelDirection(float timeOfDay) const;
+	};
+
 	// Physics -----------------------------------------------------------------
 
 	/// A 2D rigid body. The simulating body lives in the Scene's Physics2D world
@@ -544,6 +605,18 @@ namespace Dingo
 		/// Local +Y turned by Rotation; see Forward.
 		glm::vec3 Up() const { return Rotation * glm::vec3(0.0f, 1.0f, 0.0f); }
 	};
+
+	inline glm::vec3 DayNightCycleComponent::SunTravelDirection(float timeOfDay) const
+	{
+		const float angle = (timeOfDay - 6.0f) * (glm::pi<float>() / 12.0f);
+		const float tilt = glm::radians(PathTilt);
+		const float yaw = glm::radians(PathYaw);
+		const float x = std::cos(angle);
+		const float y = std::sin(angle) * std::cos(tilt);
+		const float z = std::sin(angle) * std::sin(tilt);
+		const glm::vec3 toward(x * std::cos(yaw) + z * std::sin(yaw), y, -x * std::sin(yaw) + z * std::cos(yaw));
+		return -toward;
+	}
 
 	inline PointLight PointLightComponent::ToLight(const Transform3DComponent& transform) const
 	{

@@ -3009,6 +3009,31 @@ namespace Dingo
 			data.Sun = glm::vec4(-glm::normalize(travel), std::cos(glm::radians(sky.SunDiscRadius)));
 			data.SunDisc = glm::vec4(radiance, -std::sqrt(std::max(1.0f - groundRatio * groundRatio, 0.0f)));
 		}
+		if (source->IsProcedural() && environment.Moon)
+		{
+			const SkyMoon& moon = *environment.Moon;
+			const glm::vec3 travel = moon.Direction;
+			const bool valid = IsFinite(travel) && glm::dot(travel, travel) > 1.0e-12f && IsFinite(moon.Color) &&
+				std::isfinite(moon.Intensity) && std::isfinite(moon.DiscRadius) && std::isfinite(moon.Phase);
+			if (valid && moon.Intensity > 0.0f && moon.DiscRadius > 0.0f)
+			{
+				const float groundRatio = Internal::EnvironmentAccess::GetGroundRatio(*source->GetSky());
+				const glm::vec3 radiance = SrgbToLinear(glm::max(moon.Color, glm::vec3(0.0f))) * (moon.Intensity * environment.Intensity);
+				data.Moon = glm::vec4(-glm::normalize(travel), std::cos(glm::radians(std::min(moon.DiscRadius, 10.0f))));
+				data.MoonDisc = glm::vec4(radiance, 6.2831853f * moon.Phase);
+				data.SunDisc.w = -std::sqrt(std::max(1.0f - groundRatio * groundRatio, 0.0f));
+			}
+		}
+		if (source->IsProcedural() && environment.Stars)
+		{
+			const SkyStars& stars = *environment.Stars;
+			if (std::isfinite(stars.Intensity) && std::isfinite(stars.Density) && stars.Intensity > 0.0f && stars.Density > 0.0f)
+			{
+				const float groundRatio = Internal::EnvironmentAccess::GetGroundRatio(*source->GetSky());
+				data.Stars = glm::vec4(stars.Intensity * environment.Intensity, std::min(stars.Density, 4.0f),
+					-std::sqrt(std::max(1.0f - groundRatio * groundRatio, 0.0f)), 0.0f);
+			}
+		}
 		if (m_SceneVolumeParams.x > 0.5f)
 			data.Volume = glm::vec4(1.0f, 1.0f - 0.5f / m_SceneVolumeGrid.z, 0.0f, 0.0f);
 		Internal::MaterialAccess::SetVolumetricResources(entry.Sky, m_VolumetricIntegrated, nullptr);

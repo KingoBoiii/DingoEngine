@@ -191,6 +191,7 @@ namespace Dingo
 		CopyComponentIfExists<SpotLightComponent>(registry, dst, src);
 		CopyComponentIfExists<FogComponent>(registry, dst, src);
 		CopyComponentIfExists<SkyboxComponent>(registry, dst, src);
+		CopyComponentIfExists<DayNightCycleComponent>(registry, dst, src);
 		CopyComponentIfExists<FogVolumeComponent>(registry, dst, src);
 		CopyComponentIfExists<RigidBody2DComponent>(registry, dst, src);
 		CopyComponentIfExists<BoxCollider2DComponent>(registry, dst, src);
@@ -360,6 +361,19 @@ namespace Dingo
 		deltaTime = std::min(deltaTime, Internal::PhysicsSync::k_MaxStepTime);
 		DE_PROFILE_SCOPE_TEXT("Scene::OnUpdate", m_Name);
 		m_Data->FogVolumeTime += static_cast<double>(deltaTime);
+		for (entt::entity entity : m_Data->Registry.view<DayNightCycleComponent>())
+		{
+			DayNightCycleComponent& cycle = m_Data->Registry.get<DayNightCycleComponent>(entity);
+			if (!cycle.Enabled || Internal::HierarchySystem::IsInactive(m_Data->Registry, entity))
+				continue;
+			if (!std::isfinite(cycle.TimeOfDay))
+				continue;
+			if (cycle.DayLength > 0.0f && std::isfinite(cycle.DayLength))
+				cycle.TimeOfDay += deltaTime * (24.0f / cycle.DayLength);
+			cycle.TimeOfDay = std::fmod(cycle.TimeOfDay, 24.0f);
+			if (cycle.TimeOfDay < 0.0f)
+				cycle.TimeOfDay += 24.0f;
+		}
 
 		if (!m_Data->DebugRegistered)
 		{

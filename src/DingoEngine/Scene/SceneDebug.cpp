@@ -212,6 +212,7 @@ namespace Dingo
 						Set<SpotLightComponent>(Component::SpotLight);
 						Set<FogComponent>(Component::Fog);
 						Set<SkyboxComponent>(Component::Skybox);
+						Set<DayNightCycleComponent>(Component::DayNightCycle);
 						Set<FogVolumeComponent>(Component::FogVolume);
 						Set<RigidBody2DComponent>(Component::RigidBody2D);
 						Set<BoxCollider2DComponent>(Component::BoxCollider2D);
@@ -327,6 +328,7 @@ namespace Dingo
 					case Component::SpotLight: return "SpotLight";
 					case Component::Fog: return "Fog";
 					case Component::Skybox: return "Skybox";
+					case Component::DayNightCycle: return "DayNightCycle";
 					case Component::FogVolume: return "FogVolume";
 					case Component::RigidBody2D: return "RigidBody2D";
 					case Component::BoxCollider2D: return "BoxCollider2D";
@@ -752,6 +754,17 @@ namespace Dingo
 					Add(section, "Lighting intensity", Text(sky->LightingIntensity));
 					Add(section, "Follow sun", Text(sky->FollowSun));
 					Add(section, "Tint sun", Text(sky->TintSun));
+				}
+
+				if (const DayNightCycleComponent* cycle = registry.try_get<DayNightCycleComponent>(handle))
+				{
+					Section& section = AddSection(out, "DayNightCycle");
+					Add(section, "Enabled", Text(cycle->Enabled));
+					Add(section, "Time of day", std::format("{:.2f} h, day {:.1f} s", cycle->TimeOfDay, cycle->DayLength));
+					Add(section, "Path", std::format("yaw {:.1f}, tilt {:.1f} deg", cycle->PathYaw, cycle->PathTilt));
+					Add(section, "Sun", std::format("intensity {:.2f}, shadows {}", cycle->SunIntensity, Text(cycle->SunCastShadows)));
+					Add(section, "Moon", std::format("intensity {:.3f}, phase {:.2f}, disc {:.1f} deg at {:.1f}", cycle->MoonIntensity, cycle->MoonPhase, cycle->MoonDiscRadius, cycle->MoonDiscIntensity));
+					Add(section, "Stars", std::format("intensity {:.2f}, density {:.2f}", cycle->StarIntensity, cycle->StarDensity));
 				}
 
 				if (const RigidBody2DComponent* body = registry.try_get<RigidBody2DComponent>(handle))
