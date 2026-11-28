@@ -98,6 +98,7 @@ namespace Dingo
 		Material* m_FogGlowMaterials[2] = {}; // additive, multiply
 		AssetHandle m_CrateTexture;
 		bool m_Specular = true;
+		float m_GroundCore = -1.0f; // --ground[=core]
 
 		bool m_UseEntities = false;
 		Scene* m_Scene = nullptr;
