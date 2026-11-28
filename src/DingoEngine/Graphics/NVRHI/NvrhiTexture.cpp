@@ -238,6 +238,7 @@ namespace Dingo
 	void NvrhiTexture::Upload(const void* data)
 	{
 		DE_CORE_ASSERT(data, "Texture::Upload needs pixels");
+		DE_CORE_ASSERT(m_Handle, "Texture::Upload after Destroy");
 		UploadLayers(static_cast<const uint8_t*>(data), 0, 0, Internal::GetTextureArrayLayers(m_Params), Internal::GetSubresourceBytes(m_Params, 0));
 	}
 
@@ -272,21 +273,31 @@ namespace Dingo
 			return;
 		}
 
-		// Outside a frame (asset loads during OnAttach, the white texture during
-		// Renderer::Initialize) there is no list to join, so open a short-lived one.
-		nvrhi::CommandListParameters commandListParameters = nvrhi::CommandListParameters()
-			.setQueueType(nvrhi::CommandQueue::Graphics);
+		auto uploadNow = [](nvrhi::ITexture* texture, const uint8_t* pixels, uint32_t mipLevel, uint32_t layerStart, uint32_t layers, uint64_t bytesPerLayer, uint64_t pitch, uint64_t slicePitch)
+		{
+			nvrhi::IDevice* device = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle();
+			nvrhi::CommandListHandle commandList = device->createCommandList(nvrhi::CommandListParameters().setQueueType(nvrhi::CommandQueue::Graphics));
+			commandList->open();
+			for (uint32_t i = 0; i < layers; ++i)
+				commandList->writeTexture(texture, layerStart + i, mipLevel, pixels + i * bytesPerLayer, pitch, slicePitch);
+			commandList->close();
+			device->executeCommandList(commandList);
+		};
 
-		nvrhi::CommandListHandle commandList = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle()->createCommandList(commandListParameters);
+		// As in ReadPixels: between frames the render thread may be submitting on the same queue,
+		// so a list of our own waits for the next frame's start, when it is parked.
+		if (Renderer::IsRenderThreadParked())
+		{
+			uploadNow(m_Handle, data, mip, firstLayer, layerCount, layerBytes, rowPitch, depthPitch);
+			return;
+		}
 
-		commandList->open();
-
-		for (uint32_t i = 0; i < layerCount; ++i)
-			commandList->writeTexture(m_Handle, firstLayer + i, mip, data + i * layerBytes, rowPitch, depthPitch);
-
-		commandList->close();
-
-		GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle()->executeCommandList(commandList);
+		const uint64_t byteCount = layerBytes * layerCount;
+		std::vector<uint8_t> copy(data, data + byteCount);
+		Renderer::RunAfterFrame([texture = m_Handle, copy = std::move(copy), mip, firstLayer, layerCount, layerBytes, rowPitch, depthPitch, uploadNow]()
+		{
+			uploadNow(texture, copy.data(), mip, firstLayer, layerCount, layerBytes, rowPitch, depthPitch);
+		});
 	}
 
 	void NvrhiTexture::ReadPixels(std::function<void(const TexturePixels&)> done)

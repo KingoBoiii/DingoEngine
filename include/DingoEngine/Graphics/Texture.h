@@ -188,7 +188,8 @@ namespace Dingo
 		virtual void Destroy() = 0;
 		/// Mip 0 of every layer, in layer order (the six faces of a cube): each Width x Height
 		/// (x Depth for a 3D texture) pixels of the format, packed, first row first. Joins the
-		/// frame's command list when one is recording, else uploads at once.
+		/// frame's command list when one is recording, else uploads at once; between frames (an event
+		/// handler, a post-execution callback) it copies the pixels and uploads them at the next frame's start.
 		virtual void Upload(const void* data) = 0;
 		/// One mip of one array layer or cube face: the mip's extent in packed pixels (a 3D
 		/// texture takes every slice of the mip, with layer 0). Timing as Upload. Out-of-range
