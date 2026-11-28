@@ -730,7 +730,7 @@ Release assets: 32 (Dustlight included).
 ---
 
 ## v1.3.1 — Day/Night Cycle, Sky-lit Fog and Lighting Options
-**Status**: in progress (release branch `v1.3.1`).
+**Status**: released on 2026-11-28 (tag on `aaa72237`, pushed straight to master).
 
 A patch release that also adds public API; the owner chose to ship the additions in 1.3.1 instead of
 waiting for 1.4. Nothing is removed, and every new option is off or unchanged by default.
