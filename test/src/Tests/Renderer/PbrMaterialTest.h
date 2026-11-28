@@ -91,6 +91,8 @@ namespace Dingo
 		Mesh* m_ExactSphere = nullptr;
 		Mesh* m_SmallSphere = nullptr;
 		Mesh* m_Quad = nullptr;
+		Mesh* m_FacetSphere = nullptr;
+		Material* m_FacetMaterials[2] = {};
 		Texture* m_HalfAlpha = nullptr;
 		std::vector<Material*> m_Materials;
 		std::vector<Texture*> m_Textures;

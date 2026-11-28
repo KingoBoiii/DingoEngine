@@ -371,6 +371,16 @@ namespace Dingo
 		m_Font = Font::Create("fonts/Inter-Bold.ttf");
 		m_ExactSphere = Mesh::CreateSphere(k_SphereRadius, k_ExactRings, k_ExactSegments);
 		m_SmallSphere = Mesh::CreateSphere(k_SphereRadius, 16, 16);
+		m_FacetSphere = Mesh::CreateSphere(k_SphereRadius, 8, 8);
+		m_Meshes.push_back(m_FacetSphere);
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			m_FacetMaterials[i] = CreatePbr(PbrMaterialParams()
+				.SetMaterial(MaterialParams().SetDebugName("PbrTest_Facet"))
+				.SetBaseColor({ 0.8f, 0.75f, 0.7f, 1.0f })
+				.SetRoughness(0.5f)
+				.SetFlatNormals(i == 1));
+		}
 
 		const std::vector<MeshVertex> vertices = {
 			{ { -0.5f, -0.5f, 0.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f } },
@@ -1349,6 +1359,12 @@ namespace Dingo
 				* glm::scale(glm::mat4(1.0f), glm::vec3(k_PanelScale));
 			m_Renderer->SubmitMesh(m_ExactSphere, transform, glm::vec4(1.0f), m_PanelMaterials[i]);
 		}
+		for (uint32_t i = 0; i < 2; ++i)
+		{
+			const glm::mat4 transform = glm::translate(glm::mat4(1.0f), { k_PanelCentreX + (static_cast<float>(i) - 0.5f) * k_PanelSpacing * 1.4f, -2.9f, 0.0f })
+				* glm::scale(glm::mat4(1.0f), glm::vec3(k_PanelScale));
+			m_Renderer->SubmitMesh(m_FacetSphere, transform, glm::vec4(1.0f), m_FacetMaterials[i]);
+		}
 		m_Renderer->EndScene();
 	}
 
@@ -1378,6 +1394,10 @@ namespace Dingo
 		const char* const names[3] = { "flat", "normal map", "scale 2" };
 		for (uint32_t i = 0; i < 3; ++i)
 			renderer2D.DrawText(names[i], m_Font, glm::vec2(k_PanelCentreX + (static_cast<float>(i) - 1.0f) * k_PanelSpacing, -1.2f), 0.24f, centered);
+		const char* const facetNames[2] = { "smooth", "FlatNormals" };
+		for (uint32_t i = 0; i < 2; ++i)
+			renderer2D.DrawText(facetNames[i], m_Font, glm::vec2(k_PanelCentreX + (static_cast<float>(i) - 0.5f) * k_PanelSpacing * 1.4f, -3.85f), 0.24f, centered);
+		renderer2D.DrawText("Low-poly sphere, light upper left", m_Font, glm::vec2(k_PanelCentreX, -4.3f), 0.26f, centered);
 		renderer2D.DrawText("Normal map, light upper left", m_Font, glm::vec2(k_PanelCentreX, k_GridScale * 3.0f), 0.26f, centered);
 		renderer2D.EndScene();
 	}
