@@ -40,6 +40,14 @@ namespace Dingo
 		/// Shades each triangle with its own face normal instead of the interpolated vertex normals, so
 		/// hard-edged low-poly meshes with shared vertices read faceted. A normal map still applies on top.
 		bool      FlatNormals       = false;
+		/// With CullMode::None, lights a back face with its normal reversed, so thin double-sided geometry
+		/// (grass, leaves, cloth) reads the same from either side. The vertex normals pick the front, so a
+		/// mirrored mesh is unaffected. Off: a back face is lit as the front, usually dark.
+		bool      TwoSidedNormals   = false;
+		/// Linear RGB floor on the lit colour, before emissive and fog: each channel is at least
+		/// AmbientFloor x base colour x occlusion, so the surface stays readable in full shadow while lit
+		/// areas are unchanged. Zero, the default, is off. Unlike a scene light it lifts only this material.
+		glm::vec3 AmbientFloor      = { 0.0f, 0.0f, 0.0f };
 
 		Dingo::Texture* AlbedoMap            = nullptr; ///< sRGB-encoded RGBA8; null is white.
 		Dingo::Texture* NormalMap            = nullptr; ///< Tangent-space, green = +v; null is flat.
@@ -60,6 +68,8 @@ namespace Dingo
 		PbrMaterialParams& SetAo(float ao)                              { Ao = ao; return *this; }
 		PbrMaterialParams& SetNormalScale(float scale)                  { NormalScale = scale; return *this; }
 		PbrMaterialParams& SetFlatNormals(bool flat)                    { FlatNormals = flat; return *this; }
+		PbrMaterialParams& SetTwoSidedNormals(bool twoSided)            { TwoSidedNormals = twoSided; return *this; }
+		PbrMaterialParams& SetAmbientFloor(const glm::vec3& floor)      { AmbientFloor = floor; return *this; }
 		PbrMaterialParams& SetAlbedoMap(Dingo::Texture* texture)        { AlbedoMap = texture; return *this; }
 		PbrMaterialParams& SetNormalMap(Dingo::Texture* texture)        { NormalMap = texture; return *this; }
 		PbrMaterialParams& SetMetallicRoughnessMap(Dingo::Texture* texture) { MetallicRoughnessMap = texture; return *this; }

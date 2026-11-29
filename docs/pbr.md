@@ -40,6 +40,32 @@ Material* steel = renderer.CreatePbrMaterial(PbrMaterialParams()
 position) instead of the interpolated vertex normals, for hard-edged low-poly meshes that share
 vertices. A normal map still perturbs the face normal; instancing and shadow passes are unaffected.
 
+`TwoSidedNormals` is for two-sided materials (`CullMode::None`): where the camera sees the back of a
+triangle, the shader lights it with the normal reversed, so a grass blade, leaf or cloth drawn once looks
+the same from either side instead of dark from one. The side is judged against the triangle's own plane
+and the vertex normal marks the front, so a mirrored transform (a negative scale) needs nothing extra and
+smooth normals at a silhouette are not flipped. The reversed normal also sets the back face's shadow
+bias. A normal map's relief reads mirrored on the back. Off by
+default; it changes nothing on a culled material.
+
+`AmbientFloor` is a linear RGB lower bound on the lit colour of one material: each channel of the
+lighting (ambient plus every light, before emissive and fog) is at least `AmbientFloor` times the base
+colour (albedo map, `BaseColor` and mesh colour) times occlusion. A character can then stay readable in a fully shadowed corner while its
+surroundings stay dark, and where the lights are brighter than the floor nothing changes. It scales the
+base colour whatever `Metallic` is, so a metal does not go black. The default, zero, is off.
+
+```cpp
+Material* grass = renderer.CreatePbrMaterial(PbrMaterialParams()
+    .SetMaterial(MaterialParams().SetCullMode(CullMode::None))
+    .SetBaseColor({ 0.3f, 0.6f, 0.2f, 1.0f })
+    .SetTwoSidedNormals(true));
+Material* actor = renderer.CreatePbrMaterial(PbrMaterialParams()
+    .SetAlbedoMap(actorTexture)
+    .SetAmbientFloor(glm::vec3(0.15f)));
+```
+
+Both can also be changed at run time with `Material::SetTwoSidedNormals` and `Material::SetAmbientFloor`.
+
 `SurfaceOverride::Metallic` overrides a mesh's metallic factor on a PBR material.
 `Renderer3D::Statistics::PbrDraws` counts PBR draws.
 

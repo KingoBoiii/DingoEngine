@@ -479,6 +479,8 @@ namespace Dingo
 			[this] { CheckImport(); },
 			[this] { CheckSceneSkinned(); },
 			[this] { CheckFlatNormals(); },
+			[this] { CheckAmbientFloor(); },
+			[this] { CheckTwoSidedNormals(); },
 		};
 	}
 
@@ -692,6 +694,130 @@ namespace Dingo
 			const uint32_t differing = CountDiffering(images[3], images[4], 4.0f / 255.0f, worst);
 			Check(differing > 100 && differing != ~0u,
 				std::format("PBR 12: a 16 x 16 sphere shaded flat differs from the same sphere shaded smooth ({} px differ by more than 4/255, up to {:.0f}/255)", differing, worst * 255.0f));
+		});
+	}
+
+	void PbrMaterialTest::CheckAmbientFloor()
+	{
+		const glm::vec3 base{ 0.9f, 0.5f, 0.2f };
+		const glm::vec3 floor{ 0.25f, 0.2f, 0.15f };
+		const glm::vec3 lightColor{ 1.0f, 0.9f, 0.8f };
+		constexpr float intensity = 0.6f;
+		Material* plain = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_NoFloor"))
+			.SetBaseColor(glm::vec4(base, 1.0f)));
+		Material* floored = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_Floor"))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetAmbientFloor(floor));
+		Material* metal = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_FloorMetal"))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetMetallic(1.0f)
+			.SetAmbientFloor(floor));
+
+		Framebuffer* dark = CreateTarget(2 * k_CellPixels, k_CellPixels);
+		Framebuffer* lit = CreateTarget(k_CellPixels, k_CellPixels);
+		Framebuffer* darkMetal = CreateTarget(k_CellPixels, k_CellPixels);
+		Render(dark, ViewProjection(2, 1), k_Black, [&](Renderer3D& renderer)
+		{
+			LightFrom(renderer, glm::vec3(0.0f, 0.0f, -1.0f), intensity);
+			renderer.SubmitMesh(m_Quad, CellAt(2, 1, 0, 0), glm::vec4(1.0f), plain);
+			renderer.SubmitMesh(m_Quad, CellAt(2, 1, 1, 0), glm::vec4(1.0f), floored);
+		});
+		Render(lit, ViewProjection(1, 1), k_Black, [&](Renderer3D& renderer)
+		{
+			LightFromCamera(renderer, lightColor, intensity, glm::vec3(0.0f));
+			renderer.SubmitMesh(m_Quad, glm::mat4(1.0f), glm::vec4(1.0f), floored);
+		});
+		Render(darkMetal, ViewProjection(1, 1), k_Black, [&](Renderer3D& renderer)
+		{
+			LightFrom(renderer, glm::vec3(0.0f, 0.0f, -1.0f), intensity);
+			renderer.SubmitMesh(m_Quad, glm::mat4(1.0f), glm::vec4(1.0f), metal);
+		});
+
+		ReadAll({ dark, lit, darkMetal }, [=, this](const std::vector<TexturePixels>& images)
+		{
+			const glm::vec3 expectedFloor = glm::clamp(GlslBrdf::LinearToSrgb(floor * base), 0.0f, 1.0f);
+			const glm::vec3 readPlain = CellCentre(images[0], 0, 0);
+			const glm::vec3 readFloor = CellCentre(images[0], 1, 0);
+			Check(LargestDelta(readPlain, glm::vec3(0.0f)) <= k_Tolerance,
+				std::format("PBR 13: a quad no light reaches, without AmbientFloor, is black (read {})", Rgb(readPlain)));
+			Check(LargestDelta(readFloor, expectedFloor) <= k_Tolerance,
+				std::format("PBR 13: its neighbour with AmbientFloor reads floor x base colour (read {}, expected {})", Rgb(readFloor), Rgb(expectedFloor)));
+
+			Surface surface;
+			surface.Base = base;
+			surface.Light = lightColor * intensity;
+			const glm::vec3 expectedLit = Reference(surface);
+			const glm::vec3 readLit = CellCentre(images[1], 0, 0);
+			Check(LargestDelta(readLit, expectedLit) <= k_Tolerance,
+				std::format("PBR 13: a lit quad brighter than its floor is unchanged by it (read {}, expected {})", Rgb(readLit), Rgb(expectedLit)));
+
+			const glm::vec3 readMetal = CellCentre(images[2], 0, 0);
+			Check(LargestDelta(readMetal, expectedFloor) <= k_Tolerance,
+				std::format("PBR 13: a metal's floor scales its base colour too (read {}, expected {})", Rgb(readMetal), Rgb(expectedFloor)));
+		});
+	}
+
+	void PbrMaterialTest::CheckTwoSidedNormals()
+	{
+		const glm::vec3 base{ 0.3f, 0.8f, 0.4f };
+		const glm::vec3 lightColor{ 1.0f, 0.9f, 0.8f };
+		constexpr float intensity = 0.6f;
+		Material* oneSided = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_BackFaceNormals").SetCullMode(CullMode::None))
+			.SetBaseColor(glm::vec4(base, 1.0f)));
+		Material* twoSided = CreatePbr(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("PbrTest_TwoSidedNormals").SetCullMode(CullMode::None))
+			.SetBaseColor(glm::vec4(base, 1.0f))
+			.SetTwoSidedNormals(true));
+
+		const glm::mat4 turned = glm::rotate(glm::mat4(1.0f), glm::pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::mat4 mirrored = glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
+		struct Case { glm::mat4 Transform; Dingo::Material* Material; bool LightBehind; };
+		const Case cases[5] = {
+			{ glm::mat4(1.0f), twoSided, false },
+			{ turned, twoSided, false },
+			{ turned, oneSided, false },
+			{ turned, twoSided, true },
+			{ mirrored, twoSided, false },
+		};
+		Framebuffer* targets[5];
+		for (uint32_t i = 0; i < 5; ++i)
+		{
+			targets[i] = CreateTarget(k_CellPixels, k_CellPixels);
+			Render(targets[i], ViewProjection(1, 1), k_Black, [&](Renderer3D& renderer)
+			{
+				if (cases[i].LightBehind)
+					LightFrom(renderer, glm::vec3(0.0f, 0.0f, -1.0f), intensity);
+				else
+					LightFromCamera(renderer, lightColor, intensity, glm::vec3(0.0f));
+				renderer.SubmitMesh(m_Quad, cases[i].Transform, glm::vec4(1.0f), cases[i].Material);
+			});
+		}
+
+		ReadAll({ targets[0], targets[1], targets[2], targets[3], targets[4] }, [=, this](const std::vector<TexturePixels>& images)
+		{
+			Surface surface;
+			surface.Base = base;
+			surface.Light = lightColor * intensity;
+			const glm::vec3 expected = Reference(surface);
+			const glm::vec3 front = CellCentre(images[0], 0, 0);
+			const glm::vec3 back = CellCentre(images[1], 0, 0);
+			const glm::vec3 backWithout = CellCentre(images[2], 0, 0);
+			const glm::vec3 backLitBehind = CellCentre(images[3], 0, 0);
+			const glm::vec3 mirror = CellCentre(images[4], 0, 0);
+			Check(LargestDelta(front, expected) <= k_Tolerance,
+				std::format("PBR 14: with TwoSidedNormals a quad's front is lit as before (read {}, expected {})", Rgb(front), Rgb(expected)));
+			Check(LargestDelta(back, expected) <= k_Tolerance,
+				std::format("PBR 14: its back, under a light on the camera's side, is lit the same (read {}, expected {})", Rgb(back), Rgb(expected)));
+			Check(LargestDelta(backWithout, glm::vec3(0.0f)) <= k_Tolerance && LargestDelta(expected, glm::vec3(0.0f)) > 0.2f,
+				std::format("PBR 14: without TwoSidedNormals that back face is dark (read {})", Rgb(backWithout)));
+			Check(LargestDelta(backLitBehind, glm::vec3(0.0f)) <= k_Tolerance,
+				std::format("PBR 14: with TwoSidedNormals the back is dark when the light is on the far side (read {})", Rgb(backLitBehind)));
+			Check(LargestDelta(mirror, expected) <= k_Tolerance,
+				std::format("PBR 14: a mirrored quad (negative scale, winding reversed) keeps its front lit (read {}, expected {})", Rgb(mirror), Rgb(expected)));
 		});
 	}
 

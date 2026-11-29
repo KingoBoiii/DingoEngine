@@ -34,7 +34,8 @@ layout(std140, binding = 1) uniform MaterialData
 	vec4 PbrBaseColor;
 	vec4 PbrEmissive; // rgb = colour, a = strength
 	vec4 PbrSurface;  // x = metallic, y = roughness, z = occlusion strength, w = normal scale
-	ivec4 PbrFlags;   // x = fog target: 0 FogColor, 1 black, 2 white; y = 1 translucent; z = 1 has a normal map; w = 1 flat normals
+	ivec4 PbrFlags;   // x = fog target: 0 FogColor, 1 black, 2 white; y = 1 translucent; z = 1 has a normal map; w = bits: 1 flat normals, 2 two-sided normals
+	vec4 PbrAmbientFloor; // rgb = linear floor, a unused
 };
 
 layout(binding = 2) uniform texture2D u_Albedo;
@@ -180,7 +181,19 @@ void main()
 	vec3 emissive = SrgbToLinear(emissiveSample.rgb) * emissiveColor * emissiveStrength;
 
 	vec3 geometricNormal = normalize(v_Normal);
-	if (PbrFlags.w != 0)
+	// The triangle's plane, not the view direction, decides which side is seen, so smooth normals that
+	// lean away at a silhouette are not flipped; the vertex normal, not the winding, marks the front,
+	// so a mirrored transform needs nothing extra.
+	if ((PbrFlags.w & 2) != 0)
+	{
+		vec3 faceNormal = cross(dFdx(v_WorldPosition), dFdy(v_WorldPosition));
+		vec3 toViewer = CameraPosition.w > 0.5 ? CameraPosition.xyz - v_WorldPosition : CameraPosition.xyz;
+		if (dot(faceNormal, toViewer) < 0.0)
+			faceNormal = -faceNormal;
+		if (dot(faceNormal, geometricNormal) < 0.0)
+			geometricNormal = -geometricNormal;
+	}
+	if ((PbrFlags.w & 1) != 0)
 	{
 		vec3 faceNormal = cross(dFdx(v_WorldPosition), dFdy(v_WorldPosition));
 		float faceLength = length(faceNormal);
@@ -225,6 +238,8 @@ void main()
 			shadow = LocalLightShadow(i, v_WorldPosition, geometricNormal);
 		lighting += SrgbToLinear(light.Color.rgb) * DE_PI * (shadow * falloff * falloff * cone * cone) * PbrDirect(normal, toCamera, toLight, NoV, diffuseColor, F0, a);
 	}
+
+	lighting = max(lighting, PbrAmbientFloor.rgb * baseColor * occlusion);
 
 	vec3 finalColor = LinearToSrgb(lighting + emissive);
 	if (ShadowCounts.z != 0)

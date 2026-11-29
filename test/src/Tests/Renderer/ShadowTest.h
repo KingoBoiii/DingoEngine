@@ -23,7 +23,8 @@ namespace Dingo
 	// floor behind a box and behind a pillar 35 m off (a far cascade) goes dark, the floor in the sun
 	// is unchanged to the byte, a ShadowsOnly box through the ECS shadows the floor without being
 	// drawn, the grazed plane doesn't shadow itself while a block on it casts, and the Fox casts onto
-	// the floor; a spot light's
+	// the floor, and of two PBR tiles in the box's shadow the one with an AmbientFloor stays readable while
+	// the floor around it and a tile in the sun are unchanged to the byte; a spot light's
 	// box and each of a point light's four pillars cast, the floor where nothing stands is unchanged
 	// on every cube face and across their seams, eight of twelve lights get a shadow and two
 	// consecutive frames of that scene are identical; and the budget fade dims the last light inside
@@ -68,6 +69,7 @@ namespace Dingo
 		void UpdateProbeChecks();
 		void DrawBudgetSecondFrame();
 		void CheckFadePixels();
+		void DrawFloorTiles(Framebuffer* target, Material* material, const PerspectiveCamera& camera);
 
 	private:
 		TestChecks m_Checks;
@@ -109,6 +111,8 @@ namespace Dingo
 		CheckPair m_SunPair;
 		CheckPair m_AcnePair;
 		CheckPair m_FoxPair;
+		CheckPair m_FloorPair; // On: the tiles with an AmbientFloor; Off: without
+		Material* m_TileMaterials[2] = {}; // without, with an AmbientFloor
 		CheckPair m_SpotPair;
 		CheckPair m_PointPair;
 		CheckPair m_BudgetPair; // the same casting scene twice: On and Off are both on

@@ -95,7 +95,10 @@ namespace Dingo::Internal
 			glm::clamp(FiniteOr(material->GetRoughness(), 0.5f), 0.0f, 1.0f),
 			glm::clamp(FiniteOr(material->GetOcclusion(), 1.0f), 0.0f, 1.0f),
 			FiniteOr(material->GetNormalScale(), 1.0f));
-		data.Flags = glm::ivec4(fogTarget, material->IsTranslucent() ? 1 : 0, hasNormalMap ? 1 : 0, material->GetFlatNormals() ? 1 : 0);
+		const int32_t normalFlags = (material->GetFlatNormals() ? 1 : 0) | (material->GetTwoSidedNormals() ? 2 : 0);
+		data.Flags = glm::ivec4(fogTarget, material->IsTranslucent() ? 1 : 0, hasNormalMap ? 1 : 0, normalFlags);
+		const glm::vec3& ambientFloor = material->GetAmbientFloor();
+		data.AmbientFloor = glm::vec4(IsFinite(ambientFloor) ? glm::max(ambientFloor, glm::vec3(0.0f)) : glm::vec3(0.0f), 0.0f);
 
 		const std::vector<uint8_t>& current = MaterialAccess::GetUniformCPUData(material);
 		if (current.size() == sizeof(data) && std::memcmp(current.data(), &data, sizeof(data)) == 0)
@@ -121,7 +124,9 @@ namespace Dingo::Internal
 			.SetEmissiveStrength(params.EmissiveStrength)
 			.SetOcclusion(params.Ao)
 			.SetNormalScale(params.NormalScale)
-			.SetFlatNormals(params.FlatNormals);
+			.SetFlatNormals(params.FlatNormals)
+			.SetTwoSidedNormals(params.TwoSidedNormals)
+			.SetAmbientFloor(params.AmbientFloor);
 
 		Material* result = Material::Create(material);
 		if (!result)

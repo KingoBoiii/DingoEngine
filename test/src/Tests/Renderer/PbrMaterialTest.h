@@ -40,6 +40,11 @@ namespace Dingo
 	//     through none;
 	// 12. a quad whose vertex normals are tilted away from its face is shaded with them by default and
 	//     with its face normal (+z) under PbrMaterialParams::FlatNormals, as the CPU evaluation says.
+	// 13. PbrMaterialParams::AmbientFloor: a quad the light cannot reach reads floor x base colour (a metal
+	//     too) while its neighbour without one stays black, and a lit quad is unchanged by a floor below it.
+	// 14. PbrMaterialParams::TwoSidedNormals: a CullMode::None quad turned away from the camera is lit like
+	//     its front from a light on the camera's side and dark from one behind it; without the flag it is
+	//     dark; a mirrored quad keeps its front lit.
 	// Check 1 also renders the roughness-0.1 column under a light dim enough that its peak does not clip.
 	class PbrMaterialTest : public GraphicsTest
 	{
@@ -79,6 +84,8 @@ namespace Dingo
 		void CheckImport();
 		void CheckSceneSkinned();
 		void CheckFlatNormals();
+		void CheckAmbientFloor();
+		void CheckTwoSidedNormals();
 
 	private:
 		TestChecks m_Checks;

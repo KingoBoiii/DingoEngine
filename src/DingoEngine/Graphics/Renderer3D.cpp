@@ -2299,6 +2299,8 @@ namespace Dingo
 			twin->SetOcclusion(source->GetOcclusion());
 			twin->SetNormalScale(source->GetNormalScale());
 			twin->SetFlatNormals(source->GetFlatNormals());
+			twin->SetTwoSidedNormals(source->GetTwoSidedNormals());
+			twin->SetAmbientFloor(source->GetAmbientFloor());
 		}
 		else
 		{
