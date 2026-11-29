@@ -780,7 +780,7 @@ Linux must pass on the release commit before it is tagged. Release assets: 32.
 ---
 
 ## v1.3.3 — PBR Ambient Floor, Two-sided Normals and Moonlit Nights
-**Status**: planned.
+**Status**: released on 2026-11-29 (tag on `a228b1cf`, pushed straight to master).
 
 A patch release of additive options, all off by default, so existing materials and scenes render as
 before: two PBR options for Headstone and two night options on the day/night cycle. Nothing is removed.
@@ -811,7 +811,7 @@ and `build-release.yml` builds through those same workflows.
 **Test**: PR #359 ran the PBR Material (75 checks), Shadow Test (35) and Lighting (43) test cases on
 Windows (MSVC, Debug) on Vulkan with validation, DX11 and DX12 with the debug layer: 0 failures, 0 VUIDs.
 PR #360 ran Procedural Sky (36), Shadow Test (35) and Lighting (43) on the same three backends and the
-unit tests (270 cases): 0 failures, 0 VUIDs. Build Windows and Build Linux must pass on the release commit before it is tagged. Release assets: 32.
+unit tests (270 cases): 0 failures, 0 VUIDs. Build Windows and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
 
 ---
 
