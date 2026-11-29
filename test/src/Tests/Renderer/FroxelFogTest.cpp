@@ -1198,6 +1198,7 @@ void main()
 			[this]() { CheckSky(); },
 			[this]() { CheckCustomShader(); },
 			[this]() { CheckScenePath(); },
+			[this]() { CheckLinearFogOverVolume(); },
 			[this]() { CheckOrthographic(); },
 			[this]() { CheckInvalid(); },
 			[this]() { CheckGridBefore(); },
@@ -1532,7 +1533,10 @@ void main()
 				}
 				scene.SubmitLights(r);
 				if (!fogComponent)
+				{
+					r.SetFog(distance);
 					ApplyFog(r);
+				}
 				scene.RenderEntities3D(r);
 			});
 		};
@@ -1542,7 +1546,7 @@ void main()
 			const Worst same = WorstEqual(images[0], images[1]);
 			const Worst differs = WorstEqual(images[0], images[2]);
 			Check(same.Value < 1e-4f, std::format("Froxel 13a: a FogComponent with Volumetric through SubmitLights equals SetVolumetricFog ({})", Describe(same)));
-			Check(differs.Value > 0.01f, std::format("Froxel 13b: it replaces the component's distance fog, which the same component without Volumetric keeps (differs by {:.4f})", differs.Value));
+			Check(differs.Value > 0.01f, std::format("Froxel 13b: it differs from the same component without Volumetric, which has the distance fog alone (differs by {:.4f})", differs.Value));
 		});
 
 		const Renderer3D::Statistics component = render(true, true);
@@ -1553,6 +1557,32 @@ void main()
 		Capture(m_ApplyTarget, set, 2, m_Alive);
 		Check(component.Volumetrics && component.VolumetricDispatches == 2 && distanceOnly.Fogged && !distanceOnly.Volumetrics && distanceOnly.VolumetricDispatches == 0,
 			std::format("Froxel 13c: the component with Volumetric runs the volume and the one without keeps the distance fog (volumetric {} with {} dispatches; distance {} volumetric {})", component.Volumetrics, component.VolumetricDispatches, distanceOnly.Fogged, distanceOnly.Volumetrics));
+	}
+
+	void FroxelFogTest::CheckLinearFogOverVolume()
+	{
+		Fog linear;
+		linear.Mode = FogMode::Linear;
+		linear.Start = 9.0f;
+		linear.End = 22.0f;
+		linear.Color = glm::vec3(0.5f, 0.6f, 0.7f);
+		const float depth = 25.0f;
+
+		const std::shared_ptr<ReadSet> set = MakeReadSet(1, [this, linear](const std::vector<TexturePixels>& images)
+		{
+			const Worst worst = WorstColor(images[0], [&linear](uint32_t, uint32_t) { return linear.Color; });
+			Check(worst.Value < 0.02f, std::format("Froxel 22a: linear distance fog stays on under the froxel volume: a surface past its End is the fog colour ({})", Describe(worst)));
+		});
+
+		const Renderer3D::Statistics stats = RenderApply(*m_Probe, [&](Renderer3D& r)
+		{
+			AppliedLight(r);
+			r.SetFog(linear);
+			ApplyFog(r);
+			SubmitQuad(r, depth, glm::vec4(0.8f, 0.6f, 0.4f, 1.0f));
+		});
+		Capture(m_ApplyTarget, set, 0, m_Alive);
+		Check(stats.Volumetrics && stats.Fogged, std::format("Froxel 22b: the scene runs the volume and keeps the distance fog (volumetric {}, fogged {})", stats.Volumetrics, stats.Fogged));
 	}
 
 	void FroxelFogTest::CheckOrthographic()

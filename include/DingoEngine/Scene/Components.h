@@ -354,7 +354,7 @@ namespace Dingo
 		/// False takes this fog out of the choice without removing the component.
 		bool Enabled = true;
 		/// When set, also submitted with Renderer3D::SetVolumetricFog; it acts only with
-		/// Renderer3DCapabilities::Volumetrics on, and then replaces the distance fog.
+		/// Renderer3DCapabilities::Volumetrics on. Settings still applies over it as a final distance blend.
 		std::optional<VolumetricFog> Volumetric;
 
 		/// Linear fog from 10 to 50 world units, fading to the clear colour.

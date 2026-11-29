@@ -420,12 +420,6 @@ namespace Dingo
 		m_VolumetricScene = true;
 		m_Statistics.Volumetrics = true;
 		m_Statistics.VolumetricTemporal = historyValid;
-		if (m_VolumetricFogSet)
-		{
-			m_CameraData.FogColor = glm::vec4(0.0f);
-			m_CameraData.FogParams = glm::vec4(0.0f);
-		}
-
 		const float firstSliceDepth = fog.NearDistance * std::pow(fog.MaxDistance / fog.NearDistance, 1.0f / static_cast<float>(grid.z));
 		m_CameraData.VolumeParams = glm::vec4(1.0f, fog.NearDistance, 1.0f / data.Slices.z, fog.MaxDistance);
 		m_CameraData.VolumeGrid = glm::vec4(glm::vec3(grid), 1.0f / firstSliceDepth);

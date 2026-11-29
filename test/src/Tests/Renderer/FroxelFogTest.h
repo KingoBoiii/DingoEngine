@@ -120,6 +120,7 @@ namespace Dingo
 		void CheckSky();
 		void CheckCustomShader();
 		void CheckScenePath();
+		void CheckLinearFogOverVolume();
 		void CheckOrthographic();
 		void CheckInvalid();
 		void CheckGridBefore();

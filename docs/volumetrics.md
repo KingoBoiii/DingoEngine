@@ -37,8 +37,11 @@ renderer.SetVolumetricFog(fog);   // scene-scoped, like SetFog: call it before E
 
 In the ECS, give the camera's `FogComponent` a `std::optional<VolumetricFog> Volumetric`.
 `SubmitFog` passes it on, and the `UseClearColor` flag still only affects the distance fog's colour.
-A scene with the capability on and a volumetric fog set **replaces** its distance fog (`Fog` is
-ignored for that scene); a scene with only distance fog keeps it. A perspective camera only: an
+A scene with the capability on and a volumetric fog set keeps its distance fog too: the lit and
+[PBR](pbr.md) shaders apply the froxel volume first and the distance fog over it, as a final blend
+toward the fog colour, so a surface past a `Linear` fog's `End` is the fog colour whatever the volume
+did. A scene with no distance fog renders exactly as before. A game that culls distant props can rely on
+its `Linear` fog being opaque at the cull distance, volumetrics on or off. A perspective camera only: an
 orthographic camera's scene is drawn without the volume.
 
 ## VolumetricFog
@@ -122,7 +125,7 @@ renderer.SubmitFogVolume(hall, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 3
 | `NoiseScale`, `NoiseVelocity`, `NoiseMin`, `NoiseMax` | 4, 0, 1, 1 | Scrolling 3D noise: the world size of one tile, the drift per second, and the range the density is multiplied into. Off when Min equals Max. |
 
 - **A box alone is enough** (H15): the froxel pass runs with a global `VolumetricFog` *or* a froxel
-  volume. Only a global `VolumetricFog` replaces the distance `Fog`; a scene with froxel volumes and no
+  volume. A global `VolumetricFog` keeps the distance `Fog` on top; a scene with froxel volumes and no
   global fog keeps its distance fog and a froxel range of 0.5 to 64.
 - **Budget.** `Capabilities.MaxFogVolumes` (default 8, at most `Renderer3D::k_MaxFogVolumes` = 16) is the most
   a scene draws, at most `k_MaxRaymarchVolumes` = 4 of them Raymarch. Volumes outside the view (and

@@ -361,7 +361,8 @@ namespace Dingo
 
 		/// Froxel volumetric fog for this scene, scene-scoped like SetFog: set it before EndScene,
 		/// which clears it. It takes effect only with Renderer3DCapabilities::Volumetrics on and a
-		/// perspective camera, and then replaces the scene's distance fog. Returns false, warning
+		/// perspective camera. The scene's distance fog (SetFog) still applies over it, as a final blend
+		/// toward its colour. Returns false, warning
 		/// once, for settings it ignores: a non-finite value, a negative Density, HeightFalloff or
 		/// intensity, MaxInScatter, a NearDistance of 0 or less, or a MaxDistance not past NearDistance.
 		/// A non-finite or negative ScatterTint is rejected the same way. Anisotropy is clamped to

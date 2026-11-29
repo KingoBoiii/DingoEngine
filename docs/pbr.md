@@ -66,7 +66,7 @@ limits are in [Environment and skybox](environment.md#image-based-lighting).
 ## Fog
 
 A PBR material takes distance fog like a lit one and, when the scene has [volumetric fog](volumetrics.md),
-samples the froxel volume at texture binding 22 (a custom shader that mirrors the PBR bindings
+samples the froxel volume at texture binding 22, then applies the distance fog over it (a custom shader that mirrors the PBR bindings
 leaves 22 to it).
 
 ## Showcase

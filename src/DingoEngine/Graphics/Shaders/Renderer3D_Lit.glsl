@@ -111,17 +111,18 @@ void main()
 	finalColor += emissiveColor * emissiveStrength;
 	if (ShadowCounts.z != 0)
 		finalColor *= ShadowCascadeTint(v_WorldPosition);
-	if (FogParams.w > 0.5 && CameraPosition.w > 0.5)
-	{
-		// What leaves the target as the fog left it under the material's blend mode: Additive adds
-		// nothing, Multiply multiplies by white.
-		vec3 fogTarget = Surface.w < 0.5 ? FogColor.rgb : vec3(Surface.w < 1.5 ? 0.0 : 1.0);
-		finalColor = mix(finalColor, fogTarget, FogFactor(distance(CameraPosition.xyz, v_WorldPosition)) * FogColor.a);
-	}
 	if (VolumeParams.x > 0.5)
 	{
 		vec4 volume = DE_SampleVolumetricFog(ViewProjection, VolumeParams, VolumeGrid, v_WorldPosition);
 		finalColor = DE_ApplyVolumetricFog(finalColor, volume, Surface.w < 0.5 ? 0 : (Surface.w < 1.5 ? 1 : 2));
+	}
+	if (FogParams.w > 0.5 && CameraPosition.w > 0.5)
+	{
+		// What leaves the target as the fog left it under the material's blend mode: Additive adds
+		// nothing, Multiply multiplies by white. Applied over the froxel volume so a fragment past
+		// the distance fog's end is the fog target.
+		vec3 fogTarget = Surface.w < 0.5 ? FogColor.rgb : vec3(Surface.w < 1.5 ? 0.0 : 1.0);
+		finalColor = mix(finalColor, fogTarget, FogFactor(distance(CameraPosition.xyz, v_WorldPosition)) * FogColor.a);
 	}
 	// Alpha is the mesh colour's alone, never an albedo map's. Only a translucent material's meshes
 	// are sorted and leave depth unwritten, so blend correctly.

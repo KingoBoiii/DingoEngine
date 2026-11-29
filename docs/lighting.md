@@ -181,8 +181,8 @@ More than one candidate at step 2 (or, with none there, at step 3) warns once.
 - **Rejected** with a warning (once) and `false` from `SetFog`: a non-finite value, a negative
   `Density`, or `Linear` with `End` not past `Start`. `MaxOpacity` is clamped to 0..1.
 - **Perspective cameras only.** An orthographic camera's scene draws without fog.
-- **Volumetric fog** (`FogComponent::Volumetric`, `SetVolumetricFog`) replaces the distance fog of a
-  scene that has it and also fogs particles and the sky: see [Volumetric fog](volumetrics.md). Local
+- **Volumetric fog** (`FogComponent::Volumetric`, `SetVolumetricFog`) leaves the distance fog of a
+  scene on, applied over the volume, and also fogs particles and the sky: see [Volumetric fog](volumetrics.md). Local
   `FogVolume`s and a light's `VolumetricIntensity` (point and spot lights scatter in the haze too) are
   described there.
 - **What it covers:** the lit shader's static and skinned draws, emissive and highlights included,
