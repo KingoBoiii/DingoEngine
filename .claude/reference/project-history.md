@@ -218,6 +218,7 @@ The plan is [ROADMAP.md](../../ROADMAP.md) (v0.1 → v1.0); below is what each r
 - **v1.2.1** (released 2026-11-17, tag on `a18833cf`): game components, `Scene::View`/`Each`, `SortComponents` and fixed systems (PR #329, #328); rumble on PlayStation pads on Windows over USB and on Linux through evdev (PR #327, #326); X11 swap-chain surfaces on their own xcb connection (PR #325, refs #186). No GPU or pad run recorded. #186 stays open.
 - **v1.3.0** (released 2026-11-28, PR #347 → `90c27315`): opt-in PBR, cube/mip/3D textures and `.hdr`, environments with skybox and IBL, procedural sky, froxel volumetric fog and raymarch fog volumes, `examples/Dustlight` (PR #343); `KeyTypedEvent` and `DingoUI::TextField` (PR #332, #331); fixes #345, #340, #336, #335.
 - **v1.3.1** (released 2026-11-28, tag on `aaa72237`): `DayNightCycleComponent` with a moon and stars (PR #353); point-light ground-plane falloff (PR #352, #350); PBR `FlatNormals` (PR #351, #349); sky-lit fog ambient and AO fade under fog (PR #346, #344, #341); deferred between-frame texture uploads (PR #338, #337); `build.yml` (PR #348)
+- **v1.3.2** (in progress): linear distance fog kept under volumetric fog (PR #355, #354)
 - **Then**: post-1.0 point and minor releases (1.x), under SemVer ([docs/versioning.md](../../docs/versioning.md)): a minor release adds, a patch release fixes, a removal waits for 2.0.
 
 ### Not in the version train

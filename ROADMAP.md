@@ -761,6 +761,24 @@ Release assets: 32.
 
 ---
 
+## v1.3.2 — Linear Fog Under Volumetric Fog
+**Status**: in progress (notes written, not yet tagged).
+
+A patch release with one fix and no API change.
+
+- **Distance fog under volumetric fog** ([#355](https://github.com/KingoBoiii/DingoEngine/pull/355), [#354](https://github.com/KingoBoiii/DingoEngine/issues/354)): with a global `VolumetricFog` on, a `Linear` distance
+  `Fog` was dropped, so a surface past its `End` was drawn at full strength and view-culled props popped
+  in. The lit and PBR shaders now apply the froxel volume first and the distance fog over it, so a
+  surface past `End` is the fog colour. A scene with no distance fog renders as before; the CPU API is
+  unchanged. Particles and the sky still take the volume only. [Volumetrics](docs/volumetrics.md),
+  [Lighting](docs/lighting.md), [PBR](docs/pbr.md).
+
+**Test**: PR #355 ran the Froxel Fog (92 checks) and Fog Volume (81 checks) test cases on Windows (MSVC,
+Debug, Vulkan only): 0 failures, 0 VUIDs. DX11 and DX12 were not run by the PR. Build Windows and Build
+Linux must pass on the release commit before it is tagged. Release assets: 32.
+
+---
+
 ## Modules — shipped out of band
 Not every system earns a slot in the version train. Some ship as optional **modules**: separately
 versioned add-ons that layer onto a released engine, so they neither block a milestone nor force
