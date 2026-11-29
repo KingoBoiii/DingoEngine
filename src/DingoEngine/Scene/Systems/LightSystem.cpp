@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Scene/Systems/LightSystem.h"
 #include "DingoEngine/Scene/Components.h"
+#include "DingoEngine/Scene/Systems/DayNightLighting.h"
 #include "DingoEngine/Scene/Systems/HierarchySystem.h"
 
 #include "DingoEngine/Graphics/LightMath.h"
@@ -276,32 +277,27 @@ namespace Dingo::Internal::LightSystem
 			if (!cycle.Enabled || HierarchySystem::IsInactive(registry, entity))
 				continue;
 
-			const glm::vec3 sunTravel = cycle.SunTravelDirection(std::isfinite(cycle.TimeOfDay) ? cycle.TimeOfDay : 12.0f);
-			if (!IsFinite(sunTravel))
+			const std::optional<DayNightLighting> lighting = EvaluateDayNight(cycle);
+			if (!lighting)
 				continue;
 
-			const float sunFactor = glm::smoothstep(-0.04f, 0.02f, -sunTravel.y);
-			renderer.SubmitLight(DirectionalLight{ sunTravel, cycle.SunColor, cycle.SunIntensity * sunFactor,
-				cycle.SunCastShadows && sunFactor > 0.01f, cycle.SunShadowStrength, 0xFFFFFFFFu, cycle.SunVolumetricIntensity });
+			renderer.SubmitLight(lighting->Sun);
 			noteLight(entity);
-
-			const float phase = std::isfinite(cycle.MoonPhase) ? std::clamp(cycle.MoonPhase, 0.0f, 1.0f) : 0.5f;
-			const float illumination = 0.5f - 0.5f * std::cos(glm::two_pi<float>() * phase);
-			const float moonFactor = glm::smoothstep(-0.02f, 0.15f, sunTravel.y) * illumination;
-			if (moonFactor * cycle.MoonIntensity > 0.0f)
-				renderer.SubmitLight(DirectionalLight{ -sunTravel, cycle.MoonColor, cycle.MoonIntensity * moonFactor, false, 1.0f, 0xFFFFFFFFu, cycle.MoonVolumetricIntensity });
+			if (lighting->Moon)
+				renderer.SubmitLight(*lighting->Moon);
+			ambient += lighting->NightAmbient;
 
 			if (!moon)
 			{
 				SkyMoon sky;
-				sky.Direction = -sunTravel;
+				sky.Direction = -lighting->SunTravel;
 				sky.Color = cycle.MoonColor;
 				sky.Intensity = cycle.MoonDiscIntensity;
 				sky.DiscRadius = cycle.MoonDiscRadius;
-				sky.Phase = phase;
+				sky.Phase = lighting->MoonPhase;
 				moon = sky;
 
-				const float night = 1.0f - glm::smoothstep(-0.24f, -0.035f, -sunTravel.y);
+				const float night = lighting->Night;
 				if (std::isfinite(cycle.StarIntensity) && std::isfinite(cycle.StarDensity) && cycle.StarIntensity * night > 0.0f && cycle.StarDensity > 0.0f)
 					stars = SkyStars{ cycle.StarIntensity * night, cycle.StarDensity };
 			}

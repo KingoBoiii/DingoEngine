@@ -766,7 +766,9 @@ namespace Dingo
 					Add(section, "Path", std::format("yaw {:.1f}, tilt {:.1f} deg", cycle->PathYaw, cycle->PathTilt));
 					Add(section, "Sun", std::format("intensity {:.2f}, shadows {}", cycle->SunIntensity, Text(cycle->SunCastShadows)));
 					Add(section, "Moon", std::format("intensity {:.3f}, phase {:.2f}, disc {:.1f} deg at {:.1f}", cycle->MoonIntensity, cycle->MoonPhase, cycle->MoonDiscRadius, cycle->MoonDiscIntensity));
+					Add(section, "Moon shadows", std::format("{}, strength {:.2f}", Text(cycle->MoonCastShadows), cycle->MoonShadowStrength));
 					Add(section, "Stars", std::format("intensity {:.2f}, density {:.2f}", cycle->StarIntensity, cycle->StarDensity));
+					Add(section, "Night ambient", std::format("{} x {:.3f}", Text(cycle->NightAmbientColor), cycle->NightAmbientIntensity));
 				}
 
 				if (const RigidBody2DComponent* body = registry.try_get<RigidBody2DComponent>(handle))

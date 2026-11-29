@@ -438,7 +438,7 @@ namespace Dingo
 	/// sun is submitted first, so it is the scene's main directional light unless another light casts
 	/// shadows: a SkyboxComponent with a procedural sky follows it, so the sky turns with the day. The moon
 	/// always sits opposite the sun, rises as the sun sets and fades out below the horizon. The moon casts
-	/// no shadows and adds no ambient light of its own: lift the sky's NightColor for a brighter night.
+	/// shadows only with MoonCastShadows, and NightAmbientIntensity adds an ambient light that fades in at night.
 	/// Use one per scene: each enabled one submits its own sun and moon (the scene holds 4 directional lights),
 	/// and only the first, in entity order, draws the moon and stars in the sky. The clock runs on Scene::OnUpdate's
 	/// capped step, so a long stall slows it rather than skipping time.
@@ -462,6 +462,10 @@ namespace Dingo
 		glm::vec3 MoonColor{ 0.55f, 0.65f, 1.0f }; ///< RGB colour of the moonlight, multiplied by MoonIntensity and the phase.
 		float MoonIntensity = 0.12f; ///< Brightness of a full moon above the horizon; 0 switches the moon's light off.
 		float MoonVolumetricIntensity = 1.0f; ///< As DirectionalLightComponent::VolumetricIntensity.
+		/// As DirectionalLightComponent::CastShadows, for the moon while it lights the scene: above the horizon
+		/// and not a new moon. Only one directional light gets shadows, so the sun keeps them while it still casts.
+		bool MoonCastShadows = false;
+		float MoonShadowStrength = 1.0f; ///< As DirectionalLightComponent::ShadowStrength, for the moon.
 		/// Lit fraction of the moon's cycle, 0 to 1: 0 and 1 are new (no light, dark disc), 0.5 is full. It scales the light.
 		float MoonPhase = 0.5f;
 		/// Angular radius of the moon's disc in degrees, 0 to 10; 0 draws no disc (the light stays).
@@ -474,6 +478,13 @@ namespace Dingo
 		float StarIntensity = 1.0f;
 		/// Multiplier on the number of stars, 0 to 4; see SkyStars::Density.
 		float StarDensity = 1.0f;
+
+		/// RGB colour of the night ambient light, multiplied by NightAmbientIntensity.
+		glm::vec3 NightAmbientColor{ 0.05f, 0.07f, 0.12f };
+		/// Ambient light added at full night, 0 or more; 0 adds none. It fades in and out with the stars and does
+		/// not follow the moon's phase. It adds to the scene's ambient colour, which lit materials use and PBR
+		/// materials use only without environment lighting.
+		float NightAmbientIntensity = 0.0f;
 
 		/// False takes this component out of the clock and the lighting without removing it.
 		bool Enabled = true;

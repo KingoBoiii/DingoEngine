@@ -70,6 +70,7 @@ namespace Dingo
 		void CheckNight();
 		void CheckMoon();
 		void CheckStars();
+		void CheckMoonShadows();
 		void CheckRejections();
 		void StepRebake();
 		void StepFollow();
