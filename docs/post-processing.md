@@ -286,6 +286,9 @@ post.Settings.AntiAliasing.MsaaSamples = 4; // 2, 4 or 8
   multisampled texture with an error, logged once per call site or pass, and bind the white texture
   (the font atlas in ImGui) in its place, so the draw stays valid and shows white.
 
+`examples/Dustlight` has an Anti-aliasing combo in its control panel (F1): Off, FXAA Low, Medium and
+High, and MSAA 2x, 4x and 8x, with the sample count actually used shown under it. The choice isn't saved.
+
 ## For custom shaders
 
 The curves live in an engine include, so a shader of your own can use them:

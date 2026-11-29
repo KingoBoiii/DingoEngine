@@ -1,4 +1,4 @@
-**Status**: open — Phase 1 (FXAA) pushed (`b295af49` + `29f25bc2`); Phase 2a (MSAA plumbing) committed (`95beae21` + `7ab49b73`); Phase 2b (MSAA in the chain) built and GPU-verified, uncommitted; next Phase 3 (showcase)
+**Status**: open — Phase 1 (FXAA) `b295af49` + `29f25bc2`; Phase 2a (MSAA plumbing) `95beae21` + `7ab49b73`; Phase 2b (MSAA in the chain) `79cf311f` + `4b2f501f`, all pushed; Phase 3 (Dustlight showcase) built, awaiting the owner's live look; then the milestone PR
 
 # Anti-aliasing: FXAA, then MSAA
 
@@ -168,6 +168,13 @@ struct PostProcessSettings { ...; AntiAliasingSettings AntiAliasing; };
 
 - Dustlight `ControlPanel.cpp`: Anti-aliasing combo (Off / FXAA Low/Med/High / MSAA 2x/4x/8x, showing the count actually picked after fallback).
 - Docs and release notes.
+
+### Phase 3 as built (2026-11-29)
+
+- `ControlPanel.cpp`: an `Anti-aliasing` combo under the bloom sliders, driven by a preset table (Off, FXAA Low/Medium/High, MSAA 2x/4x/8x) that writes `Mode`, `Fxaa` and `MsaaSamples` on the camera's `PostProcessComponent`. Settings that match no preset show "Custom".
+- Under MSAA a line reads `PostProcessStack::GetStatistics()`: "Using Nx", "Using Nx (device fallback)" when the pick differs from the request, or "MSAA not supported here: off" when `Stats.AntiAliasing` is `None`.
+- Not persisted (O6). `docs/post-processing.md` names the showcase at the end of the Anti-aliasing section.
+- Release build of Dustlight clean on Windows; no new test (UI only).
 
 ## Follow-ups (not in this plan)
 
