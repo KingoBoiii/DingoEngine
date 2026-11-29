@@ -85,22 +85,64 @@ namespace Dingo
 		bool HalfResolution = true;
 	};
 
+	/// How the 3D pass is anti-aliased.
+	enum class AntiAliasingMode
+	{
+		None, ///< No anti-aliasing: the frame is exactly as without it.
+		/// Fast approximate anti-aliasing, a screen-space pass over the finished 8-bit image: it
+		/// smooths geometry edges and high-contrast detail alike, and leaves every pixel away from
+		/// an edge exactly as it was.
+		FXAA
+	};
+
+	/// FXAA's cost against reach: how many steps it walks along an edge to find its ends, and how
+	/// low a contrast still counts as an edge.
+	enum class FxaaQuality
+	{
+		Low,    ///< Shortest edge search, the coarsest threshold: the cheapest.
+		Medium, ///< A balance for most scenes.
+		High    ///< Longest edge search, the finest threshold: catches long shallow edges and faint detail.
+	};
+
+	/// Anti-aliasing for the 3D pass, taken by PostProcessSettings::AntiAliasing. It works with the
+	/// HDR post chain off (PostProcessSettings::Enabled false): the 3D pass then draws into a scene
+	/// target in the render target's own colour format and is filtered into the render target, so
+	/// away from edges the frame equals the one without it (see PostProcessStack for the one
+	/// exception, an sRGB swap chain). With the chain on, the tone map is written to an 8-bit
+	/// image first, so the output is clamped to 0..1 even for a floating-point render target.
+	struct AntiAliasingSettings
+	{
+		AntiAliasingMode Mode = AntiAliasingMode::None; ///< Off by default.
+		FxaaQuality Fxaa = FxaaQuality::Medium; ///< Used by AntiAliasingMode::FXAA.
+	};
+
 	/// Everything PostProcessStack::Begin takes; read when Begin runs, not afterwards.
 	struct PostProcessSettings
 	{
-		/// Off, the 3D pass draws straight into its target, exactly as without the post chain.
+		/// Off, the HDR chain (bloom, ambient occlusion, tone mapping) doesn't run and the 3D pass
+		/// draws straight into its target, exactly as without the post chain, unless AntiAliasing
+		/// asks for a scene target.
 		bool Enabled = false;
 		ToneMapSettings Tone; ///< Applied last, at End.
 		BloomSettings Bloom; ///< Added to the scene before the tone curve.
 		AmbientOcclusionSettings AmbientOcclusion; ///< Applied to the opaque 3D colour.
+		/// Applied last, to the 8-bit image (after the tone map when Enabled). It takes effect on its
+		/// own, with Enabled false, but then without ambient occlusion, bloom, raymarched fog
+		/// volumes or soft particles: those need the HDR chain.
+		AntiAliasingSettings AntiAliasing;
 	};
 
-	/// The 3D pass's post chain. Begin redirects the draws that follow into an HDR scene target
-	/// (RGBA16F
-	// colour and a sampleable depth, the size of the render target that was current, or of its
+	/// The 3D pass's post chain. Begin redirects the draws that follow into a scene target (RGBA16F
+	/// colour and a sampleable depth, the size of the render target that was current, or of its
 	/// Renderer::SetViewport rectangle when one is set); End tone-maps it into that target (within
 	/// that rectangle) and makes both current again. 2D drawn afterwards goes on top untouched: the
-	/// HUD is never tone mapped.
+	/// HUD is never tone mapped or anti-aliased.
+	///
+	/// With PostProcessSettings::Enabled false and an AntiAliasing mode set, the scene target has
+	/// the render target's colour format instead (RGBA8_UNORM for the swap chain) and End filters it
+	/// into the render target: the 8-bit result is exact away from edges, except that Vulkan may
+	/// give the swap chain an sRGB surface, where dark tones can differ by several 8-bit steps.
+	/// With both on, the tone map goes into an 8-bit intermediate and the filter runs on that.
 	///
 	/// @code PostProcessStack& post = Renderer::GetPostProcessStack(); post.Begin(settings);
 	/// renderer3D.BeginScene(camera); renderer3D.Clear(...); ...; renderer3D.EndScene();
@@ -108,8 +150,8 @@ namespace Dingo
 	///
 	/// SceneRenderer does this for a camera entity with a PostProcessComponent. Blending in RGBA16F
 	/// differs from 8-bit by rounding, so ToneMapOperator::None comes within 1/255 of the frame
-	/// with the chain off, not exactly to it. A Begin with Enabled false, or one while the frame
-	/// renders nothing, changes nothing, and its End does nothing either.
+	/// with the chain off, not exactly to it. A Begin with neither Enabled nor an anti-aliasing mode,
+	/// or one while the frame renders nothing, changes nothing, and its End does nothing either.
 	class PostProcessStack
 	{
 	public:
@@ -124,17 +166,18 @@ namespace Dingo
 		PostProcessStack& operator=(const PostProcessStack&) = delete;
 		///@}
 
-		/// Starts the chain: later draws go into an HDR scene target until End. Copies settings, so
+		/// Starts the chain: later draws go into a scene target until End. Copies settings, so
 		/// changing them afterwards waits for the next Begin. A Begin before the previous End is
-		/// ignored (warned once). Takes effect only when settings.Enabled is true and the frame
-		/// renders.
+		/// ignored (warned once). Takes effect only when settings.Enabled is true or an
+		/// anti-aliasing mode is set, and the frame renders.
 		void Begin(const PostProcessSettings& settings);
 		/// With the camera's projection, which ambient occlusion needs to rebuild positions from
 		/// depth; without it AO is skipped (warned once).
 		void Begin(const PostProcessSettings& settings, const glm::mat4& projection);
-		/// Applies ambient occlusion and bloom, tone-maps the scene target into the render target
-		/// that was current at Begin, and makes that target and viewport current again. Does
-		/// nothing when the matching Begin changed nothing.
+		/// With the chain on, applies ambient occlusion and bloom and tone-maps the scene target; then,
+		/// with an anti-aliasing mode set, filters it (the only pass when the chain is off). The
+		/// result goes into the render target that was current at Begin, and that target and
+		/// viewport are made current again. Does nothing when the matching Begin changed nothing.
 		void End();
 
 		/// Applies ambient occlusion to what has been drawn into the scene target so far, once per
@@ -157,7 +200,9 @@ namespace Dingo
 
 		/// Between a Begin that took effect and its End.
 		bool IsActive() const;
-		/// The HDR target the 3D pass draws into while active, else null; the stack owns it.
+		/// The scene target the 3D pass draws into while active, else null; the stack owns it. It is
+		/// RGBA16F with the chain enabled and in the render target's colour format for
+		/// anti-aliasing alone.
 		Framebuffer* GetSceneTarget() const;
 
 		/// Counters for the debug window.
@@ -169,10 +214,14 @@ namespace Dingo
 			uint32_t Height = 0; ///< The last scene target's height in pixels.
 			/// Cached targets, one per Begin of a frame (at each output size).
 			uint32_t SceneTargets = 0;
-			/// GPU memory of every cached target, bloom levels and AO targets included.
+			/// GPU memory of every cached target, bloom levels, AO targets and 8-bit intermediates included.
 			uint64_t TargetBytes = 0;
 			uint32_t BloomScenes = 0; ///< Of Scenes, the ones that bloomed.
 			uint32_t AmbientOcclusionScenes = 0; ///< Of Scenes, the ones with ambient occlusion.
+			uint32_t AntiAliasedScenes = 0; ///< Of Scenes, the ones that were anti-aliased.
+			/// The last scene's anti-aliasing mode, None before any ran.
+			AntiAliasingMode AntiAliasing = AntiAliasingMode::None;
+			bool HdrScene = true; ///< Whether the last scene target was RGBA16F (the chain) and not the caller's format.
 		};
 		/// The counters, updated by Begin and End; the reference stays valid for the stack's life.
 		const Statistics& GetStatistics() const;

@@ -4,6 +4,7 @@
 #include "DingoEngine/Graphics/PostProcessAccess.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/FullscreenPass.h"
+#include "DingoEngine/Graphics/FxaaPreset.h"
 #include "DingoEngine/Graphics/Light.h"
 
 #include <array>
@@ -95,7 +96,11 @@ namespace Dingo
 		struct SceneTarget
 		{
 			Framebuffer* Target = nullptr;
+			bool Hdr = true;              // the chain's RGBA16F target, else the caller's colour format for anti-aliasing alone
+			TextureFormat Format = TextureFormat::RGBA16F;
 			Material* ToneMap = nullptr; // samples this target alone, so its pipelines are built once
+			Framebuffer* Ldr = nullptr;  // HDR only: the tone-mapped image FXAA reads, made on first use
+			std::array<Material*, Internal::k_FxaaPresetCount> Fxaa = {}; // read Ldr (HDR) or Target (anti-aliasing alone)
 			std::unique_ptr<BloomChain> Bloom;
 			std::unique_ptr<AmbientOcclusionChain> AmbientOcclusion;
 			Framebuffer* DepthCopy = nullptr;
@@ -118,6 +123,7 @@ namespace Dingo
 		std::unique_ptr<Internal::FullscreenShader> AmbientOcclusionApplyShader;
 		std::unique_ptr<Internal::FullscreenShader> DepthCopyShader;
 		std::unique_ptr<Internal::FullscreenShader> DepthRestoreShader;
+		std::array<std::unique_ptr<Internal::FullscreenShader>, Internal::k_FxaaPresetCount> FxaaShaders;
 		// What the tone map's bloom slot samples while bloom is off, so its binding set stays complete.
 		Texture* Black = nullptr;
 		// What the AO apply pass's volume slot samples with no froxel volume: transmittance 1. The same
@@ -145,6 +151,7 @@ namespace Dingo
 		uint64_t StatsFrame = 0;
 		bool NestedWarned = false;
 		bool NoProjectionWarned = false;
+		bool DepthOnlyWarned = false;
 
 		static constexpr uint64_t k_MaxIdleFrames = 300;
 
@@ -179,7 +186,10 @@ namespace Dingo
 			DestroyAndDelete(target.DepthCopyMaterial);
 			DestroyAndDelete(target.DepthCopy);
 			DestroyAndDelete(target.DepthRestore);
+			for (Material*& fxaa : target.Fxaa)
+				DestroyAndDelete(fxaa);
 			DestroyAndDelete(target.ToneMap);
+			DestroyAndDelete(target.Ldr);
 			DestroyAndDelete(target.Target);
 		}
 
@@ -425,7 +435,9 @@ namespace Dingo
 
 		static uint64_t TargetBytes(const SceneTarget& target)
 		{
-			uint64_t bytes = static_cast<uint64_t>(target.Target->GetWidth()) * target.Target->GetHeight() * (GetBytesPerPixel(TextureFormat::RGBA16F) + GetBytesPerPixel(TextureFormat::D32));
+			uint64_t bytes = static_cast<uint64_t>(target.Target->GetWidth()) * target.Target->GetHeight() * (GetBytesPerPixel(target.Format) + GetBytesPerPixel(TextureFormat::D32));
+			if (target.Ldr)
+				bytes += static_cast<uint64_t>(target.Ldr->GetWidth()) * target.Ldr->GetHeight() * GetBytesPerPixel(TextureFormat::RGBA8_UNORM);
 			if (target.Bloom)
 			{
 				for (const Framebuffer* level : target.Bloom->Levels)
@@ -438,7 +450,41 @@ namespace Dingo
 			return bytes;
 		}
 
-		SceneTarget& AcquireTarget(uint32_t width, uint32_t height, uint64_t frame)
+		// The 8-bit image FXAA reads after the tone map; the swap chain can't be sampled, so the tone map can't
+		// go straight into it.
+		Framebuffer* EnsureLdr(SceneTarget& target)
+		{
+			if (!target.Ldr)
+			{
+				target.Ldr = Framebuffer::Create(FramebufferParams()
+					.SetDebugName("Post tone-mapped")
+					.SetWidth(static_cast<int32_t>(target.Target->GetWidth()))
+					.SetHeight(static_cast<int32_t>(target.Target->GetHeight()))
+					.AddAttachment({ TextureFormat::RGBA8_UNORM }));
+			}
+			return target.Ldr;
+		}
+
+		Material* EnsureFxaa(SceneTarget& target, FxaaQuality quality)
+		{
+			const uint32_t index = Internal::GetFxaaPresetIndex(quality);
+			if (!FxaaShaders[index])
+			{
+				static constexpr const char* k_Names[Internal::k_FxaaPresetCount] = { "PostFxaaLow", "PostFxaaMedium", "PostFxaaHigh" };
+				FxaaShaders[index] = std::make_unique<Internal::FullscreenShader>(k_Names[index], "PostFxaa.glsl",
+					std::vector<ShaderDefine>{ { "DE_FXAA_PRESET", std::to_string(Internal::GetFxaaPreset(quality)) } });
+			}
+			if (!target.Fxaa[index])
+			{
+				const Framebuffer* source = target.Hdr ? EnsureLdr(target) : target.Target;
+				target.Fxaa[index] = FxaaShaders[index]->CreateMaterial("Post FXAA");
+				target.Fxaa[index]->SetTexture(0, source->GetAttachment(0));
+				target.Fxaa[index]->SetSampler(0, Renderer::GetClampSampler());
+			}
+			return target.Fxaa[index];
+		}
+
+		SceneTarget& AcquireTarget(uint32_t width, uint32_t height, uint64_t frame, bool hdr, TextureFormat format)
 		{
 			for (auto it = Targets.begin(); it != Targets.end();)
 			{
@@ -456,7 +502,7 @@ namespace Dingo
 			// writes back and forth every frame.
 			for (SceneTarget& target : Targets)
 			{
-				if (target.LastFrame != frame && target.Target->GetWidth() == width && target.Target->GetHeight() == height)
+				if (target.LastFrame != frame && target.Hdr == hdr && target.Format == format && target.Target->GetWidth() == width && target.Target->GetHeight() == height)
 				{
 					target.LastFrame = frame;
 					return target;
@@ -464,12 +510,15 @@ namespace Dingo
 			}
 
 			// A target no output of this frame uses yet is resized in place, so a window being dragged
-			// to a new size doesn't leave one target per size behind.
+			// to a new size doesn't leave one target per size behind. Only within its kind: its pipelines
+			// and bindings are built for its format.
 			for (SceneTarget& target : Targets)
 			{
-				if (target.LastFrame != frame)
+				if (target.LastFrame != frame && target.Hdr == hdr && target.Format == format)
 				{
 					target.Target->Resize(width, height);
+					if (target.Ldr)
+						target.Ldr->Resize(width, height);
 					ResizeBloom(target);
 					ResizeAmbientOcclusion(target);
 					if (target.DepthCopy)
@@ -479,25 +528,29 @@ namespace Dingo
 				}
 			}
 
-			if (!ToneMapShader)
-			{
-				ToneMapShader = std::make_unique<Internal::FullscreenShader>("PostToneMap", "PostToneMap.glsl");
-				const uint32_t black = 0xFF000000;
-				Black = Texture::CreateFromData(1, 1, &black, TextureFormat::RGBA, "Post black");
-			}
-
 			SceneTarget& target = Targets.emplace_back();
+			target.Hdr = hdr;
+			target.Format = format;
 			target.Target = Framebuffer::Create(FramebufferParams()
-				.SetDebugName("Post scene target")
+				.SetDebugName(hdr ? "Post scene target" : "Post anti-aliasing scene target")
 				.SetWidth(static_cast<int32_t>(width))
 				.SetHeight(static_cast<int32_t>(height))
-				.AddAttachment({ TextureFormat::RGBA16F })
+				.AddAttachment({ format })
 				.SetDepthSampleable(true));
-			target.ToneMap = ToneMapShader->CreateMaterial("Post tone map");
-			target.ToneMap->SetTexture(0, target.Target->GetAttachment(0));
-			target.ToneMap->SetSampler(0, Renderer::GetPointSampler());
-			target.ToneMap->SetTexture(1, Black);
-			target.ToneMap->SetSampler(1, Renderer::GetClampSampler());
+			if (hdr)
+			{
+				if (!ToneMapShader)
+				{
+					ToneMapShader = std::make_unique<Internal::FullscreenShader>("PostToneMap", "PostToneMap.glsl");
+					const uint32_t black = 0xFF000000;
+					Black = Texture::CreateFromData(1, 1, &black, TextureFormat::RGBA, "Post black");
+				}
+				target.ToneMap = ToneMapShader->CreateMaterial("Post tone map");
+				target.ToneMap->SetTexture(0, target.Target->GetAttachment(0));
+				target.ToneMap->SetSampler(0, Renderer::GetPointSampler());
+				target.ToneMap->SetTexture(1, Black);
+				target.ToneMap->SetSampler(1, Renderer::GetClampSampler());
+			}
 			target.LastFrame = frame;
 			return target;
 		}
@@ -527,6 +580,8 @@ namespace Dingo
 		m_Data->AmbientOcclusionApplyShader.reset();
 		m_Data->DepthCopyShader.reset();
 		m_Data->DepthRestoreShader.reset();
+		for (auto& shader : m_Data->FxaaShaders)
+			shader.reset();
 		DestroyAndDelete(m_Data->Black);
 		DestroyAndDelete(m_Data->ClearVolume);
 		m_Data->Active = false;
@@ -555,13 +610,36 @@ namespace Dingo
 			return;
 		}
 
-		if (!settings.Enabled || Renderer::IsFrameSkipped())
+		if ((!settings.Enabled && settings.AntiAliasing.Mode == AntiAliasingMode::None) || Renderer::IsFrameSkipped())
 		{
 			data.Skipped = true;
 			return;
 		}
 
 		data.Caller = Renderer::GetRenderTarget();
+		// Anti-aliasing alone draws the scene in the caller's own colour format, so blending rounds as it
+		// would without the stack. The swap chain's is taken as RGBA8_UNORM.
+		const bool hdr = settings.Enabled;
+		TextureFormat format = TextureFormat::RGBA16F;
+		if (!hdr)
+		{
+			format = TextureFormat::RGBA8_UNORM;
+			if (data.Caller)
+			{
+				const std::vector<FramebufferAttachment>& attachments = data.Caller->GetParams().Attachments;
+				if (attachments.empty() || attachments[0].Format == TextureFormat::Unknown)
+				{
+					if (!data.DepthOnlyWarned)
+					{
+						DE_CORE_WARN("PostProcessStack: anti-aliasing alone needs a render target with a colour attachment; this Begin is ignored.");
+						data.DepthOnlyWarned = true;
+					}
+					data.Skipped = true;
+					return;
+				}
+				format = attachments[0].Format;
+			}
+		}
 		data.CallerViewport = Renderer::GetViewport();
 		const Framebuffer* output = data.Caller ? data.Caller : Renderer::GetSwapChainFramebuffer();
 		uint32_t width = std::max(output->GetWidth(), 1u);
@@ -575,7 +653,7 @@ namespace Dingo
 		}
 		const uint64_t frame = Renderer::GetFrameIndex();
 
-		Data::SceneTarget& target = data.AcquireTarget(width, height, frame);
+		Data::SceneTarget& target = data.AcquireTarget(width, height, frame, hdr, format);
 		data.CurrentTarget = &target;
 		data.Current = target.Target;
 		data.Settings = settings;
@@ -595,8 +673,11 @@ namespace Dingo
 			data.Stats.Scenes = 0;
 			data.Stats.BloomScenes = 0;
 			data.Stats.AmbientOcclusionScenes = 0;
+			data.Stats.AntiAliasedScenes = 0;
 		}
 		++data.Stats.Scenes;
+		data.Stats.AntiAliasing = settings.AntiAliasing.Mode;
+		data.Stats.HdrScene = hdr;
 		data.Stats.Width = width;
 		data.Stats.Height = height;
 
@@ -606,7 +687,7 @@ namespace Dingo
 	void PostProcessStack::ApplyAmbientOcclusion()
 	{
 		Data& data = *m_Data;
-		if (!data.Active || data.AmbientOcclusionApplied || !data.Settings.AmbientOcclusion.Enabled)
+		if (!data.Active || data.AmbientOcclusionApplied || !data.Settings.Enabled || !data.Settings.AmbientOcclusion.Enabled)
 			return;
 		data.AmbientOcclusionApplied = true;
 
@@ -651,6 +732,12 @@ namespace Dingo
 		if (!data.Active)
 			return nullptr;
 		return data.CopyDepth(*data.CurrentTarget);
+	}
+
+	bool Internal::PostProcessAccess::HasHdrSceneTarget(const PostProcessStack& post, const Framebuffer* target)
+	{
+		const PostProcessStack::Data& data = *post.m_Data;
+		return data.Active && data.Settings.Enabled && data.Current == target;
 	}
 
 	bool Internal::PostProcessAccess::ApplyAmbientOcclusion(PostProcessStack& post)
@@ -712,37 +799,55 @@ namespace Dingo
 		Renderer::BeginGpuTimer("Post");
 
 		Data::SceneTarget& target = *data.CurrentTarget;
-		const BloomSettings& bloom = data.Settings.Bloom;
-		const bool blooms = bloom.Enabled && FiniteOr(bloom.Intensity, 0.0f) > 0.0f;
-		if (blooms)
+		const bool antiAlias = data.Settings.AntiAliasing.Mode == AntiAliasingMode::FXAA;
+		if (target.Hdr)
 		{
-			data.DrawBloom(target, bloom);
-			++data.Stats.BloomScenes;
+			const BloomSettings& bloom = data.Settings.Bloom;
+			const bool blooms = bloom.Enabled && FiniteOr(bloom.Intensity, 0.0f) > 0.0f;
+			if (blooms)
+			{
+				data.DrawBloom(target, bloom);
+				++data.Stats.BloomScenes;
+			}
+
+			// Swapping the slot rebuilds the material's pipelines, so it moves only when bloom is switched.
+			if (blooms != target.ToneMapBlooms)
+			{
+				target.ToneMap->SetTexture(1, blooms ? target.Bloom->Levels[0]->GetAttachment(0) : data.Black);
+				target.ToneMapBlooms = blooms;
+			}
+
+			const ToneMapSettings& tone = data.Settings.Tone;
+			const float knee = std::clamp(FiniteOr(tone.Knee, 0.8f), 0.0f, 0.999f);
+			ToneMapData toneData;
+			toneData.Tone = glm::vec4(
+				static_cast<float>(tone.Operator),
+				std::exp2(std::clamp(FiniteOr(tone.Exposure, 0.0f), -20.0f, 20.0f)),
+				knee,
+				std::max(FiniteOr(tone.WhitePoint, 4.0f), knee + 1e-3f));
+
+			toneData.Bloom = glm::vec4(blooms ? FiniteOr(bloom.Intensity, 0.0f) : 0.0f, 0.0f, 0.0f, 0.0f);
+
+			SetUniformIfChanged(target.ToneMap, toneData);
+			if (antiAlias)
+				Internal::DrawFullscreen(target.ToneMap, data.EnsureLdr(target));
+			else if (data.CallerViewport)
+				Internal::DrawFullscreen(target.ToneMap, data.Caller, *data.CallerViewport);
+			else
+				Internal::DrawFullscreen(target.ToneMap, data.Caller);
 		}
 
-		// Swapping the slot rebuilds the material's pipelines, so it moves only when bloom is switched.
-		if (blooms != target.ToneMapBlooms)
+		if (antiAlias)
 		{
-			target.ToneMap->SetTexture(1, blooms ? target.Bloom->Levels[0]->GetAttachment(0) : data.Black);
-			target.ToneMapBlooms = blooms;
+			Renderer::BeginGpuTimer("AA");
+			Material* fxaa = data.EnsureFxaa(target, data.Settings.AntiAliasing.Fxaa);
+			if (data.CallerViewport)
+				Internal::DrawFullscreen(fxaa, data.Caller, *data.CallerViewport);
+			else
+				Internal::DrawFullscreen(fxaa, data.Caller);
+			Renderer::EndGpuTimer();
+			++data.Stats.AntiAliasedScenes;
 		}
-
-		const ToneMapSettings& tone = data.Settings.Tone;
-		const float knee = std::clamp(FiniteOr(tone.Knee, 0.8f), 0.0f, 0.999f);
-		ToneMapData toneData;
-		toneData.Tone = glm::vec4(
-			static_cast<float>(tone.Operator),
-			std::exp2(std::clamp(FiniteOr(tone.Exposure, 0.0f), -20.0f, 20.0f)),
-			knee,
-			std::max(FiniteOr(tone.WhitePoint, 4.0f), knee + 1e-3f));
-
-		toneData.Bloom = glm::vec4(blooms ? FiniteOr(bloom.Intensity, 0.0f) : 0.0f, 0.0f, 0.0f, 0.0f);
-
-		SetUniformIfChanged(target.ToneMap, toneData);
-		if (data.CallerViewport)
-			Internal::DrawFullscreen(target.ToneMap, data.Caller, *data.CallerViewport);
-		else
-			Internal::DrawFullscreen(target.ToneMap, data.Caller);
 
 		// The 3D pass wrote only the scene target's depth; a later 3D draw into the caller (a gizmo, a
 		// custom pass) would otherwise test against an earlier frame's.

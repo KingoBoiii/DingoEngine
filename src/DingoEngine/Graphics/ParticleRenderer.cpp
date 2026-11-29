@@ -4,6 +4,7 @@
 #include "DingoEngine/Graphics/EngineShaders.h"
 #include "DingoEngine/Graphics/MaterialAccess.h"
 #include "DingoEngine/Graphics/PostProcess.h"
+#include "DingoEngine/Graphics/PostProcessAccess.h"
 
 #include <glm/gtc/matrix_access.hpp>
 
@@ -385,7 +386,7 @@ namespace Dingo::Internal
 		Texture* depth = nullptr;
 		PostProcessStack& post = Renderer::GetPostProcessStack();
 		Framebuffer* target = Renderer::GetRenderTarget();
-		if (anySoft && post.IsActive() && post.GetSceneTarget() == target)
+		if (anySoft && Internal::PostProcessAccess::HasHdrSceneTarget(post, target))
 			depth = post.CopySceneDepth();
 
 		const Framebuffer* drawn = target ? target : Renderer::GetSwapChainFramebuffer();
