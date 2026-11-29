@@ -685,9 +685,9 @@ namespace Dingo
 		both.DistanceFog = true;
 		both.Fog.Density = 0.02f;
 		both.Volumes.push_back(Everywhere(volume));
-		const Renderer3D::Statistics replaced = Draw(both);
-		Check(replaced.Fogged && replaced.Volumetrics && replaced.FogVolumes == 1,
-			std::format("Fog volume 2c: a VolumetricFog keeps the distance fog (fogged {}, volumetrics {}, kept {})", replaced.Fogged, replaced.Volumetrics, replaced.FogVolumes));
+		const Renderer3D::Statistics withBoth = Draw(both);
+		Check(withBoth.Fogged && withBoth.Volumetrics && withBoth.FogVolumes == 1,
+			std::format("Fog volume 2c: a VolumetricFog keeps the distance fog (fogged {}, volumetrics {}, kept {})", withBoth.Fogged, withBoth.Volumetrics, withBoth.FogVolumes));
 		ReadCompare(Scatter(), { 4, 8, 12 }, m_Alive, report, "Fog volume 2d: the global fog and the box add their extinctions (0.06)", both.Fog,
 			[both](const Sample& s) { return ExpectedScatter(both, s); }, 0.01f, 0.01f,
 			[](const Comparison& c) { return std::abs(c.MaxAlpha - 0.06f) < 1e-5f ? std::string() : std::string("the summed extinction is not 0.06"); });

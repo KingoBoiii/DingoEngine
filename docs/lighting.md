@@ -186,7 +186,7 @@ More than one candidate at step 2 (or, with none there, at step 3) warns once.
   `FogVolume`s and a light's `VolumetricIntensity` (point and spot lights scatter in the haze too) are
   described there.
 - **What it covers:** the lit shader's static and skinned draws, emissive and highlights included,
-  before the post chain's tone curve. Particles, custom material shaders (unless they mirror the
+  before the post chain's tone curve. Particles (volume only), custom material shaders (unless they mirror the
   fog members, see [below](#custom-material-shaders)) and the 2D overlay aren't fogged, and the
   background is the clear colour, not fog: match the two, as `UseClearColor` does. A
   [skybox](environment.md) isn't fogged either: set `UseClearColor` to false and `Fog.Color` to the

@@ -217,11 +217,16 @@ ambient colour of 1. Froxel and Raymarch volumes both take it.
 at each pixel's depth, as it does under distance fog: the darkening is scaled by T, so a mesh seen
 through dense fog keeps no AO and haze no surface shows through takes none. Between, it is an
 approximation: at T = 0.5 a crease darkens half as much, and the in-scatter in front of it takes that too.
+A scene that also has a distance fog fades AO by both, so a pixel past the fog's End keeps none.
 
 ## Custom shaders
 
-With the volume active, `FogColor` and `FogParams` are zeroed, so a custom shader that does its own
-distance fog from them gets none unless it includes `Volumetrics.glsl` and samples the volume.
+With the volume active, `FogColor` and `FogParams` still hold the scene's distance fog, so a custom
+shader that does its own distance fog from them gets it, and gets the volume only if it includes
+`Volumetrics.glsl` and samples it. Apply the volume first and the distance fog last, as the lit and PBR
+shaders do.
+
+Particles and the sky take the volume only, never the distance fog.
 
 A shader of your own can sample the same volume. The camera block lives in its own include, so a
 shader that only needs the view can take it without the scene's varyings:
