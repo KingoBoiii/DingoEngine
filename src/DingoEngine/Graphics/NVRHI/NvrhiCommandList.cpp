@@ -208,7 +208,9 @@ namespace Dingo
 		// The source goes back to the state it was in, as Texture::ReadPixels does: a framebuffer
 		// drawn into again in this list is deduped by D3D12's setGraphicsState and must still find its
 		// colour attachment in the render-target state.
-		const nvrhi::ResourceStates srcBefore = m_CommandListHandle->getTextureSubresourceState(srcHandle, 0, 0);
+		nvrhi::ResourceStates srcBefore = m_CommandListHandle->getTextureSubresourceState(srcHandle, 0, 0);
+		if (srcBefore == nvrhi::ResourceStates::Unknown || srcBefore == nvrhi::ResourceStates::Common)
+			srcBefore = srcDesc.initialState;
 
 		// setTextureState is also what makes a Vulkan command buffer hold both textures: NVRHI's
 		// resolveTexture doesn't (see Clear).

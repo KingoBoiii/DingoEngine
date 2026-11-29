@@ -22,7 +22,8 @@ namespace Dingo
 	//  5. a compute shader writes a 16 x 16 x 8 RGBA16F texture through image3D, per-slice readback
 	//     matches, texelFetch reads it back and linear sampling blends between slices;
 	//  6. a material's binding set sees what a compute pass wrote between two draws;
-	//  7. a 4 x 2 RGBE .hdr written by the test loads as RGBA16F (clamped) and RGBA32F.
+	//  7. a 4 x 2 RGBE .hdr written by the test loads as RGBA16F (clamped) and RGBA32F;
+	//  8. ReadPixels on a texture created without data that nothing has used yet returns its pixels.
 	class TextureSubresourceTest : public GraphicsTest
 	{
 	public:
@@ -52,6 +53,7 @@ namespace Dingo
 		void CheckVolume();
 		void CheckRebinding();
 		void CheckHdr();
+		void CheckUntouched();
 
 	private:
 		TestChecks m_Checks;
@@ -80,6 +82,7 @@ namespace Dingo
 		Texture* m_Bound = nullptr;
 		Texture* m_HdrHalf = nullptr;
 		Texture* m_HdrFloat = nullptr;
+		Texture* m_Untouched = nullptr;
 
 		Shader* m_CubeWriteShader = nullptr;
 		Shader* m_CubeSampleShader = nullptr;

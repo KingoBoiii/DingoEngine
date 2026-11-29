@@ -342,6 +342,13 @@ void main() { o_Color = texture(sampler2D(u_Source, u_Sampler), v_TexCoord); }
 			.SetIsStorage(true)
 			.SetInitialData(redPixels.data()));
 
+		m_Untouched = Texture::Create(TextureParams()
+			.SetDebugName("SubresourceTest untouched")
+			.SetWidth(k_BindSize)
+			.SetHeight(k_BindSize)
+			.SetFormat(TextureFormat::RGBA8_UNORM)
+			.SetDimension(TextureDimension::Texture2D));
+
 		m_CubeWriteShader = Shader::CreateFromSource("SubresourceTestCubeWrite", k_CubeWriteSource);
 		m_CubeSampleShader = Shader::CreateFromSource("SubresourceTestCubeSample", k_CubeSampleSource);
 		m_ChainShader = Shader::CreateFromSource("SubresourceTestChain", k_ChainSource);
@@ -774,8 +781,23 @@ void main() { o_Color = texture(sampler2D(u_Source, u_Sampler), v_TexCoord); }
 		}
 	}
 
+	void TextureSubresourceTest::CheckUntouched()
+	{
+		if (!m_Untouched)
+		{
+			Check(false, "the untouched texture was created");
+			return;
+		}
+		ReadBack(m_Untouched, [this](const TexturePixels& pixels)
+		{
+			Check(!pixels.Data.empty() && pixels.Width == k_BindSize && pixels.Height == k_BindSize,
+				"ReadPixels on a texture no frame has used yet reads it back");
+		});
+	}
+
 	void TextureSubresourceTest::RunChecks()
 	{
+		CheckUntouched();
 		CheckCubeRoundTrip();
 		CheckCubeCompute();
 		CheckCubeSampling();
@@ -840,6 +862,7 @@ void main() { o_Color = texture(sampler2D(u_Source, u_Sampler), v_TexCoord); }
 		DestroyAndDelete(m_Bound);
 		DestroyAndDelete(m_HdrHalf);
 		DestroyAndDelete(m_HdrFloat);
+		DestroyAndDelete(m_Untouched);
 		std::error_code error;
 		std::filesystem::remove_all(m_HdrFolder, error);
 		m_Checks.clear();
