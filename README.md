@@ -73,7 +73,7 @@ example is built to demonstrate.
 | v1.2.1 | Game Components & Pad Rumble — game data in the Scene ECS with typed views and fixed systems, PlayStation and Linux pad rumble, an X11 present fix | — | shipped |
 | v1.3.0 | PBR, Environments & Volumetric Fog — opt-in PBR, HDR skybox and IBL, a procedural sky, froxel fog with local volumes, a text field | *Dustlight* | shipped |
 | v1.3.1 | Day/Night Cycle & Lighting Options — a sun and moon clock with stars, point-light ground falloff, PBR flat normals, sky-lit fog | — | shipped |
-| v1.3.2 | Linear Fog Under Volumetric Fog — distance fog is applied over froxel fog again | — | in progress |
+| v1.3.2 | Linear Fog Under Volumetric Fog — distance fog is applied over froxel fog again | — | shipped |
 
 **Shipped out of band**: **scripting** (C# or Lua) and **networking/multiplayer** are optional
 **modules** layered onto a released engine rather than numbered milestones — neither blocks the

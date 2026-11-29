@@ -762,7 +762,7 @@ Release assets: 32.
 ---
 
 ## v1.3.2 — Linear Fog Under Volumetric Fog
-**Status**: in progress (notes written, not yet tagged).
+**Status**: released on 2026-11-29 (tag on `7a13ad7d`, pushed straight to master).
 
 A patch release with one fix and no API change.
 
