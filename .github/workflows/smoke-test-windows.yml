@@ -1,0 +1,41 @@
+name: Smoke test Windows
+
+# Runs on the executables build-windows.yml uploaded earlier in the same run, so only build.yml calls it.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build-configuration: [Release]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        lfs: true
+
+    - uses: ./.github/actions/setup-windows
+
+    - name: Download executables
+      uses: actions/download-artifact@v4
+      with:
+        name: smoke-bin-windows-${{ matrix.build-configuration }}
+        path: build/bin/${{ matrix.build-configuration }}-windows-x86_64
+
+    # GitHub's Windows runners have no GPU: D3D11 and D3D12 run on WARP. Checks only, never timings.
+    - name: Checks on WARP
+      run: .\scripts\ci\windows-smoke-test.ps1 -Config ${{ matrix.build-configuration }} -Tournament
+
+    - name: Upload smoke-test logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: smoke-test-logs-windows-${{ matrix.build-configuration }}
+        path: build/smoke/
+        if-no-files-found: ignore
