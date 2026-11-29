@@ -248,6 +248,8 @@ void main() { o_Color = vec4(texture(sampler2DShadow(u_Depth, u_Compare), vec3(v
 		m_BlendTarget = MakeColorTarget("RenderTargetTest blend", TextureFormat::RGBA16F, 4, 4);
 		m_Batch2DTarget = MakeColorTarget("RenderTargetTest 2D batches", TextureFormat::RGBA16F, 16, 16);
 		m_UploadTarget = MakeColorTarget("RenderTargetTest mid-frame upload", TextureFormat::RGBA8_UNORM, 16, 16);
+		m_CopySourceTarget = MakeColorTarget("RenderTargetTest copy source", TextureFormat::RGBA8_UNORM, 16, 16);
+		m_CopyDestTarget = MakeColorTarget("RenderTargetTest copy destination", TextureFormat::RGBA8_UNORM, 16, 16);
 		const std::vector<uint32_t> red(16, 0xFF0000FFu);
 		m_UploadTexture = Texture::Create(TextureParams()
 			.SetDebugName("RenderTargetTest uploaded")
@@ -534,6 +536,32 @@ void main() { o_Color = vec4(texture(sampler2DShadow(u_Depth, u_Compare), vec3(v
 				std::format("a draw after a mid-frame Texture::Upload samples the new texels ({:.2f}, {:.2f}, {:.2f})", value.r, value.g, value.b));
 		});
 
+		// The second draw finds the framebuffer still bound, which D3D12's setGraphicsState dedupes, so
+		// only CopyTexture restoring its source's state keeps the attachment a render target (#361).
+		if (Internal::CommandList* copyList = Internal::RendererBackend::TryGetRecordingCommandList())
+		{
+			Renderer::Clear(m_CopySourceTarget, { 0.0f, 0.0f, 0.0f, 1.0f });
+			DrawFullscreen(m_AddMaterial, m_CopySourceTarget);
+			copyList->CopyTexture(m_CopyDestTarget->GetAttachment(0), m_CopySourceTarget->GetAttachment(0));
+			DrawFullscreen(m_AddMaterial, m_CopySourceTarget);
+			ReadBack(m_CopySourceTarget, [this](const TexturePixels& pixels)
+			{
+				const glm::vec4 value = pixels.GetPixel(8, 8);
+				Check(Near(value.r, 0.5f, 0.02f) && Near(value.g, 0.25f, 0.02f),
+					std::format("a draw into a framebuffer after CopyTexture read its attachment adds to it ({:.2f}, {:.2f})", value.r, value.g));
+			});
+			ReadBack(m_CopyDestTarget, [this](const TexturePixels& pixels)
+			{
+				const glm::vec4 value = pixels.GetPixel(8, 8);
+				Check(Near(value.r, 0.25f, 0.02f) && Near(value.g, 0.125f, 0.02f),
+					std::format("CopyTexture from a framebuffer attachment copies what was drawn before it ({:.2f}, {:.2f})", value.r, value.g));
+			});
+		}
+		else
+		{
+			Check(false, "the frame's command list is recording when the attachment copy runs");
+		}
+
 		if (m_MultisampleTarget && m_ResolvedTarget)
 		{
 			Texture* multisampled = m_MultisampleTarget->GetAttachment(0);
@@ -633,6 +661,8 @@ void main() { o_Color = vec4(texture(sampler2DShadow(u_Depth, u_Compare), vec3(v
 		DestroyAndDelete(m_Batch2DTarget);
 		DestroyAndDelete(m_ReusedTarget);
 		DestroyAndDelete(m_UploadTarget);
+		DestroyAndDelete(m_CopySourceTarget);
+		DestroyAndDelete(m_CopyDestTarget);
 		DestroyAndDelete(m_UploadTexture);
 		DestroyAndDelete(m_SamplerSwapTarget);
 		DestroyAndDelete(m_SamplerSwapTexture);
