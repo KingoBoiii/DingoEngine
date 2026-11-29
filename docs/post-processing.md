@@ -145,6 +145,26 @@ volume's transmittance T at the pixel: `(c T + L) × mix(1, ao, T)`.
   and 12 at `High`. With the chain on it adds an RGBA8 image of the tone map's output, 4 bytes a pixel.
   With the chain off the scene target is the render target's colour format plus a D32 depth, 8 bytes a
   pixel for RGBA8, and the depth is restored into the caller's like the chain's.
+- **MSAA** multiplies the scene target by its sample count and, in the chain, adds a single-sample
+  image the resolve writes (`Resolved`). A pass for it shows as `MSAA` inside `Post` in the F8 Profiler
+  tab (the weighted resolve, one fullscreen draw, in the chain) or `AA` (the hardware resolve, without
+  the chain). At 1920 x 1080 (2 073 600 pixels), with bloom and ambient occlusion off:
+
+  | Setup | Bytes a pixel | Memory |
+  |---|---|---|
+  | Chain, no anti-aliasing | 12 (RGBA16F + D32) | 24.9 MB |
+  | Chain + FXAA | 16 (adds the RGBA8 `Ldr`) | 33.2 MB |
+  | Chain + MSAA 2x | 32 (2 x 12, + 8 for `Resolved`) | 66.4 MB |
+  | Chain + MSAA 4x | 56 (4 x 12, + 8) | 116.1 MB |
+  | Chain + MSAA 8x | 104 (8 x 12, + 8) | 215.7 MB |
+  | No chain, RGBA8 target, FXAA | 8 (RGBA8 + D32) | 16.6 MB |
+  | No chain, MSAA 2x / 4x / 8x, resolved straight into the caller | 16 / 32 / 64 | 33.2 / 66.4 / 132.7 MB |
+  | The same through the intermediate (swap chain, a viewport, another format or size) | 20 / 36 / 68 | 41.5 / 74.6 / 141.0 MB |
+
+  Under MSAA a copy of the scene depth (R32F, 4 bytes a pixel, 8.3 MB here) is added whenever
+  ambient occlusion runs or the caller has a depth to restore, since a multisampled depth can't be
+  sampled by those passes directly. Bloom and ambient occlusion add what they did before. The F4
+  Renderer tab's *Post chain* section shows the total and the sample count in use.
 
 The F4 Renderer tab's *Post chain* section shows the scenes that ran it, how many were anti-aliased,
 the target size and memory.
@@ -171,7 +191,14 @@ view without anti-aliasing and the right half with it (panel: FXAA, quality, HDR
 scene, a flat pixel is exactly the unfiltered one at each quality (and within 1/255 through the HDR
 chain), pixels on an edge are filtered, alpha is kept, mode `None` equals no pass, the pass stays inside
 a `Renderer::SetViewport` rectangle, the caller's depth is restored, and a camera's `PostProcessComponent`
-in a `Scene` gives the same image as the stack called directly.
+in a `Scene` gives the same image as the stack called directly. The same checks run again with
+`AntiAliasingMode::MSAA` at 2x, 4x and 8x, with and without the chain (flat pixels unchanged, edges
+smoothed, the viewport, depth restore and 2D overlay as for FXAA), and then: the count the stats report
+is the one the device supports nearest the request; ambient occlusion still darkens a crease under
+MSAA; a 1-pixel line 50 times brighter than white leaves no dark halo and keeps many pixels between
+black and white (the weighted resolve), also at +3 EV and -2 EV so the weight follows the tone map's
+exposure; HDR with MSAA inside a viewport touches that viewport alone; and Renderer2D draws a quad
+white instead of sampling a multisampled texture. `--aa=msaa2|msaa4|msaa8` starts the live panel on that count.
 
 ## With the sky and volumetrics
 
@@ -213,6 +240,52 @@ post.Settings.AntiAliasing.Fxaa = FxaaQuality::Medium; // Low, Medium (default) 
 The filter is the engine's own implementation of Timothy Lottes' FXAA 3.11 (NVIDIA), written from the
 published description.
 
+### MSAA
+
+`AntiAliasingMode::MSAA` renders the 3D pass into a multisampled target instead of filtering the
+finished image, so it smooths geometry edges from real coverage samples and leaves textures and
+shader detail alone. It costs memory and bandwidth in proportion to the sample count (see
+*What it costs*):
+
+```cpp
+post.Settings.AntiAliasing.Mode = AntiAliasingMode::MSAA;
+post.Settings.AntiAliasing.MsaaSamples = 4; // 2, 4 or 8
+```
+
+- **With the chain on** the multisampled HDR target is resolved before bloom and the tone map see it,
+  with a **weighted** resolve: each sample counts for `1 / (1 + luminance * exposure)` (Brian
+  Karis' weighting, with the tone map's `Tone.Exposure` so the weight follows what the tone map will
+  see), so one very bright sample doesn't swamp its neighbours. A NaN sample is read as black and an
+  infinite one as 65504, so one bad sample doesn't poison the pixel. A plain average of the HDR samples looks
+  fine until the tone map clips it: a thin line 50 times brighter than white that covers one sample of
+  four averages to 12 times white, which saturates, so the edge keeps the staircase it was meant to
+  lose. At 4x with the `None` curve and an exposure of 0, the weighted resolve leaves that pixel at
+  about a third of white (0.33), and one covering two samples at about 0.96, so edges stay graded; the
+  numbers shift with the coverage, the sample count and the exposure. Bloom, the tone map and ambient occlusion then run as usual.
+- **With the chain off** the 3D pass draws into a multisampled scene target in the render target's own
+  colour format and the hardware resolve writes the average of the samples. When the caller is a
+  single-sample render target of the same format and size and no `Renderer::SetViewport` is active, the
+  resolve goes straight into it and the result is exact. Otherwise (the swap chain, which can't be a
+  resolve destination, a viewport's sub-rectangle, a different format or size) it resolves into a
+  single-sample image of the scene and copies that over, so the result is the same and costs one more
+  fullscreen draw and 4 bytes a pixel.
+- **The count actually used** is `PostProcessStack::GetStatistics().MsaaSamples`. `MsaaSamples` is
+  clamped to 2..8 and rounded to the nearest count the device supports for the scene's colour format
+  and D32, with one warning when that differs from the request. A device with none draws the frame
+  without MSAA: the chain runs unchanged, and without the chain the stack leaves the frame alone.
+  The same goes for a render target whose colour format the hardware can't resolve (an integer
+  format would take one sample instead of averaging), which warns once. A multisampled target that
+  can't be created is remembered per size, so the frame falls back once rather than retrying and
+  logging every frame.
+- **Depth.** Ambient occlusion and the depth restore read a single-sample R32F copy of the multisampled
+  depth (its first sample), refreshed before the restore, so a 3D draw after `End` still depth-tests
+  against this frame's scene.
+- **`GetSceneTarget()`** returns the multisampled target while a scene is drawing under MSAA. Its
+  attachments can't be sampled or read back; draw into it, and resolve through the stack.
+  `Renderer2D`, DingoUI, the ImGui image path and a custom `RenderPass` or `ComputePass` refuse a
+  multisampled texture with an error, logged once per call site or pass, and bind the white texture
+  (the font atlas in ImGui) in its place, so the draw stays valid and shows white.
+
 ## For custom shaders
 
 The curves live in an engine include, so a shader of your own can use them:
@@ -244,4 +317,16 @@ The curves live in an engine include, so a shader of your own can use them:
 - The no-chain scene target is the render target's colour format, so an RGBA8 target matches the frame
   without it exactly away from edges. A Vulkan swap chain with an sRGB format is treated as RGBA8_UNORM
   here, so there dark tones can differ by several 8-bit steps.
+- MSAA smooths geometry edges only. Shader aliasing, alpha-tested edges and a texture's own detail are
+  untouched (use FXAA for those, or both: the modes are exclusive per stack, so pick one per scene).
+  Edge pixels come from the device's sample positions: the standard 2x, 4x and 8x patterns are the
+  same on the three backends and the GPUs tested, but a device with a programmable or different
+  pattern can differ by a few 8-bit steps on an edge pixel.
+- MSAA without the chain draws no ambient occlusion, bloom, soft particles or raymarch volumes, for the
+  reason FXAA doesn't. The scene target is the render target's colour format, so the sRGB swap-chain
+  note above applies, and a resolve into the swap chain goes through the intermediate.
+- The multisampled targets use the count and memory in the table above per output size in use, kept
+  until idle for 300 frames like the others, except that an idle target of the same size at another
+  sample count is freed when a new count is first used (switching 2x, 4x and 8x doesn't leave all
+  three behind). A scene drawn in several viewports at once holds a target for each.
 - The curves other than `Soft` shift every value, so a game re-tuned for them has to stay with them.

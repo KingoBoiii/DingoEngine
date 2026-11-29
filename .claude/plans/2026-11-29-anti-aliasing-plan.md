@@ -1,4 +1,4 @@
-**Status**: open — Phase 1 (FXAA) pushed (`b295af49` + `29f25bc2`); Phase 2a (MSAA plumbing) built and verified, uncommitted; next Phase 2b (MSAA in the chain)
+**Status**: open — Phase 1 (FXAA) pushed (`b295af49` + `29f25bc2`); Phase 2a (MSAA plumbing) committed (`95beae21` + `7ab49b73`); Phase 2b (MSAA in the chain) built and GPU-verified, uncommitted; next Phase 3 (showcase)
 
 # Anti-aliasing: FXAA, then MSAA
 
@@ -144,6 +144,25 @@ struct PostProcessSettings { ...; AntiAliasingSettings AntiAliasing; };
 - `MSAA` enum value + `MsaaSamples`; target variants; weighted HDR resolve (`PostResolve.glsl`) and hardware LDR resolve; MS depth copy; AO and restore rebound to the copy; AA-only MSAA path; `TargetBytes`.
 - Tests: `AntiAliasingTest` checks 6–9 and the MSAA variants of 2, 4, 5; match-key doctest.
 - Docs: `docs/post-processing.md` MSAA, costs and memory table; rendering.md.
+
+### Phase 2b as built (2026-11-29)
+
+- **AA-only resolve (item 4).** The hardware resolve goes straight into the caller only when the caller has a colour attachment, no `Renderer::SetViewport`, one sample, the scene target's format and size; otherwise it resolves into a single-sample `Resolved` and copies with a `DE_RESOLVE_COPY` fullscreen draw (viewport-aware). Chosen over always copying because the direct case (an offscreen target) stays exact and costs no extra draw, and over a direct-only path because the swap chain can't be a resolve destination and a viewport needs a sub-rectangle. The intermediate adds 4 bytes a pixel only when used.
+- **Guards without a public API change.** A thread-local `Internal::MultisampledBindingScope` (`SampleCount.h`), opened only by `Material`'s internal `SetTexture` loops, lets a material bind a multisampled texture; `NvrhiRenderPass`/`NvrhiComputePass::SetTexture` refuse it outside the scope. Renderer2D, DingoUI and ImGui guard at their entries, log once per site and draw white (or the font atlas).
+- **Fallback.** `MsaaSamples` is clamped to 2..8; the mask is the colour format AND D32; one warning per distinct (request, mask). A pick of 1 skips AA-only and runs the HDR chain single-sample; a failed multisample framebuffer retries at 1. `Statistics::AntiAliasing` reports `None` when the pick is 1.
+- **Depth.** AO and the restore bind the R32F copy (sample 0) under MSAA; the copy is refreshed at `End` before the restore.
+- **Check 8 reinterpreted.** "No pixel darker than both neighbours" on a 1-pixel line is nearly vacuous (a single line can't make a local minimum even with a plain resolve), so it stays as the no-halo check, and a decisive one is added: with a luma-50 line and tone operator `None`, a 4x weighted resolve leaves more than 60 edge pixels strictly between black and white (a plain average saturates them). Needs 4x or more; skipped with an info line below that.
+- **Check 9 is driven off the device mask.** The 7900 XTX supports 2/4/8 for RGBA8, RGBA16F and D32 on all three backends, so the fallback itself isn't exercised there; only that the stats report the pick `ChooseMsaaSamples` predicts (an info line says so). llvmpipe (4 only) would exercise it.
+- **Tests.** `SceneTargetKeyTests.cpp` (3 doctest cases, 281 of 281 pass). Antialiasing Test: 29 checks. Render Target Test: 41. `gpu-test.ps1 -Tests "--test=target@30;--test=antialias@30"` on Vulkan (validation layer), DX11, DX12: all pass, no VUIDs, D3D12 debug layer clean. `--aa=msaa4` and `--aa=msaa8` live on Vulkan and DX12: 29 pass each. New expected error line (Renderer2D refusal) added to `$knownErrors`.
+- All four open GPU risks passed: D3D12 multisampled depth SRV, Vulkan resolve validation, AO Multiply blend into the multisampled target, D3D11 RGBA16F resolve.
+- Memory table in docs/post-processing.md is computed from `TargetBytes` at 1920 x 1080.
+
+#### Review fixes (2026-11-29)
+
+- A refused multisampled texture in `RenderPass`/`ComputePass::SetTexture` now binds `Renderer::GetWhiteTexture()` instead of returning, so the binding set stays complete; one error per pass.
+- The weighted resolve takes the tone map's exposure: `ResolveData` uniform (`exp2(Tone.Exposure)`, `SetUniformIfChanged` in `End`), weight `1/(1 + luma * exposure)`, NaN read as black, Inf clamped to 65504. Tests: the bright-line checks also at +3 EV and -2 EV (a mutation with the exposure ignored fails the +3 EV check: 0 edge pixels between black and white against 154). The -2 EV check does not tell the two apart: with the exposure ignored the edge pixels stay between black and white there too.
+- A failed `CreateMultisampleFramebuffer` is remembered per (kind, size) and not retried. An idle target of the same kind and size at another sample count is freed when a new one is built. `PickMsaaSamples` returns 1 for a format the hardware can't resolve (`IsMsaaResolvableFormat`; no integer `TextureFormat` exists today, so defensive). A skipped `Begin` updates `Stats.MsaaSamples` and `Stats.AntiAliasing`.
+- Antialiasing Test: HDR + MSAA inside a viewport, the line checks at +3 and -2 EV (35 checks per backend); the halo check's message now says it is a sanity check.
 
 ## Phase 3: showcase
 
