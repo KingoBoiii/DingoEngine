@@ -814,7 +814,7 @@ PR #360 ran Procedural Sky (36), Shadow Test (35) and Lighting (43) on the same 
 unit tests (270 cases): 0 failures, 0 VUIDs. Build Windows and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
 
 ## v1.3.4 — Anti-aliasing
-**Status**: planned.
+**Status**: released on 2026-11-29 (tag on `378d748b`, pushed straight to master).
 
 A patch release of additive, off-by-default API: the 3D pass gains FXAA and MSAA through
 `PostProcessSettings::AntiAliasing`. With `AntiAliasingSettings::Mode` left at `None`, scenes render as before.
@@ -837,7 +837,7 @@ showing the sample count actually used.
 
 **Test**: PR #362 ran Render Target Test (41 checks) and Antialiasing Test (35) on Windows (MSVC) on the
 RX 7900 XTX on Vulkan with validation, DX11 and DX12: 0 failures, 0 VUIDs, D3D12 debug layer clean; unit
-tests 282/282. Build Windows and Build Linux, with their smoke tests, passed on the release commit.
+tests 282/282. Build Windows and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
 
 ---
 
