@@ -1,7 +1,25 @@
 name: Build Windows
 
+# With release (only build-release.yml sets it), builds what a release ships and uploads the
+# packaged assets as release-windows-<Config>; build-release.yml publishes them.
 on:
   workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      version:
+        description: The assets' version, e.g. 1.3.2.1631 (release only)
+        type: string
+        default: ''
+      de-version:
+        description: major.minor.patch for premake's DE_VERSION (release only)
+        type: string
+        default: ''
+      build-number:
+        description: premake's DE_BUILD_NUMBER (release only)
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -17,10 +35,12 @@ jobs:
       fail-fast: false
       matrix:
         build-configuration: [Debug, Release, Distribution]
-        profile: [false]
-        # Tracy (premake --profile) only compiles in a build that asks for it, so one build keeps it compiling.
-        include:
-          - build-configuration: Release
+        # Tracy (premake --profile) only compiles in a build that asks for it, so one CI build keeps it compiling.
+        profile: ${{ fromJSON(inputs.release && '[false]' || '[false, true]') }}
+        exclude:
+          - build-configuration: Debug
+            profile: true
+          - build-configuration: Distribution
             profile: true
     steps:
     - uses: actions/checkout@v4
@@ -36,18 +56,20 @@ jobs:
     - name: Get version
       id: version
       run: |
-        $base = (Get-Content VERSION).Trim()
-        $parts = $base.Split('.')
-        $commits = git rev-list --count HEAD
-        echo "VERSION=$base.$commits" >> $env:GITHUB_OUTPUT
-        echo "VERSION_MAJOR=$($parts[0])" >> $env:GITHUB_OUTPUT
-        echo "VERSION_MINOR=$($parts[1])" >> $env:GITHUB_OUTPUT
-        echo "VERSION_PATCH=$($parts[2])" >> $env:GITHUB_OUTPUT
-        echo "VERSION_BUILD=$commits" >> $env:GITHUB_OUTPUT
+        if ('${{ inputs.release }}' -eq 'true') {
+          echo "VERSION=${{ inputs.version }}" >> $env:GITHUB_OUTPUT
+          echo "VERSION_BUILD=${{ inputs.build-number }}" >> $env:GITHUB_OUTPUT
+        } else {
+          $base = (Get-Content VERSION).Trim()
+          $commits = git rev-list --count HEAD
+          echo "VERSION=$base.$commits" >> $env:GITHUB_OUTPUT
+          echo "VERSION_BUILD=$commits" >> $env:GITHUB_OUTPUT
+        }
 
     - name: Premake
       working-directory: ${{env.GITHUB_WORKSPACE}}
       env:
+        DE_VERSION: ${{ inputs.de-version }}
         DE_BUILD_NUMBER: ${{steps.version.outputs.VERSION_BUILD}}
       run: premake5 ${{ matrix.profile && '--profile' || '' }} vs2026
 
@@ -61,7 +83,7 @@ jobs:
       run: Copy-Item ".\build\dist\${{matrix.build-configuration}}-windows-x86_64\DingoEngine.lib" ".\build\bin\${{matrix.build-configuration}}-windows-x86_64\DingoEngine\DingoEngine.lib" -Force
 
     - name: Upload static library artifact
-      if: ${{ !matrix.profile }}
+      if: ${{ !inputs.release && !matrix.profile }}
       uses: actions/upload-artifact@v4
       with:
         name: dingo-engine-windows-${{matrix.build-configuration}}-${{steps.version.outputs.VERSION}}
@@ -70,26 +92,26 @@ jobs:
           include/
 
     - name: Copy test assets
-      if: matrix.build-configuration == 'Distribution'
+      if: ${{ !inputs.release && matrix.build-configuration == 'Distribution' }}
       run: |
         robocopy .\test\assets .\build\bin\Distribution-windows-x86_64\Dingo-TestFramework\assets /e /z
         if ($lastexitcode -lt 8) { exit 0 } else { exit 1 }
 
     - name: Copy imgui.ini
-      if: matrix.build-configuration == 'Distribution'
+      if: ${{ !inputs.release && matrix.build-configuration == 'Distribution' }}
       run: |
         robocopy .\test .\build\bin\Distribution-windows-x86_64\Dingo-TestFramework imgui.ini
         if ($lastexitcode -lt 8) { exit 0 } else { exit 1 }
 
     - name: Upload test framework artifacts
-      if: matrix.build-configuration == 'Distribution'
+      if: ${{ !inputs.release && matrix.build-configuration == 'Distribution' }}
       uses: actions/upload-artifact@v4
       with:
         name: dingo-testframework-windows-distribution
         path: .\build\bin\Distribution-windows-x86_64\Dingo-TestFramework
 
     - name: Upload executables for the smoke test
-      if: matrix.build-configuration == 'Release' && !matrix.profile
+      if: ${{ !inputs.release && matrix.build-configuration == 'Release' && !matrix.profile }}
       uses: actions/upload-artifact@v4
       with:
         name: smoke-bin-windows-${{ matrix.build-configuration }}
@@ -97,3 +119,67 @@ jobs:
           build/bin/${{ matrix.build-configuration }}-windows-x86_64/
           !build/bin/${{ matrix.build-configuration }}-windows-x86_64/**/*.lib
         retention-days: 3
+
+    # Distribution executables are built with their PDBs (premake's distributionSymbols) so a
+    # player's minidump can be read, but a PDB never ships in a game: they all move into one
+    # symbols archive. The engine's Distribution library is built without debug info.
+    - name: Collect Distribution symbols
+      if: inputs.release && matrix.build-configuration == 'Distribution'
+      run: |
+        Get-ChildItem .\build\bin\Distribution-windows-x86_64 -Directory | Where-Object { $_.Name -ne 'DingoEngine' } | ForEach-Object {
+          $pdbs = @(Get-ChildItem $_.FullName -Filter *.pdb)
+          if ($pdbs.Count) {
+            New-Item -ItemType Directory -Force ".\symbols\$($_.Name)" | Out-Null
+            $pdbs | Move-Item -Destination ".\symbols\$($_.Name)"
+          }
+        }
+
+    # Each example ships its executable and DLLs beside <Example>.dpak (its assets, packed and
+    # encrypted with its dpak.key), THIRD-PARTY-NOTICES.md and the licence files at the root of its
+    # assets, never assets\.
+    - name: Pack example assets
+      if: inputs.release && matrix.build-configuration == 'Distribution'
+      run: |
+        Get-ChildItem .\examples -Directory | ForEach-Object {
+          $example = $_.Name
+          $bin = ".\build\bin\Distribution-windows-x86_64\$example"
+          .\scripts\pack-assets.ps1 -Example $example -Output "$bin\$example.dpak" -Configuration Distribution
+          Get-ChildItem "$($_.FullName)\assets" -File | Where-Object { $_.Name -match 'licen[cs]e' } | Copy-Item -Destination $bin
+          Copy-Item .\THIRD-PARTY-NOTICES.md -Destination $bin
+        }
+
+    - name: Package engine
+      if: inputs.release
+      run: |
+        $config = "${{ matrix.build-configuration }}"
+        $srcDir = ".\build\bin\$config-windows-x86_64\DingoEngine"
+        Copy-Item .\THIRD-PARTY-NOTICES.md $srcDir
+        robocopy .\include "$srcDir\include" /e /z
+        if ($lastexitcode -ge 8) { exit 1 }
+        robocopy .\vendor\glm "$srcDir\glm" /e /z
+        if ($lastexitcode -ge 8) { exit 1 }
+        robocopy ".\build\bin\$config-windows-x86_64\DingoPack" "$srcDir\tools\DingoPack" *.exe *.dll /z
+        if ($lastexitcode -ge 8) { exit 1 }
+        New-Item -ItemType Directory -Force .\release-assets | Out-Null
+        Compress-Archive -Path "$srcDir\*" -DestinationPath ".\release-assets\DingoEngine-${{steps.version.outputs.VERSION}}-$config-windows-x86_64.zip" -Force
+        exit 0
+
+    - name: Package Distribution symbols and examples
+      if: inputs.release && matrix.build-configuration == 'Distribution'
+      run: |
+        $version = "${{steps.version.outputs.VERSION}}"
+        if (-not (Test-Path .\symbols)) { Write-Error 'No Distribution PDB was collected' }
+        Compress-Archive -Path ".\symbols\*" -DestinationPath ".\release-assets\DingoEngine-$version-Distribution-symbols-windows-x86_64.zip" -Force
+        Get-ChildItem .\examples -Directory | ForEach-Object {
+          $example = $_.Name
+          Compress-Archive -Path ".\build\bin\Distribution-windows-x86_64\$example\*" -DestinationPath ".\release-assets\$example-$version-windows-x86_64.zip" -Force
+        }
+
+    - name: Upload release assets
+      if: inputs.release
+      uses: actions/upload-artifact@v4
+      with:
+        name: release-windows-${{ matrix.build-configuration }}
+        path: release-assets/
+        compression-level: 0
+        if-no-files-found: error
