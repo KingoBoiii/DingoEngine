@@ -125,6 +125,7 @@ namespace Dingo
 			.setCullMode(Utils::ConvertCullModeToNVRHI(m_Params.CullMode))
 			.setFillMode(Utils::ConvertFillModeToNVRHI(m_Params.FillMode))
 			.setFrontCounterClockwise(m_Params.FrontCounterClockwise)
+			.setMultisampleEnable(static_cast<NvrhiFramebuffer*>(m_Params.Framebuffer)->m_FramebufferHandle->getFramebufferInfo().sampleCount > 1)
 			.setDepthBias(m_Params.DepthBias)
 			.setSlopeScaleDepthBias(m_Params.SlopeScaledDepthBias);
 

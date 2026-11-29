@@ -66,7 +66,7 @@ namespace Dingo
 		{
 			// The post chain takes the 3D pass alone: the 2D overlay below draws into the target as before.
 			const PostProcessComponent* post = perspectiveCamera.HasComponent<PostProcessComponent>() ? &perspectiveCamera.GetComponent<PostProcessComponent>() : nullptr;
-			const bool postProcess = post && post->Settings.Enabled;
+			const bool postProcess = post && (post->Settings.Enabled || post->Settings.AntiAliasing.Mode != AntiAliasingMode::None);
 			PostProcessStack& stack = Renderer::GetPostProcessStack();
 			if (postProcess)
 				stack.Begin(post->Settings, perspectiveCamera.GetComponent<CameraComponent>().GetProjection(aspect));

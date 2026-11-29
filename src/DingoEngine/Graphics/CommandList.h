@@ -58,6 +58,10 @@ namespace Dingo::Internal
 		// Copies every layer and mip of src into dst; the two must match in size, layers, mips and format.
 		// Both go back to their usual state afterwards, so a binding set that samples dst stays valid.
 		virtual void CopyTexture(Texture* dst, Texture* src) = 0;
+		// Averages the samples of the multisampled colour texture src into the single-sample dst, which
+		// must match it in size and format. Both go back to their usual state afterwards, so a binding
+		// set that samples dst stays valid. Colour only: depth has no hardware resolve.
+		virtual void ResolveTexture(Texture* dst, Texture* src) = 0;
 		// Copies the first `size` bytes of src into the start of dst, then restores both buffers' usual state.
 		virtual void CopyBuffer(GraphicsBuffer* dst, GraphicsBuffer* src, uint64_t size) = 0;
 

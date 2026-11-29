@@ -161,8 +161,8 @@ namespace Dingo
 		const nvrhi::TextureDesc& dstDesc = dstHandle->getDesc();
 		const nvrhi::TextureDesc& srcDesc = srcHandle->getDesc();
 		DE_CORE_ASSERT(dstDesc.width == srcDesc.width && dstDesc.height == srcDesc.height && dstDesc.depth == srcDesc.depth &&
-			dstDesc.arraySize == srcDesc.arraySize && dstDesc.mipLevels == srcDesc.mipLevels && dstDesc.format == srcDesc.format,
-			"CopyTexture needs textures of the same size, layers, mips and format.");
+			dstDesc.arraySize == srcDesc.arraySize && dstDesc.mipLevels == srcDesc.mipLevels && dstDesc.format == srcDesc.format && dstDesc.sampleCount == srcDesc.sampleCount,
+			"CopyTexture needs textures of the same size, layers, mips, samples and format.");
 
 		m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::CopySource);
 		m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::CopyDest);
@@ -186,6 +186,43 @@ namespace Dingo
 			m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, dstDesc.initialState);
 		if (srcDesc.initialState != nvrhi::ResourceStates::Unknown)
 			m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, srcDesc.initialState);
+		m_CommandListHandle->commitBarriers();
+	}
+
+	void NvrhiCommandList::ResolveTexture(Texture* dst, Texture* src)
+	{
+		DE_CORE_ASSERT(m_HasBegun, "Command list must be begun before resolving a texture.");
+		DE_CORE_ASSERT(dst && src, "Texture is null.");
+
+		nvrhi::ITexture* dstHandle = static_cast<NvrhiTexture*>(dst)->m_Handle;
+		nvrhi::ITexture* srcHandle = static_cast<NvrhiTexture*>(src)->m_Handle;
+		const nvrhi::TextureDesc& dstDesc = dstHandle->getDesc();
+		const nvrhi::TextureDesc& srcDesc = srcHandle->getDesc();
+		if (srcDesc.sampleCount < 2 || dstDesc.sampleCount != 1 || dstDesc.width != srcDesc.width || dstDesc.height != srcDesc.height ||
+			dstDesc.format != srcDesc.format || srcDesc.format == nvrhi::Format::D32 || dstDesc.mipLevels != 1 || dstDesc.arraySize != srcDesc.arraySize)
+		{
+			DE_CORE_ERROR("ResolveTexture: '{}' -> '{}' needs a multisampled colour source and a single-sample destination of the same size and format.", src->GetParams().DebugName, dst->GetParams().DebugName);
+			return;
+		}
+
+		// The source goes back to the state it was in, as Texture::ReadPixels does: a framebuffer
+		// drawn into again in this list is deduped by D3D12's setGraphicsState and must still find its
+		// colour attachment in the render-target state.
+		const nvrhi::ResourceStates srcBefore = m_CommandListHandle->getTextureSubresourceState(srcHandle, 0, 0);
+
+		// setTextureState is also what makes a Vulkan command buffer hold both textures: NVRHI's
+		// resolveTexture doesn't (see Clear).
+		m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::ResolveSource);
+		m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::ResolveDest);
+		m_CommandListHandle->commitBarriers();
+
+		m_CommandListHandle->resolveTexture(dstHandle, nvrhi::AllSubresources, srcHandle, nvrhi::AllSubresources);
+		m_UploadedSinceDraw = m_LastDrawFramebuffer != nullptr;
+
+		if (dstDesc.initialState != nvrhi::ResourceStates::Unknown)
+			m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, dstDesc.initialState);
+		if (srcBefore != nvrhi::ResourceStates::Unknown)
+			m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, srcBefore);
 		m_CommandListHandle->commitBarriers();
 	}
 

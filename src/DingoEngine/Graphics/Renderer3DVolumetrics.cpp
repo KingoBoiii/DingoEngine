@@ -148,7 +148,7 @@ namespace Dingo
 				if (!raymarchKnown)
 				{
 					PostProcessStack& post = Renderer::GetPostProcessStack();
-					raymarchAvailable = post.IsActive() && post.GetSceneTarget() == Renderer::GetRenderTarget();
+					raymarchAvailable = Internal::PostProcessAccess::HasHdrSceneTarget(post, Renderer::GetRenderTarget());
 					raymarchKnown = true;
 				}
 				if (!raymarchAvailable)
@@ -427,7 +427,7 @@ namespace Dingo
 		m_SceneVolumeGrid = m_CameraData.VolumeGrid;
 
 		PostProcessStack& post = Renderer::GetPostProcessStack();
-		if (post.IsActive() && post.GetSceneTarget() == Renderer::GetRenderTarget())
+		if (Internal::PostProcessAccess::HasHdrSceneTarget(post, Renderer::GetRenderTarget()))
 			Internal::PostProcessAccess::SetAmbientOcclusionVolume(post, m_VolumetricIntegrated, m_CameraData.VolumeParams, m_CameraData.VolumeGrid);
 		else
 			Internal::PostProcessAccess::DropAmbientOcclusionVolume(post, m_VolumetricIntegrated);

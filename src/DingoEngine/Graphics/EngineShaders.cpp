@@ -7,6 +7,8 @@ namespace
 #include "Fullscreen.glsl.inl"
 #include "ToneMapping.glsl.inl"
 #include "PostToneMap.glsl.inl"
+#include "PostFxaa.glsl.inl"
+#include "PostResolve.glsl.inl"
 #include "PostBloom.glsl.inl"
 #include "PostAmbientOcclusion.glsl.inl"
 #include "Shadows.glsl.inl"
@@ -59,6 +61,8 @@ namespace
 		{ "Fullscreen.glsl", View(k_Fullscreen_glsl) },
 		{ "ToneMapping.glsl", View(k_ToneMapping_glsl) },
 		{ "PostToneMap.glsl", View(k_PostToneMap_glsl) },
+		{ "PostFxaa.glsl", View(k_PostFxaa_glsl) },
+		{ "PostResolve.glsl", View(k_PostResolve_glsl) },
 		{ "PostBloom.glsl", View(k_PostBloom_glsl) },
 		{ "PostAmbientOcclusion.glsl", View(k_PostAmbientOcclusion_glsl) },
 		{ "Shadows.glsl", View(k_Shadows_glsl) },

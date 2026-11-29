@@ -5,6 +5,8 @@
 #include "NvrhiGraphicsBuffer.h"
 #include "NvrhiShader.h"
 #include "NvrhiTexture.h"
+#include "../SampleCount.h"
+#include "DingoEngine/Graphics/Renderer.h"
 #include "NvrhiSampler.h"
 
 namespace Dingo
@@ -42,6 +44,15 @@ namespace Dingo
 	void NvrhiRenderPass::SetTexture(uint32_t slot, Texture* texture, uint32_t arrayElement)
 	{
 		DE_CORE_ASSERT(texture, "Texture must not be null.");
+		if (!Internal::IsMultisampledBindingAllowed() && Internal::GetTextureSampleCount(texture) > 1)
+		{
+			if (!m_MultisampleRefusalLogged)
+			{
+				DE_CORE_ERROR("RenderPass::SetTexture: '{}' is multisampled and can't be bound; resolve it first. The white texture is bound instead.", texture->GetParams().DebugName);
+				m_MultisampleRefusalLogged = true;
+			}
+			texture = Renderer::GetWhiteTexture();
+		}
 
 		nvrhi::ITexture* handle = static_cast<NvrhiTexture*>(texture)->m_Handle;
 

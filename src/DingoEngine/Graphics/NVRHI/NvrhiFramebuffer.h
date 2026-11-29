@@ -10,7 +10,7 @@ namespace Dingo
 	class NvrhiFramebuffer : public Framebuffer
 	{
 	public:
-		NvrhiFramebuffer(const FramebufferParams& params) : Framebuffer(params), m_Width(params.Width), m_Height(params.Height)
+		NvrhiFramebuffer(const FramebufferParams& params, uint32_t sampleCount = 1) : Framebuffer(params), m_Width(params.Width), m_Height(params.Height), m_SampleCount(sampleCount)
 		{}
 		virtual ~NvrhiFramebuffer() { NvrhiFramebuffer::Destroy(); }
 
@@ -33,6 +33,7 @@ namespace Dingo
 	protected:
 		uint32_t m_Width = 0;
 		uint32_t m_Height = 0;
+		uint32_t m_SampleCount = 1;
 
 		nvrhi::FramebufferHandle m_FramebufferHandle;
 		nvrhi::Viewport m_Viewport;

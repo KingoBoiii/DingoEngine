@@ -33,6 +33,7 @@ namespace Dingo
 		virtual void UploadTexture(Texture* texture, const void* data, uint32_t mip, uint32_t layer, uint64_t rowPitch, uint64_t depthPitch) override;
 
 		virtual void CopyTexture(Texture* dst, Texture* src) override;
+		virtual void ResolveTexture(Texture* dst, Texture* src) override;
 		virtual void CopyBuffer(GraphicsBuffer* dst, GraphicsBuffer* src, uint64_t size) override;
 
 		virtual void SetFramebuffer(Framebuffer* framebuffer) override;

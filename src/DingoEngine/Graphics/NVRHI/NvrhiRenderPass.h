@@ -41,6 +41,7 @@ namespace Dingo
 
 	private:
 		bool m_Valid = false;
+		bool m_MultisampleRefusalLogged = false;
 
 		nvrhi::BindingSetDesc m_BindingSetDesc;
 		nvrhi::BindingSetHandle m_BindingSetHandle;

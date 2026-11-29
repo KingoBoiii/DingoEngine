@@ -523,7 +523,11 @@ namespace Dingo::Internal
 			ImGui::TextDisabled("Not used: no PostProcessComponent or PostProcessStack::Begin has enabled it.");
 		else
 		{
-			ImGui::Text("Scenes     : %u (%u bloomed, %u with AO)   Scene target %u x %u, RGBA16F + D32", post.Scenes, post.BloomScenes, post.AmbientOcclusionScenes, post.Width, post.Height);
+			ImGui::Text("Scenes     : %u (%u bloomed, %u with AO, %u anti-aliased)   Scene target %u x %u, %s + D32", post.Scenes, post.BloomScenes, post.AmbientOcclusionScenes, post.AntiAliasedScenes, post.Width, post.Height, post.HdrScene ? "RGBA16F" : "caller format");
+			if (post.AntiAliasing == AntiAliasingMode::MSAA)
+				ImGui::Text("Anti-aliasing : %ux MSAA, %s", post.MsaaSamples, post.HdrScene ? "weighted resolve before bloom" : "hardware resolve");
+			else
+				ImGui::Text("Anti-aliasing : %s", post.AntiAliasing == AntiAliasingMode::FXAA ? (post.HdrScene ? "FXAA after the tone map" : "FXAA alone") : "Off");
 			ImGui::Text("Targets    : %u cached, %.1f MB", post.SceneTargets, static_cast<double>(post.TargetBytes) / (1024.0 * 1024.0));
 		}
 	}

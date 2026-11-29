@@ -85,6 +85,7 @@ namespace Dingo
 		Shader* m_FillShader = nullptr;
 		Shader* m_SampleShader = nullptr;
 		Shader* m_CompareShader = nullptr;
+		Shader* m_MultisampleShader = nullptr;
 		Material* m_FillMaterial = nullptr;
 		Material* m_AddMaterial = nullptr;
 		Material* m_DepthCopyMaterial = nullptr;
@@ -92,6 +93,10 @@ namespace Dingo
 		Material* m_ResizeCopyMaterial = nullptr;
 		Material* m_UploadMaterial = nullptr;
 		Material* m_SamplerSwapMaterial = nullptr;
+		Material* m_MultisampleMaterial = nullptr;
+		Framebuffer* m_MultisampleTarget = nullptr;
+		Framebuffer* m_ResolvedTarget = nullptr;
+		uint32_t m_MultisampleCount = 1;
 		Sampler* m_CompareSampler = nullptr;
 
 		float m_Time = 0.0f;

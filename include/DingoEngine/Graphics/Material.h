@@ -320,6 +320,10 @@ namespace Dingo
 	private:
 		// The renderers drive these through Internal::MaterialAccess.
 
+		// SetTexture without the multisample refusal, for the engine's own resolve passes that read the
+		// samples with texelFetch.
+		void BindTexture(uint32_t slot, Texture* texture);
+
 		// Binds a shared, engine-owned uniform buffer at binding 0 - the "scene" UBO
 		// (e.g. Renderer3D's camera + light data). When set, the material's own
 		// SetUniform data binds at binding 1 and textures/samplers shift to 2+. When
@@ -390,6 +394,7 @@ namespace Dingo
 		uint64_t m_TextureIds[k_MaxTextureSlots] = {};
 		TextureFormat m_TextureFormats[k_MaxTextureSlots] = {};
 		TextureDimension m_TextureDimensions[k_MaxTextureSlots] = {};
+		bool m_TextureMultisampled[k_MaxTextureSlots] = {};
 		Sampler* m_Samplers[k_MaxSamplerSlots] = {};
 		uint64_t m_SamplerIds[k_MaxSamplerSlots] = {};
 		uint64_t m_BindingRevision = 0;

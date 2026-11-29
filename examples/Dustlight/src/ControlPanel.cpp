@@ -36,6 +36,67 @@ namespace
 		ImGui::Text("%-14s n/a", name);
 	}
 
+	struct AntiAliasingPreset
+	{
+		const char* Label;
+		AntiAliasingMode Mode;
+		FxaaQuality Fxaa;
+		uint32_t Samples;
+	};
+
+	constexpr AntiAliasingPreset k_AntiAliasing[] = {
+		{ "Off", AntiAliasingMode::None, FxaaQuality::Medium, 4 },
+		{ "FXAA Low", AntiAliasingMode::FXAA, FxaaQuality::Low, 4 },
+		{ "FXAA Medium", AntiAliasingMode::FXAA, FxaaQuality::Medium, 4 },
+		{ "FXAA High", AntiAliasingMode::FXAA, FxaaQuality::High, 4 },
+		{ "MSAA 2x", AntiAliasingMode::MSAA, FxaaQuality::Medium, 2 },
+		{ "MSAA 4x", AntiAliasingMode::MSAA, FxaaQuality::Medium, 4 },
+		{ "MSAA 8x", AntiAliasingMode::MSAA, FxaaQuality::Medium, 8 },
+	};
+
+	bool Matches(const AntiAliasingPreset& preset, const AntiAliasingSettings& settings)
+	{
+		if (preset.Mode != settings.Mode)
+			return false;
+		if (preset.Mode == AntiAliasingMode::FXAA)
+			return preset.Fxaa == settings.Fxaa;
+		if (preset.Mode == AntiAliasingMode::MSAA)
+			return preset.Samples == settings.MsaaSamples;
+		return true;
+	}
+
+	void AntiAliasingCombo(AntiAliasingSettings& settings)
+	{
+		const char* current = "Custom";
+		for (const AntiAliasingPreset& preset : k_AntiAliasing)
+			if (Matches(preset, settings))
+				current = preset.Label;
+
+		if (ImGui::BeginCombo("Anti-aliasing", current))
+		{
+			for (const AntiAliasingPreset& preset : k_AntiAliasing)
+			{
+				if (ImGui::Selectable(preset.Label, Matches(preset, settings)))
+				{
+					settings.Mode = preset.Mode;
+					settings.Fxaa = preset.Fxaa;
+					settings.MsaaSamples = preset.Samples;
+				}
+			}
+			ImGui::EndCombo();
+		}
+
+		if (settings.Mode != AntiAliasingMode::MSAA)
+			return;
+		const PostProcessStack::Statistics& stats = Renderer::GetPostProcessStack().GetStatistics();
+		if (stats.AntiAliasing != AntiAliasingMode::MSAA)
+			ImGui::TextDisabled("MSAA not supported here: off");
+		else if (stats.MsaaSamples != settings.MsaaSamples)
+			ImGui::TextDisabled("Using %ux (device fallback)", stats.MsaaSamples);
+		else
+			ImGui::TextDisabled("Using %ux", stats.MsaaSamples);
+	}
+
 	FogVolume& VolumeOf(Entity entity)
 	{
 		return entity.GetComponent<FogVolumeComponent>().Settings;
@@ -93,9 +154,10 @@ namespace Dingo
 		Entity camera = layer.GetCameraEntity();
 		if (camera.IsValid() && camera.HasComponent<PostProcessComponent>())
 		{
-			BloomSettings& bloom = camera.GetComponent<PostProcessComponent>().Settings.Bloom;
-			ImGui::SliderFloat("Bloom intensity", &bloom.Intensity, 0.0f, 1.0f);
-			ImGui::SliderFloat("Bloom threshold", &bloom.Threshold, 0.5f, 4.0f);
+			PostProcessSettings& post = camera.GetComponent<PostProcessComponent>().Settings;
+			ImGui::SliderFloat("Bloom intensity", &post.Bloom.Intensity, 0.0f, 1.0f);
+			ImGui::SliderFloat("Bloom threshold", &post.Bloom.Threshold, 0.5f, 4.0f);
+			AntiAliasingCombo(post.AntiAliasing);
 		}
 
 		ImGui::SeparatorText("Volumetrics");

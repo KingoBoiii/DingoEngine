@@ -1,5 +1,9 @@
 #include "RenderTargetTest.h"
 
+#include "DingoEngine/Graphics/FramebufferFormat.h"
+#include "DingoEngine/Graphics/RendererBackend.h"
+#include "DingoEngine/Graphics/SampleCount.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -97,6 +101,17 @@ layout(binding = 1) uniform texture2D u_Source;
 layout(binding = 2) uniform sampler u_Sampler;
 layout(location = 0) out vec4 o_Color;
 void main() { o_Color = texture(sampler2D(u_Source, u_Sampler), v_TexCoord); }
+)";
+
+		constexpr const char* k_MultisampleShaderSource = R"(
+#type vertex
+#version 450
+void main() { gl_Position = vec4(gl_VertexIndex == 1 ? 1.0 : -1.0, gl_VertexIndex == 2 ? 1.0 : -1.0, 0.0, 1.0); }
+
+#type fragment
+#version 450
+layout(location = 0) out vec4 o_Color;
+void main() { o_Color = vec4(1.0, 0.0, 0.0, 1.0); }
 )";
 
 		constexpr float k_CompareReference = 0.999f;
@@ -256,6 +271,21 @@ void main() { o_Color = vec4(texture(sampler2DShadow(u_Depth, u_Compare), vec3(v
 		m_CompareShader = Shader::CreateFromSource("RenderTargetTestCompare", k_CompareShaderSource);
 		Check(m_FillShader->IsValid() && m_SampleShader->IsValid() && m_CompareShader->IsValid(),
 			"inline shaders compile with #include <DingoEngine/Fullscreen.glsl> as their vertex stage");
+
+		m_MultisampleShader = Shader::CreateFromSource("RenderTargetTestMultisample", k_MultisampleShaderSource);
+		m_MultisampleMaterial = MakeFullscreenMaterial("RenderTargetTestMultisample", m_MultisampleShader);
+		m_MultisampleCount = Internal::PickSampleCount(4, Internal::GetSupportedSampleCounts());
+		if (m_MultisampleCount > 1)
+		{
+			m_MultisampleTarget = Internal::CreateMultisampleFramebuffer(FramebufferParams()
+				.SetDebugName("RenderTargetTest multisample")
+				.SetWidth(16)
+				.SetHeight(16)
+				.AddAttachment({ TextureFormat::RGBA8_UNORM })
+				.SetDepthSampleable(true), m_MultisampleCount);
+			m_ResolvedTarget = MakeColorTarget("RenderTargetTest resolved", TextureFormat::RGBA8_UNORM, 16, 16);
+			Check(m_MultisampleTarget != nullptr, std::format("the device reports {}x multisampling, so an internal multisample framebuffer is created", m_MultisampleCount));
+		}
 
 		m_FillMaterial = MakeFullscreenMaterial("RenderTargetTestFill", m_FillShader);
 		m_AddMaterial = MakeFullscreenMaterial("RenderTargetTestAdd", m_FillShader, BlendMode::Additive);
@@ -503,10 +533,80 @@ void main() { o_Color = vec4(texture(sampler2DShadow(u_Depth, u_Compare), vec3(v
 			Check(value.g > 0.99f && value.r < 0.01f,
 				std::format("a draw after a mid-frame Texture::Upload samples the new texels ({:.2f}, {:.2f}, {:.2f})", value.r, value.g, value.b));
 		});
+
+		if (m_MultisampleTarget && m_ResolvedTarget)
+		{
+			Texture* multisampled = m_MultisampleTarget->GetAttachment(0);
+			Check(Internal::GetTextureSampleCount(multisampled) == m_MultisampleCount && Internal::GetTextureSampleCount(m_MultisampleTarget->GetDepthAttachment()) == m_MultisampleCount
+				&& Internal::GetTextureSampleCount(m_ResolvedTarget->GetAttachment(0)) == 1,
+				std::format("an internal multisample framebuffer gives {}x colour and depth textures, and an ordinary one stays 1x", m_MultisampleCount));
+
+			const auto checkResolved = [this](const char* what)
+			{
+				ReadBack(m_ResolvedTarget, [this, what](const TexturePixels& pixels)
+				{
+					int solid = 0;
+					int clear = 0;
+					int partial = 0;
+					bool inRange = pixels.Data.size() == 16u * 16u * 4u;
+					for (uint32_t y = 0; y < pixels.Height; ++y)
+					{
+						for (uint32_t x = 0; x < pixels.Width; ++x)
+						{
+							const glm::vec4 value = pixels.GetPixel(x, y);
+							inRange = inRange && value.g < 0.01f && value.b < 0.01f && value.a > 0.99f;
+							if (value.r > 0.99f)
+								solid++;
+							else if (value.r < 0.01f)
+								clear++;
+							else
+								partial++;
+						}
+					}
+					Check(inRange && solid > 0 && clear > 0 && partial >= 4,
+						std::format("{} resolves into a 1x target with solid, clear and edge-blended pixels ({} solid, {} clear, {} blended)", what, solid, clear, partial));
+				});
+			};
+
+			Internal::CommandList* commandList = Internal::RendererBackend::TryGetRecordingCommandList();
+			Check(commandList != nullptr, "the frame's command list is recording when the multisample resolve runs");
+			for (int round = 0; round < 2 && commandList; ++round)
+			{
+				Renderer::Clear(m_MultisampleTarget, { 0.0f, 0.0f, 0.0f, 1.0f });
+				DrawFullscreen(m_MultisampleMaterial, m_MultisampleTarget);
+				commandList->ResolveTexture(m_ResolvedTarget->GetAttachment(0), multisampled);
+				checkResolved(round == 0 ? "a multisampled draw" : "a second draw into the same multisample target after the resolve");
+			}
+
+			DE_INFO("Render Target Test: the next three multisample refusals are under test");
+			bool readRefused = false;
+			bool readFinished = false;
+			multisampled->ReadPixels([&readRefused, &readFinished](const TexturePixels& pixels)
+			{
+				readRefused = pixels.Data.empty();
+				readFinished = true;
+			});
+			Check(readFinished && readRefused, "ReadPixels on a multisampled texture is refused with empty pixels");
+
+			Texture* bound = m_UploadMaterial->GetTexture(0);
+			m_UploadMaterial->SetTexture(0, multisampled);
+			Check(m_UploadMaterial->GetTexture(0) == bound, "Material::SetTexture refuses a multisampled texture");
+			const std::vector<uint32_t> upload(16 * 16, 0xFF0000FFu);
+			multisampled->Upload(upload.data());
+		}
+		else
+		{
+			DE_INFO("Render Target Test: the device reports no multisample count above 1; the multisample checks are skipped");
+		}
 	}
 
 	void RenderTargetTest::DestroyGroundworkResources()
 	{
+		DestroyAndDelete(m_MultisampleMaterial);
+		DestroyAndDelete(m_MultisampleShader);
+		DestroyAndDelete(m_MultisampleTarget);
+		DestroyAndDelete(m_ResolvedTarget);
+
 		for (FormatTarget& target : m_FormatTargets)
 			DestroyAndDelete(target.Target);
 		m_FormatTargets.clear();

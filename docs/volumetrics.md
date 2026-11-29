@@ -154,7 +154,7 @@ default half; changing it at run time keeps the textures), and a fullscreen pass
 `colour * T + L`, upsampled by depth so silhouettes get no halo.
 
 - **Needs the post chain.** The march reads the post chain's copy of the scene depth, so a scene
-  drawn without `PostProcessStack` (or to another target) draws the volume as a froxel one instead,
+  drawn without `PostProcessStack` (or to another target, or with the stack doing only FXAA) draws the volume as a froxel one instead,
   logs one warning and counts it in `Statistics::RaymarchFallbacks`. If the raymarch shader fails to
   compile, the volumes are dropped with a logged error, with no froxel fallback.
 - **With the froxel fog** (H10): the result is `(c * Tf + Lf) * Tr + Tf(entry) * Lr`: the global

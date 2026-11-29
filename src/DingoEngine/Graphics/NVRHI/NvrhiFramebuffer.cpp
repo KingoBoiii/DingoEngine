@@ -3,8 +3,10 @@
 #include "DingoEngine/Graphics/FramebufferFormat.h"
 
 #include "DingoEngine/Graphics/GraphicsContext.h"
+#include "DingoEngine/Graphics/GraphicsDevice.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/NVRHI/NvrhiGraphicsContext.h"
+#include "DingoEngine/Graphics/NVRHI/NvrhiTexture.h"
 
 namespace Dingo
 {
@@ -13,14 +15,14 @@ namespace Dingo
 	{
 		for (uint32_t index = 0; index < m_Params.Attachments.size(); ++index)
 		{
-			Texture* attachment = Texture::Create(MakeColorParams(index));
+			Texture* attachment = m_SampleCount > 1 ? Internal::CreateMultisampleTexture(MakeColorParams(index), m_SampleCount) : Texture::Create(MakeColorParams(index));
 			DE_CORE_ASSERT(attachment, "Framebuffer colour texture creation failed.");
 			m_Attachments.push_back(attachment);
 		}
 
 		if (m_Params.EnableDepth)
 		{
-			m_DepthAttachment = Texture::Create(MakeDepthParams());
+			m_DepthAttachment = m_SampleCount > 1 ? Internal::CreateMultisampleTexture(MakeDepthParams(), m_SampleCount) : Texture::Create(MakeDepthParams());
 			DE_CORE_ASSERT(m_DepthAttachment && m_DepthAttachment->GetTextureHandle(), "Framebuffer depth texture creation failed; depth test/write would be silently disabled.");
 		}
 
@@ -91,6 +93,30 @@ namespace Dingo
 
 	namespace Internal
 	{
+
+		Framebuffer* CreateMultisampleFramebuffer(const FramebufferParams& params, uint32_t samples)
+		{
+			if (samples <= 1)
+				return Framebuffer::Create(params);
+			if (!RequireGraphicsDevice("CreateMultisampleFramebuffer"))
+				return nullptr;
+
+			const NvrhiGraphicsContext& context = GraphicsContext::Get().As<NvrhiGraphicsContext>();
+			bool supported = (samples & (samples - 1)) == 0;
+			if (params.EnableDepth)
+				supported = supported && (context.GetSupportedSampleCounts(TextureFormat::D32) & samples) != 0;
+			for (const FramebufferAttachment& attachment : params.Attachments)
+				supported = supported && (context.GetSupportedSampleCounts(attachment.Format) & samples) != 0;
+			if (!supported)
+			{
+				DE_CORE_ERROR("CreateMultisampleFramebuffer: '{}': {} samples is not supported for every attachment format.", params.DebugName, samples);
+				return nullptr;
+			}
+
+			NvrhiFramebuffer* framebuffer = new NvrhiFramebuffer(params, samples);
+			framebuffer->Initialize();
+			return framebuffer;
+		}
 
 		uint64_t GetFramebufferFormatKey(const Framebuffer* framebuffer)
 		{

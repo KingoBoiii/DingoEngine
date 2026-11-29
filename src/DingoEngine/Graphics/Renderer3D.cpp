@@ -14,6 +14,7 @@
 #include "DingoEngine/Graphics/PbrShaders.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
 #include "DingoEngine/Graphics/PostProcess.h"
+#include "DingoEngine/Graphics/PostProcessAccess.h"
 #include "DingoEngine/Graphics/SkinnedVisibility.h"
 #include "DingoEngine/Graphics/StaticBatchData.h"
 #include "DingoEngine/Graphics/TextureReadback.h"
@@ -707,7 +708,7 @@ namespace Dingo
 			// Before ClearSceneLights drops the fog. A later unfogged scene of the same Begin leaves it,
 			// so the fogged scene's distant pixels never take AO.
 			PostProcessStack& post = Renderer::GetPostProcessStack();
-			if (post.IsActive() && post.GetSceneTarget() == Renderer::GetRenderTarget())
+			if (Internal::PostProcessAccess::HasHdrSceneTarget(post, Renderer::GetRenderTarget()))
 			{
 				Fog fog;
 				fog.Mode = static_cast<FogMode>(static_cast<int>(m_CameraData.FogParams.w + 0.5f));
@@ -1975,7 +1976,7 @@ namespace Dingo
 		DE_PROFILE_SCOPE("Renderer3D::DrawTranslucentPass");
 		// AO from the opaque depth behind them would darken them, as it would particles.
 		PostProcessStack& post = Renderer::GetPostProcessStack();
-		if (post.IsActive() && post.GetSceneTarget() == Renderer::GetRenderTarget())
+		if (Internal::PostProcessAccess::HasHdrSceneTarget(post, Renderer::GetRenderTarget()))
 			post.ApplyAmbientOcclusion();
 
 		SkinUploads uploads;

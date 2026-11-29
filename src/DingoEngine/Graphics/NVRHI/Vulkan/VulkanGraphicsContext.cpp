@@ -120,6 +120,7 @@ namespace Dingo
 
 		CreateDevice();
 		CreateDeviceHandle();
+		QuerySupportedSampleCounts();
 	}
 
 	void VulkanGraphicsContext::Shutdown()
@@ -597,6 +598,46 @@ namespace Dingo
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(m_VulkanDevice);
 
 		DE_CORE_TRACE("Created Vulkan device: {}", m_RendererString);
+	}
+
+	void VulkanGraphicsContext::QuerySupportedSampleCounts()
+	{
+		const vk::ImageUsageFlags colorUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled
+			| vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst;
+		const vk::ImageUsageFlags depthUsage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled
+			| vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst;
+		// A sampleable depth is typeless, which NVRHI creates mutable and extended-usage.
+		const vk::ImageCreateFlags depthFlags = vk::ImageCreateFlagBits::eMutableFormat | vk::ImageCreateFlagBits::eExtendedUsage;
+
+		const vk::PhysicalDeviceLimits limits = m_VulkanPhysicalDevice.getProperties().limits;
+		const VkSampleCountFlags colorLimit = static_cast<VkSampleCountFlags>(limits.framebufferColorSampleCounts & limits.sampledImageColorSampleCounts);
+		const VkSampleCountFlags depthLimit = static_cast<VkSampleCountFlags>(limits.framebufferDepthSampleCounts & limits.sampledImageDepthSampleCounts);
+
+		const auto formatCounts = [this](vk::Format format, vk::ImageUsageFlags usage, vk::ImageCreateFlags flags) -> VkSampleCountFlags
+		{
+			try
+			{
+				return static_cast<VkSampleCountFlags>(m_VulkanPhysicalDevice.getImageFormatProperties(format, vk::ImageType::e2D, vk::ImageTiling::eOptimal, usage, flags).sampleCounts);
+			}
+			catch (const vk::SystemError&)
+			{
+				return 1u;
+			}
+		};
+
+		struct ColorFormat { TextureFormat Format; vk::Format Vulkan; };
+		const ColorFormat colorFormats[] = {
+			{ TextureFormat::RGBA8_UNORM, vk::Format::eR8G8B8A8Unorm }, { TextureFormat::RGBA32F, vk::Format::eR32G32B32A32Sfloat },
+			{ TextureFormat::RGBA16F, vk::Format::eR16G16B16A16Sfloat }, { TextureFormat::R11G11B10F, vk::Format::eB10G11R11UfloatPack32 },
+			{ TextureFormat::R8, vk::Format::eR8Unorm }, { TextureFormat::R16F, vk::Format::eR16Sfloat }, { TextureFormat::R32F, vk::Format::eR32Sfloat },
+		};
+
+		FormatSampleCounts counts = {};
+		for (const ColorFormat& color : colorFormats)
+			counts[static_cast<size_t>(color.Format)] = colorLimit & formatCounts(color.Vulkan, colorUsage, {});
+		counts[static_cast<size_t>(TextureFormat::D32)] = depthLimit & formatCounts(vk::Format::eD32Sfloat, depthUsage, depthFlags);
+
+		SetSupportedSampleCounts(counts, "Vulkan");
 	}
 
 	void VulkanGraphicsContext::CreateDeviceHandle()

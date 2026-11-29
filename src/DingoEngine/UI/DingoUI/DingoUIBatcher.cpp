@@ -8,6 +8,7 @@
 #include "DingoEngine/Graphics/GraphicsBuffer.h"
 #include "DingoEngine/Graphics/Pipeline.h"
 #include "DingoEngine/Graphics/RenderPass.h"
+#include "DingoEngine/Graphics/SampleCount.h"
 #include "DingoEngine/Graphics/Renderer.h"
 
 namespace Dingo::Internal
@@ -145,6 +146,16 @@ namespace Dingo::Internal
 				for (uint32_t slot = 0; slot < k_UITextureSlots; ++slot)
 				{
 					Texture* texture = slot < batch.TextureCount ? batch.Textures[slot] : nullptr;
+					if (Internal::GetTextureSampleCount(texture) > 1)
+					{
+						static bool s_Warned = false;
+						if (!s_Warned)
+						{
+							DE_CORE_ERROR("DingoUI: '{}' is multisampled and can't be drawn; resolve it first. It draws white.", texture->GetParams().DebugName);
+							s_Warned = true;
+						}
+						texture = nullptr;
+					}
 					renderPasses[i]->SetTexture(k_TextureBinding, texture ? texture : white, slot);
 				}
 				renderPasses[i]->Bake();

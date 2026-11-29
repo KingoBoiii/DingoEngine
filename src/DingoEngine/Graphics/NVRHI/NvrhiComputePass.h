@@ -60,6 +60,7 @@ namespace Dingo
 		bool m_BindingsValid = false;
 		bool m_FailureLogged = false;
 		bool m_InvalidLogged = false;
+		bool m_MultisampleRefusalLogged = false;
 	};
 
 }
