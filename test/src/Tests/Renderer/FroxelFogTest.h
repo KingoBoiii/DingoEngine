@@ -53,8 +53,8 @@ namespace Dingo
 	//  10. alpha and additive particles are the same blends of their fogged colour;
 	//  11. an Environment's sky is S T(Far) + L(Far);
 	//  12. a custom shader that includes Volumetrics.glsl equals the CPU value;
-	//  13. a FogComponent with Volumetric through Scene::SubmitLights equals SetVolumetricFog and replaces
-	//      its distance fog, and one without it keeps the distance fog;
+	//  13. a FogComponent with Volumetric through Scene::SubmitLights equals SetVolumetricFog with the same distance
+	//      fog, and one without it has the distance fog alone;
 	//  14. a new grid keeps the integrated texture's pointer and id, and the lit, PBR and custom materials
 	//      already drawn draw the same quad against it;
 	//  15. an orthographic camera has no volume;
@@ -120,6 +120,7 @@ namespace Dingo
 		void CheckSky();
 		void CheckCustomShader();
 		void CheckScenePath();
+		void CheckLinearFogOverVolume();
 		void CheckOrthographic();
 		void CheckInvalid();
 		void CheckGridBefore();

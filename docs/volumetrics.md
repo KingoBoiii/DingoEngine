@@ -37,8 +37,11 @@ renderer.SetVolumetricFog(fog);   // scene-scoped, like SetFog: call it before E
 
 In the ECS, give the camera's `FogComponent` a `std::optional<VolumetricFog> Volumetric`.
 `SubmitFog` passes it on, and the `UseClearColor` flag still only affects the distance fog's colour.
-A scene with the capability on and a volumetric fog set **replaces** its distance fog (`Fog` is
-ignored for that scene); a scene with only distance fog keeps it. A perspective camera only: an
+A scene with the capability on and a volumetric fog set keeps its distance fog too: the lit and
+[PBR](pbr.md) shaders apply the froxel volume first and the distance fog over it, as a final blend
+toward the fog colour, so a surface past a `Linear` fog's `End` is the fog colour whatever the volume
+did. A scene with no distance fog renders exactly as before. A game that culls distant props can rely on
+its `Linear` fog being opaque at the cull distance, volumetrics on or off. A perspective camera only: an
 orthographic camera's scene is drawn without the volume.
 
 ## VolumetricFog
@@ -122,7 +125,7 @@ renderer.SubmitFogVolume(hall, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 3
 | `NoiseScale`, `NoiseVelocity`, `NoiseMin`, `NoiseMax` | 4, 0, 1, 1 | Scrolling 3D noise: the world size of one tile, the drift per second, and the range the density is multiplied into. Off when Min equals Max. |
 
 - **A box alone is enough** (H15): the froxel pass runs with a global `VolumetricFog` *or* a froxel
-  volume. Only a global `VolumetricFog` replaces the distance `Fog`; a scene with froxel volumes and no
+  volume. A global `VolumetricFog` keeps the distance `Fog` on top; a scene with froxel volumes and no
   global fog keeps its distance fog and a froxel range of 0.5 to 64.
 - **Budget.** `Capabilities.MaxFogVolumes` (default 8, at most `Renderer3D::k_MaxFogVolumes` = 16) is the most
   a scene draws, at most `k_MaxRaymarchVolumes` = 4 of them Raymarch. Volumes outside the view (and
@@ -214,11 +217,16 @@ ambient colour of 1. Froxel and Raymarch volumes both take it.
 at each pixel's depth, as it does under distance fog: the darkening is scaled by T, so a mesh seen
 through dense fog keeps no AO and haze no surface shows through takes none. Between, it is an
 approximation: at T = 0.5 a crease darkens half as much, and the in-scatter in front of it takes that too.
+A scene that also has a distance fog fades AO by both, so a pixel past the fog's End keeps none.
 
 ## Custom shaders
 
-With the volume active, `FogColor` and `FogParams` are zeroed, so a custom shader that does its own
-distance fog from them gets none unless it includes `Volumetrics.glsl` and samples the volume.
+With the volume active, `FogColor` and `FogParams` still hold the scene's distance fog, so a custom
+shader that does its own distance fog from them gets it, and gets the volume only if it includes
+`Volumetrics.glsl` and samples it. Apply the volume first and the distance fog last, as the lit and PBR
+shaders do.
+
+Particles and the sky take the volume only, never the distance fog.
 
 A shader of your own can sample the same volume. The camera block lives in its own include, so a
 shader that only needs the view can take it without the scene's varyings:

@@ -128,7 +128,8 @@ namespace Dingo
 	/// scatters the scene's ambient and directional light toward the camera, with shafts where a
 	/// shadow-casting directional light is blocked. Colours are in display space, like Fog: a white
 	/// medium under an ambient of A scatters A. It acts only when Renderer3DCapabilities::Volumetrics
-	/// is on, and replaces the scene's distance fog.
+	/// is on. The scene's distance fog (Fog), if set, still applies over it as a final distance blend toward
+	/// its colour, so a surface past a Linear fog's End is the fog colour.
 	struct VolumetricFog
 	{
 		/// Extinction per world unit at BaseHeight and below, the same unit as Fog::Density in

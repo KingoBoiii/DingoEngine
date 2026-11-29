@@ -135,18 +135,19 @@ vec3 PbrAmbient(vec3 diffuseColor, vec3 F0, float roughness, float NoV, float oc
 	return EnvironmentParams.x > 0.5 ? ibl : flatAmbient;
 }
 
-// Fog as the lit shader applies it: the distance fog, or the froxel volume when the scene has one.
+// The froxel volume first, then the distance fog over it, so a fragment past the distance fog's end
+// is the fog target whatever the volume did.
 vec3 ApplySceneFog(vec3 color)
 {
-	if (FogParams.w > 0.5 && CameraPosition.w > 0.5)
-	{
-		vec3 fogTarget = PbrFlags.x == 0 ? FogColor.rgb : vec3(PbrFlags.x == 1 ? 0.0 : 1.0);
-		color = mix(color, fogTarget, FogFactor(distance(CameraPosition.xyz, v_WorldPosition)) * FogColor.a);
-	}
 	if (VolumeParams.x > 0.5)
 	{
 		vec4 volume = DE_SampleVolumetricFog(ViewProjection, VolumeParams, VolumeGrid, v_WorldPosition);
 		color = DE_ApplyVolumetricFog(color, volume, PbrFlags.x);
+	}
+	if (FogParams.w > 0.5 && CameraPosition.w > 0.5)
+	{
+		vec3 fogTarget = PbrFlags.x == 0 ? FogColor.rgb : vec3(PbrFlags.x == 1 ? 0.0 : 1.0);
+		color = mix(color, fogTarget, FogFactor(distance(CameraPosition.xyz, v_WorldPosition)) * FogColor.a);
 	}
 	return color;
 }

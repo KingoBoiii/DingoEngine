@@ -21,7 +21,7 @@ namespace Dingo
 	//  The next checks read the scatter and integrated volumes back, on a 32 x 18 x 16 grid without Temporal
 	//  unless said (the froxel sample of a texel is its slice's centre), against a CPU mirror of the medium:
 	//  2. a box with no VolumetricFog keeps the distance fog and holds exactly its own extinction, and a
-	//     VolumetricFog replaces the distance fog;
+	//     VolumetricFog keeps the distance fog on top;
 	//  3. a rotated box's extinction inside, outside and across its edge fade; 4. the same for an ellipsoid;
 	//  5. a tall volume's height fade and band at every texel from 0 to 20 m above its bottom;
 	//  6. near and far fades scale the in-scatter with the camera distance and leave the extinction alone;
