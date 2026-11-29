@@ -171,7 +171,7 @@ namespace Dingo
 		m_SunPair = { MakeTarget("ShadowTest sun on"), MakeTarget("ShadowTest sun off") };
 		m_AcnePair = { MakeTarget("ShadowTest acne on"), MakeTarget("ShadowTest acne off") };
 		m_FoxPair = { MakeTarget("ShadowTest fox on"), MakeTarget("ShadowTest fox off") };
-		m_FloorPair = { MakeTarget("ShadowTest ambient floor on"), MakeTarget("ShadowTest ambient floor off") };
+		m_FloorPair = { MakeTarget("ShadowTest ambient floor on"), MakeTarget("ShadowTest ambient floor off"), {} };
 		for (int i = 0; i < 2; ++i)
 		{
 			m_TileMaterials[i] = renderer.CreatePbrMaterial(PbrMaterialParams()

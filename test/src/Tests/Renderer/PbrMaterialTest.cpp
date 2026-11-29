@@ -775,7 +775,7 @@ namespace Dingo
 
 		const glm::mat4 turned = glm::rotate(glm::mat4(1.0f), glm::pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
 		const glm::mat4 mirrored = glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
-		struct Case { glm::mat4 Transform; Material* Material; bool LightBehind; };
+		struct Case { glm::mat4 Transform; Dingo::Material* Material; bool LightBehind; };
 		const Case cases[5] = {
 			{ glm::mat4(1.0f), twoSided, false },
 			{ turned, twoSided, false },
