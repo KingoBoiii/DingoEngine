@@ -1,4 +1,4 @@
-**Status**: open — design approved 2026-11-29, no phase started
+**Status**: open — Phase 1 (FXAA) committed (`b295af49` + its docs commit), unpushed; next Phase 2a (MSAA plumbing)
 
 # Anti-aliasing: FXAA, then MSAA
 
@@ -116,6 +116,13 @@ struct PostProcessSettings { ...; AntiAliasingSettings AntiAliasing; };
 - API with `None`/`FXAA` only; AA-only LDR scene target; `Ldr` intermediate; `PostFxaa.glsl`; `HasHdrSceneTarget` gating; `SceneRenderer.cpp:69` condition; stats + F4 panel (`ImGuiDebugPanels.cpp:518`); GPU timer `AA`; fix `PostProcess.h:100`.
 - Tests: `AntiAliasingTest` checks 1–5; preset doctest.
 - Docs: `docs/post-processing.md` (new "Anti-aliasing" section, Costs, Checking it, Limits incl. sRGB fallback), `docs/scenes-and-ecs.md`, `docs/volumetrics.md`, `docs/particles.md` (AA-only isn't the post chain), rendering.md "Post chain".
+
+### Phase 1 as built (2026-11-29)
+
+- No `THIRD-PARTY-NOTICES` row for FXAA: the shader is written fresh from the published FXAA 3.11 description, with no NVIDIA source text, and `scripts/notices/components.txt` needs a licence text per row. The credit lives in the `PostFxaa.glsl` header and `docs/post-processing.md`.
+- The test case is "Antialiasing Test" (`--test=antialias`), also in `scripts/verify/make-jobs.ps1`.
+- FXAA snaps its centre and neighbour taps to texel centres, so a fractional caller viewport doesn't blur the view; only the edge search and the final tap filter.
+- HDR chain + FXAA tone-maps into an RGBA8 intermediate, so a float caller gets 0..1 output (in Limits).
 
 ## Phase 2a: MSAA plumbing
 

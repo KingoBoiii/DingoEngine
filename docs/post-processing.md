@@ -139,7 +139,15 @@ volume's transmittance T at the pixel: `(c T + L) × mix(1, ao, T)`.
   prefilter clamp their input to 65000 and read a NaN as black, so one such pixel draws white and
   glows instead of turning the bloom levels into NaN.
 
-The F4 Renderer tab's *Post chain* section shows the scenes that ran it, the target size and memory.
+- **Anti-aliasing**: FXAA is one more fullscreen pass over the whole target (`AA` in the F8 Profiler
+  tab, inside `Post`), 5 texture taps on a pixel away from an edge (the early exit) and
+  more on an edge pixel, which walks the edge in both directions, up to 3 search steps at `Low`, 5 at `Medium`
+  and 12 at `High`. With the chain on it adds an RGBA8 image of the tone map's output, 4 bytes a pixel.
+  With the chain off the scene target is the render target's colour format plus a D32 depth, 8 bytes a
+  pixel for RGBA8, and the depth is restored into the caller's like the chain's.
+
+The F4 Renderer tab's *Post chain* section shows the scenes that ran it, how many were anti-aliased,
+the target size and memory.
 
 ## Checking it
 
@@ -157,6 +165,14 @@ reads the same with AO as without; `--post=ao` shows the
 room with AO on. The Lighting Test takes `--post`, `--bloom` and `--ao` too: its materials mode's lamp
 has an emissive strength of 1.5.
 
+The **Antialiasing Test** (`--test=antialias`) draws a tilted box and a sphere, the left half of the
+view without anti-aliasing and the right half with it (panel: FXAA, quality, HDR chain, spin). Flags:
+`--aa=off`, `--aa-quality=low|medium|high`. On start it checks by readback that the stats count the
+scene, a flat pixel is exactly the unfiltered one at each quality (and within 1/255 through the HDR
+chain), pixels on an edge are filtered, alpha is kept, mode `None` equals no pass, the pass stays inside
+a `Renderer::SetViewport` rectangle, the caller's depth is restored, and a camera's `PostProcessComponent`
+in a `Scene` gives the same image as the stack called directly.
+
 ## With the sky and volumetrics
 
 *(v1.3)*
@@ -170,6 +186,32 @@ has an emissive strength of 1.5.
   composited into the HDR target after the opaque meshes, the sky and ambient occlusion (so AO doesn't
   darken the haze), before translucent meshes and particles. Without the chain they fall back to the
   froxel path with one warning. The pass shows as `VolumeRaymarch` in the F8 Profiler tab.
+
+## Anti-aliasing
+
+`PostProcessSettings::AntiAliasing` smooths the jagged edges of the 3D pass with **FXAA**, a screen-space
+pass over the finished 8-bit image. It is off by default (`AntiAliasingMode::None`, and then the frame
+is exactly as without it) and works with the HDR chain on or off:
+
+```cpp
+post.Settings.AntiAliasing.Mode = AntiAliasingMode::FXAA;
+post.Settings.AntiAliasing.Fxaa = FxaaQuality::Medium; // Low, Medium (default) or High
+```
+
+- **With the chain on** (`Enabled` true) the tone map writes an 8-bit image first and FXAA filters it
+  into the render target, so it sees the colours the player sees, after the tone curve.
+- **With the chain off** (`Enabled` false, the usual choice for a game that wants only edge smoothing)
+  the 3D pass draws into a scene target in the render target's own colour format and FXAA filters that
+  into the render target. There is no tone map, no bloom, no ambient occlusion, no soft particles and
+  no raymarch volumes: those need the HDR target (see Limits). In the ECS the `SceneRenderer` runs the
+  stack for a `PostProcessComponent` with FXAA even while `Enabled` is false.
+- **Quality** picks FXAA 3.11's preset 10, 12 or 29: the longer the edge search and the lower the
+  contrast threshold, the more edges it catches and the more taps a pixel costs.
+- A pixel away from any edge is copied through unchanged, bit for bit; only edge pixels are filtered,
+  and the alpha of the pixel stays.
+
+The filter is the engine's own implementation of Timothy Lottes' FXAA 3.11 (NVIDIA), written from the
+published description.
 
 ## For custom shaders
 
@@ -190,4 +232,16 @@ The curves live in an engine include, so a shader of your own can use them:
 - A 16-bit float scene target tops out at 65504, and with the `None` curve the chain is within
   1/255 of no chain, not exact.
 - The scene target costs 12 bytes a pixel per output size in use (more with bloom and AO).
+- With the chain on, FXAA reads an RGBA8 image of the tone map, so its output is clamped to 0..1 even
+  for a floating-point render target.
+- FXAA works on the finished 8-bit image: it smooths geometry edges and high-contrast detail (a hard
+  texture edge, specular shimmer) alike, blurs fine text drawn into the 3D pass slightly, and cannot
+  restore detail that was never sampled (a thin wire thinner than a pixel stays broken up). It does not
+  touch the 2D overlay drawn after it.
+- FXAA without the chain draws no ambient occlusion, bloom, soft particles or raymarch volumes
+  (volumes fall back to the froxel path with the usual warning), since those read the HDR target.
+  A render target without a colour attachment (depth only) is skipped, with a warning.
+- The no-chain scene target is the render target's colour format, so an RGBA8 target matches the frame
+  without it exactly away from edges. A Vulkan swap chain with an sRGB format is treated as RGBA8_UNORM
+  here, so there dark tones can differ by several 8-bit steps.
 - The curves other than `Soft` shift every value, so a game re-tuned for them has to stay with them.

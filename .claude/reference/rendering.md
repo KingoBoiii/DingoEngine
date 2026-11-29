@@ -426,6 +426,9 @@ Code in `Graphics/Renderer3DVolumetrics.cpp`, `VolumetricMedia.glsl`, `VolumeRay
 - With `None` the chain is within 1/255 of no chain (16F rounding).
 - `Internal::FullscreenShader` + `DrawFullscreen` (`Graphics/FullscreenPass.h`) are the engine's fullscreen passes.
 - GPU timer `Post`, F4 "Post chain" rows, Post Test (`--test=post`, `--tonemap=`, `--exposure=`, `--post-off`).
+- **Anti-aliasing** (`PostProcessSettings::AntiAliasing`, FXAA 3.11 in `PostFxaa.glsl`, presets 10/12/29 via `DE_FXAA_PRESET` and `Internal::GetFxaaPreset`, `Graphics/FxaaPreset.h`): `Begin` runs for `Enabled || AntiAliasing.Mode != None`. HDR + FXAA tone maps into a per-target RGBA8 `Ldr` that FXAA reads; AA alone (`Enabled` false) draws into a scene target of the caller's colour format (swap chain taken as RGBA8_UNORM; sRGB can be several steps off in dark tones) and FXAA reads it directly. The target cache key is kind (`Hdr`) + `Format` as well as size. FXAA's early exit returns the centre texel, so flat pixels are bit-exact. GPU timer `AA` inside `Post`; the depth restore runs as in the chain.
+- `Internal::PostProcessAccess::HasHdrSceneTarget` (chain `Enabled` and current target) gates five sites that only the HDR chain serves: whether raymarch volumes are available and the AO volume hand-off (`Renderer3DVolumetrics.cpp`), soft particles (`ParticleRenderer.cpp`), and the AO fog hand-off and the AO apply before the translucent pass (`Renderer3D.cpp`). Bloom and the tone map are gated by `target.Hdr` in `End`, AO by `Settings.Enabled` in `Begin`. AA-only scenes are plain LDR for them. The Ldr intermediate is always RGBA8, so HDR + FXAA clamps to 0..1. A depth-only caller target is skipped with one warning.
+- Antialiasing Test (`--test=antialias`, `--aa=off`, `--aa-quality=`), `FxaaPresetTests.cpp` (unit).
 - docs/post-processing.md.
 
 ## Bloom and ambient occlusion
