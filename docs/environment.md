@@ -200,7 +200,8 @@ range, and keeps the old sky).
 `SceneEnvironment` and `SkyboxComponent` have two switches, both on by default and ignored for a panorama:
 
 - `FollowSun` points the sky's sun along the scene's main directional light (the one that casts shadows, else
-  the first; a scene with no light follows the default one). A scene that moves the light re-bakes the sky when
+  the first; a casting light that travels along `SceneEnvironment::Moon`'s direction counts as moonlight, so the
+  first is followed instead; a scene with no light follows the default one). A scene that moves the light re-bakes the sky when
   the sun has moved `RebakeAngle`; one that does not move it never bakes again.
 - `TintSun` multiplies that light's colour by the atmosphere's transmittance
   (`Environment::GetSunTransmittance`), so lit and PBR surfaces, fog and [volumetric shafts](volumetrics.md)
@@ -232,8 +233,12 @@ sky.AddComponent<DayNightCycleComponent>(18.0f, 90.0f);   // start at 18:00, a 9
   `DirectionalLightComponent` for them. The sun is submitted first and is the main light that the sky follows. It
   fades out around the horizon and casts shadows when `SunCastShadows` is on and the sun is up.
 - The moon sits opposite the sun, so it rises as the sun sets. Its light is `MoonIntensity` x the phase's
-  illumination (`MoonPhase`: 0 and 1 new, 0.5 full) x a fade over the first few degrees above the horizon. It
-  casts no shadows.
+  illumination (`MoonPhase`: 0 and 1 new, 0.5 full) x a fade over the first few degrees above the horizon.
+- `MoonCastShadows` (off by default) lets the moon cast shadows, as dark as `MoonShadowStrength` (0 to 1, as
+  `DirectionalLightComponent::ShadowStrength`). It casts only while it lights the scene: a moon below the horizon
+  or a new moon never takes the shadow maps. Only the first casting directional light gets them, and the sun is
+  submitted first, so with `SunCastShadows` on too the sun keeps them through twilight and the moon takes them
+  once the sun is down. The sky's `FollowSun` and `TintSun` keep acting on the sun while the moon holds them.
 - The skybox draws the moon as a disc of `MoonDiscRadius` degrees and `MoonDiscIntensity` radiance, shaded
   to the phase, clipped at the horizon like the sun. It never re-bakes the sky. `MoonDiscRadius = 0` hides the disc
   and keeps the light.
@@ -242,8 +247,14 @@ sky.AddComponent<DayNightCycleComponent>(18.0f, 90.0f);   // start at 18:00, a 9
   where it is dark, clipped at the horizon and hidden behind the moon. They light nothing and never re-bake the sky.
 - `PathYaw` turns the daily path about +Y; `PathTilt` leans it away from the zenith. `SunTravelDirection(hours)`
   gives the sun's direction at any time.
-- The moon adds no ambient light: with `SkyboxComponent::Lighting` on, night ambient is the sky's `NightColor`,
-  so raise it (for example to (0.01, 0.014, 0.03)) for a brighter night.
+- **Night ambient**: `NightAmbientColor` x `NightAmbientIntensity` (default (0.05, 0.07, 0.12) x 0, off) is added
+  to the scene's ambient colour, the sum of the `AmbientLightComponent`s, faded in and out on the same curve as the
+  stars. It works with no `AmbientLightComponent` in the scene. It does not follow the moon's phase: it stands for
+  the night sky's own glow, and the moon's light already scales with the phase.
+- The ambient colour lights lit materials always, but PBR materials only without environment lighting. With a
+  `SkyboxComponent` whose `Lighting` is on, PBR ambient (and the volumetric fog's ambient in-scatter) comes from the
+  sky's irradiance instead, so the night ambient changes nothing there: raise the sky's `NightColor` (for example to
+  (0.01, 0.014, 0.03)) for a brighter night.
 - Without the component, the same disc is available from `SceneEnvironment::Moon` (a `SkyMoon`), which draws the
   disc only, and `SceneEnvironment::Stars` (a `SkyStars`) draws the stars.
 

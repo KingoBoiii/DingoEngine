@@ -362,6 +362,108 @@ namespace Dingo
 		CheckNight();
 		CheckMoon();
 		CheckStars();
+		CheckMoonShadows();
+	}
+
+	void ProceduralSkyTest::CheckMoonShadows()
+	{
+		auto scene = [this](float timeOfDay, bool moonShadows, float nightAmbient)
+		{
+			return [this, timeOfDay, moonShadows, nightAmbient](Renderer3D& renderer)
+			{
+				Scene world("Procedural Sky Moon Shadows");
+				Entity floor = world.CreateEntity("Floor");
+				floor.AddComponent<Transform3DComponent>(Transform3DComponent(glm::vec3(0.0f, -2.1f, 0.0f), glm::vec3(20.0f, 0.2f, 20.0f)));
+				floor.AddComponent<MeshRendererComponent>(MeshRendererComponent(renderer.GetBoxMesh())).Material = m_Diffuse;
+				Entity box = world.CreateEntity("Box");
+				box.AddComponent<Transform3DComponent>(Transform3DComponent(glm::vec3(0.0f, -1.7f, 0.0f), glm::vec3(0.6f)));
+				box.AddComponent<MeshRendererComponent>(MeshRendererComponent(renderer.GetBoxMesh())).Material = m_Diffuse;
+				DayNightCycleComponent& cycle = world.CreateEntity("Clock").AddComponent<DayNightCycleComponent>();
+				cycle.TimeOfDay = timeOfDay;
+				cycle.PathYaw = 90.0f;
+				cycle.PathTilt = 40.0f;
+				cycle.MoonIntensity = 0.6f;
+				cycle.MoonCastShadows = moonShadows;
+				cycle.NightAmbientIntensity = nightAmbient;
+				world.SubmitLights(renderer);
+				world.RenderEntities3D(renderer);
+			};
+		};
+
+		const char* names[] = { "ProceduralSkyTest moon shadows", "ProceduralSkyTest moon no shadows", "ProceduralSkyTest moon shadows noon",
+			"ProceduralSkyTest moon no shadows noon", "ProceduralSkyTest night ambient" };
+		std::vector<Framebuffer*> targets;
+		for (const char* name : names)
+			targets.push_back(NewTarget(name));
+		const glm::mat4 view = ShotMatrix(glm::vec3(0.0f, -1.0f, 0.0f));
+		SceneEnvironment empty;
+		RenderShot(targets[0], view, empty, scene(0.0f, true, 0.0f));
+		RenderShot(targets[1], view, empty, scene(0.0f, false, 0.0f));
+		RenderShot(targets[2], view, empty, scene(12.0f, true, 0.0f));
+		RenderShot(targets[3], view, empty, scene(12.0f, false, 0.0f));
+		RenderShot(targets[4], view, empty, scene(0.0f, false, 4.0f));
+
+		Environment* followed = MakeEnvironment("ProceduralSkyTest moon shadows follow", MakeSky(30.0f, 0.0f), 32);
+		if (!followed)
+			Check(false, "Procedural Sky 16: the follow-sun environment is created");
+		else
+		{
+			DayNightCycleComponent clock;
+			clock.TimeOfDay = 0.0f;
+			clock.PathYaw = 90.0f;
+			clock.PathTilt = 40.0f;
+			clock.SunCastShadows = true;
+			clock.MoonCastShadows = true;
+			const glm::vec3 sunTravel = glm::normalize(clock.SunTravelDirection(clock.TimeOfDay));
+			Framebuffer* target = NewTarget("ProceduralSkyTest moon shadows follow");
+			RenderShot(target, view, empty, [followed, clock](Renderer3D& renderer)
+			{
+				Scene world("Procedural Sky Moon Follow");
+				world.CreateEntity("Sky").AddComponent<SkyboxComponent>(SkyboxComponent(followed));
+				world.CreateEntity("Clock").AddComponent<DayNightCycleComponent>(clock);
+				world.SubmitLights(renderer);
+			});
+			const ProceduralSky* sky = followed->GetSky();
+			const float alignment = sky ? glm::dot(glm::normalize(sky->SunDirection), sunTravel) : -2.0f;
+			Check(alignment > 0.999f,
+				std::format("Procedural Sky 16: a FollowSun sky keeps following the sun while the moon casts at midnight (alignment {:.4f})", alignment));
+		}
+
+		ReadTargets(targets, [this](const std::vector<TexturePixels>& images)
+		{
+			for (const TexturePixels& image : images)
+			{
+				if (image.Data.empty())
+				{
+					Check(false, "Procedural Sky 16: the moon shadow shots read back");
+					return;
+				}
+			}
+			uint32_t darker = 0, brighter = 0;
+			for (uint32_t y = 0; y < images[0].Height; ++y)
+			{
+				for (uint32_t x = 0; x < images[0].Width; ++x)
+				{
+					const glm::vec3 shadowed = Pixel(images[0], x, y);
+					const glm::vec3 open = Pixel(images[1], x, y);
+					darker += (open.r - shadowed.r) > 0.05f ? 1 : 0;
+					brighter += (shadowed.r - open.r) > 0.005f ? 1 : 0;
+				}
+			}
+			Check(darker > 4 && brighter == 0,
+				std::format("Procedural Sky 16: MoonCastShadows at midnight darkens the floor where the box's shadow falls ({} pixels darker, {} brighter)", darker, brighter));
+			uint32_t noon = 0;
+			Check(SameImage(images[2], images[3], noon),
+				std::format("Procedural Sky 16: and changes nothing at noon, with the moon down ({} pixels differ)", noon));
+			uint32_t lifted = 0;
+			for (uint32_t y = 0; y < images[1].Height; ++y)
+			{
+				for (uint32_t x = 0; x < images[1].Width; ++x)
+					lifted += (Pixel(images[4], x, y).b - Pixel(images[1], x, y).b) > 0.02f ? 1 : 0;
+			}
+			Check(lifted > images[1].Width * images[1].Height / 4,
+				std::format("Procedural Sky 16: NightAmbientIntensity lifts the midnight scene with no AmbientLightComponent ({} pixels brighter)", lifted));
+		});
 	}
 
 	void ProceduralSkyTest::CheckMoon()
