@@ -145,6 +145,7 @@ namespace Dingo
 		if (sameKind)
 		{
 			const uint32_t binding = (m_SceneUniformBuffer ? 2u : 1u) + slot * 2;
+			const Internal::MultisampledBindingScope allowMultisampled;
 			for (auto& [key, entry] : m_PipelineCache)
 			{
 				entry.RenderPass->SetTexture(binding, texture);
@@ -470,10 +471,13 @@ namespace Dingo
 		for (const StorageBinding& storage : m_StorageBuffers)
 			renderPass->SetStorageBuffer(storage.Binding, storage.Buffer);
 
-		for (uint32_t i = 0; i < k_MaxTextureSlots; ++i)
 		{
-			if (m_Textures[i])
-				renderPass->SetTexture(textureBase + i * 2, m_Textures[i]);
+			const Internal::MultisampledBindingScope allowMultisampled;
+			for (uint32_t i = 0; i < k_MaxTextureSlots; ++i)
+			{
+				if (m_Textures[i])
+					renderPass->SetTexture(textureBase + i * 2, m_Textures[i]);
+			}
 		}
 		for (uint32_t i = 0; i < k_MaxSamplerSlots; ++i)
 		{

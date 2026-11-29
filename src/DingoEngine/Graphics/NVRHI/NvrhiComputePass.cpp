@@ -6,6 +6,8 @@
 #include "NvrhiSampler.h"
 #include "NvrhiShader.h"
 #include "NvrhiTexture.h"
+#include "../SampleCount.h"
+#include "DingoEngine/Graphics/Renderer.h"
 
 #include "../PushConstants.h"
 
@@ -156,6 +158,17 @@ namespace Dingo
 	void NvrhiComputePass::SetTexture(uint32_t binding, Texture* texture, uint32_t baseMip, uint32_t mipCount)
 	{
 		DE_CORE_ASSERT(texture, "Texture must not be null.");
+		if (!Internal::IsMultisampledBindingAllowed() && Internal::GetTextureSampleCount(texture) > 1)
+		{
+			if (!m_MultisampleRefusalLogged)
+			{
+				DE_CORE_ERROR("ComputePass::SetTexture: '{}' is multisampled and can't be bound; resolve it first. The white texture is bound instead.", texture->GetParams().DebugName);
+				m_MultisampleRefusalLogged = true;
+			}
+			texture = Renderer::GetWhiteTexture();
+			baseMip = 0;
+			mipCount = 0;
+		}
 		SetItem(nvrhi::BindingSetItem::Texture_SRV(binding, static_cast<NvrhiTexture*>(texture)->m_Handle), texture, baseMip, mipCount);
 	}
 

@@ -46,6 +46,7 @@ $knownErrors = [ordered]@{
     "Texture::ReadSubresource: 'RenderTargetTest multisample[^']*' is multisampled" = "expected: Render Target Test's multisample ReadPixels refusal"
     "Material::SetTexture: 'RenderTargetTest multisample[^']*' is multisampled" = "expected: Render Target Test's multisample SetTexture refusal"
     "Texture::Upload: 'RenderTargetTest multisample[^']*' is multisampled" = "expected: Render Target Test's multisample Upload refusal"
+    "Renderer2D: '[^']*' is multisampled and can't be drawn" = "expected: Antialiasing Test's Renderer2D multisample refusal"
 }
 $knownD3D12 = [ordered]@{
     "Renderer3D_ShadowAtlas \(Depth\)" = "known: duplicate shadow-atlas barrier, on master since v0.9"

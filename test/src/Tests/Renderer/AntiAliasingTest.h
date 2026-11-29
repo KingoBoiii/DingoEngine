@@ -9,10 +9,10 @@
 namespace Dingo
 {
 
-	// Anti-aliasing (PostProcessSettings::AntiAliasing, FXAA) on a tilted white box and a sphere on
-	// black. The viewport shows the scene twice side by side, anti-aliasing off on the left and the
-	// panel's mode on the right. Start with --aa=fxaa (the default) or --aa=off (nothing on the right
-	// either), and --aa-quality=low|medium|high.
+	// Anti-aliasing (PostProcessSettings::AntiAliasing, FXAA and MSAA) on a tilted white box and a
+	// sphere on black. The viewport shows the scene twice side by side, anti-aliasing off on the left
+	// and the panel's mode on the right. Start with --aa=fxaa (the default), --aa=off (nothing on the
+	// right either) or --aa=msaa2|msaa4|msaa8, and --aa-quality=low|medium|high.
 	//
 	// On start it checks by readback, on the scene drawn into 8-bit targets: with the HDR chain off
 	// FXAA leaves every pixel whose neighbourhood is flat exactly as it was and changes the edge
@@ -24,6 +24,12 @@ namespace Dingo
 	// range of its neighbourhood; and through an entity scene, a camera's PostProcessComponent
 	// with the chain disabled and FXAA on gives the same image as drawing it directly (to within
 	// how far the two scenes differ without FXAA).
+	//
+	// The same holds for MSAA (AA-only through a hardware resolve, and in the HDR chain through the
+	// weighted resolve), where the depth restore, the viewport and the 2D quad are checked too, and:
+	// ambient occlusion still darkens a crease, a 1-pixel line far brighter than white has no dark
+	// halo and keeps intermediate edge pixels, a request for 2x, 4x or 8x runs at the nearest count
+	// the device supports, and Renderer2D refuses a multisampled texture.
 	class AntiAliasingTest : public GraphicsTest
 	{
 	public:
@@ -42,6 +48,11 @@ namespace Dingo
 
 		void DrawScene(Renderer3D& renderer) const;
 		void DrawInto(Framebuffer* target, const PostProcessSettings& settings);
+		void DrawRoomInto(Framebuffer* target, const PostProcessSettings& settings);
+		void DrawSplitCase(Framebuffer* target, const PostProcessSettings& settings, const char* prefix);
+		void DrawDepthCase(Framebuffer* target, const PostProcessSettings& settings);
+		void DrawOverlayCase(Framebuffer* target, const PostProcessSettings& settings);
+		void DrawLine(Framebuffer* target, const PostProcessSettings& settings);
 		void BuildEntityScene();
 		void RunChecks();
 
@@ -69,6 +80,22 @@ namespace Dingo
 		Framebuffer* m_Direct = nullptr;
 		Framebuffer* m_Overlay = nullptr;
 		Framebuffer* m_Fractional = nullptr;
+		Framebuffer* m_MsaaAa[3] = {};
+		Framebuffer* m_MsaaHdr = nullptr;
+		Framebuffer* m_MsaaSplit = nullptr;
+		Framebuffer* m_MsaaHdrSplit = nullptr;
+		Framebuffer* m_MsaaDepthTarget = nullptr;
+		Framebuffer* m_MsaaHdrDepthTarget = nullptr;
+		Framebuffer* m_MsaaOverlay = nullptr;
+		Framebuffer* m_RoomMsaa = nullptr;
+		Framebuffer* m_RoomMsaaOccluded = nullptr;
+		Framebuffer* m_Line = nullptr;
+		Framebuffer* m_LineExposure[2] = {};
+		Framebuffer* m_Refusal = nullptr;
+		Framebuffer* m_Multisample = nullptr;
+		uint32_t m_MsaaPicked[3] = {};
+		uint32_t m_MsaaHdrPicked = 0;
+		std::vector<uint8_t> m_RoomMsaaPixels;
 		std::vector<uint8_t> m_PlainPixels;
 		std::vector<uint8_t> m_HdrPlainPixels;
 		std::vector<uint8_t> m_EcsPlainPixels;

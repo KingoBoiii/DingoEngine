@@ -42,4 +42,20 @@ namespace Dingo::Internal
 	// The counts one format supports.
 	uint32_t GetSupportedSampleCounts(TextureFormat format);
 
+	inline thread_local int t_MultisampledBindingDepth = 0;
+
+	// While one lives on this thread, RenderPass::SetTexture and ComputePass::SetTexture accept a
+	// multisampled texture (for texelFetch); otherwise they refuse it with an error. Only the
+	// engine's own passes, through Material and MaterialAccess::BindTexture, open one.
+	class MultisampledBindingScope
+	{
+	public:
+		MultisampledBindingScope() { ++t_MultisampledBindingDepth; }
+		~MultisampledBindingScope() { --t_MultisampledBindingDepth; }
+		MultisampledBindingScope(const MultisampledBindingScope&) = delete;
+		MultisampledBindingScope& operator=(const MultisampledBindingScope&) = delete;
+	};
+
+	inline bool IsMultisampledBindingAllowed() { return t_MultisampledBindingDepth > 0; }
+
 }

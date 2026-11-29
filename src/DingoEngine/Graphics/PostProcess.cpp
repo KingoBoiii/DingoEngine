@@ -4,9 +4,13 @@
 #include "DingoEngine/Graphics/PostProcessAccess.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/FullscreenPass.h"
+#include "DingoEngine/Graphics/FramebufferFormat.h"
 #include "DingoEngine/Graphics/FxaaPreset.h"
 #include "DingoEngine/Graphics/Light.h"
+#include "DingoEngine/Graphics/RendererBackend.h"
+#include "DingoEngine/Graphics/SceneTargetKey.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -21,6 +25,21 @@ namespace Dingo
 		{
 			glm::vec4 Tone{ 0.0f };  // x = operator, y = exposure multiplier, z = knee, w = white point
 			glm::vec4 Bloom{ 0.0f }; // x = intensity
+		};
+
+		// std140, mirrored by ResolveData in PostResolve.glsl.
+		struct ResolveData
+		{
+			glm::vec4 Params{ 1.0f, 0.0f, 0.0f, 0.0f }; // x = exposure multiplier
+		};
+
+		struct MsaaFailure
+		{
+			Internal::SceneTargetKind Kind;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+
+			bool operator==(const MsaaFailure&) const = default;
 		};
 
 		// std140, mirrored by BloomData in PostBloom.glsl.
@@ -98,6 +117,10 @@ namespace Dingo
 			Framebuffer* Target = nullptr;
 			bool Hdr = true;              // the chain's RGBA16F target, else the caller's colour format for anti-aliasing alone
 			TextureFormat Format = TextureFormat::RGBA16F;
+			uint32_t Samples = 1;        // above 1, Target is multisampled and read only through Resolved or the depth copy
+			Framebuffer* Resolved = nullptr; // single-sample Format image of Target: the chain's input, or the AA-only copy's source
+			Material* Resolve = nullptr; // Target's Karis-weighted resolve into Resolved (HDR chain)
+			Material* ResolveCopy = nullptr; // Resolved into the caller, when the hardware resolve can't go there directly
 			Material* ToneMap = nullptr; // samples this target alone, so its pipelines are built once
 			Framebuffer* Ldr = nullptr;  // HDR only: the tone-mapped image FXAA reads, made on first use
 			std::array<Material*, Internal::k_FxaaPresetCount> Fxaa = {}; // read Ldr (HDR) or Target (anti-aliasing alone)
@@ -122,7 +145,12 @@ namespace Dingo
 		std::unique_ptr<Internal::FullscreenShader> AmbientOcclusionBlurShader;
 		std::unique_ptr<Internal::FullscreenShader> AmbientOcclusionApplyShader;
 		std::unique_ptr<Internal::FullscreenShader> DepthCopyShader;
+		std::unique_ptr<Internal::FullscreenShader> DepthCopyMultisampleShader;
 		std::unique_ptr<Internal::FullscreenShader> DepthRestoreShader;
+		std::array<std::unique_ptr<Internal::FullscreenShader>, 3> ResolveShaders; // 2, 4 and 8 samples
+		std::unique_ptr<Internal::FullscreenShader> ResolveCopyShader;
+		std::vector<uint64_t> MsaaWarned;
+		std::vector<MsaaFailure> MsaaFailed;
 		std::array<std::unique_ptr<Internal::FullscreenShader>, Internal::k_FxaaPresetCount> FxaaShaders;
 		// What the tone map's bloom slot samples while bloom is off, so its binding set stays complete.
 		Texture* Black = nullptr;
@@ -154,6 +182,37 @@ namespace Dingo
 		bool DepthOnlyWarned = false;
 
 		static constexpr uint64_t k_MaxIdleFrames = 300;
+
+		// The count the device gives MSAA for this colour format and D32 (1 when it has none), with one
+		// warning per distinct request and device when it isn't the one asked for.
+		uint32_t PickMsaaSamples(uint32_t requested, TextureFormat format)
+		{
+			if (!Internal::IsMsaaResolvableFormat(format))
+			{
+				const uint64_t key = (static_cast<uint64_t>(requested) << 32) | 0x80000000u | static_cast<uint32_t>(format);
+				if (std::find(MsaaWarned.begin(), MsaaWarned.end(), key) == MsaaWarned.end())
+				{
+					MsaaWarned.push_back(key);
+					DE_CORE_WARN("PostProcessStack: MSAA can't resolve this render target's colour format; the frame is not multisampled.");
+				}
+				return 1;
+			}
+			const uint32_t mask = Internal::GetSupportedSampleCounts(format) & Internal::GetSupportedSampleCounts(TextureFormat::D32);
+			const uint32_t samples = Internal::ChooseMsaaSamples(requested, mask);
+			if (samples != std::clamp(requested, 2u, 8u))
+			{
+				const uint64_t key = (static_cast<uint64_t>(requested) << 32) | mask;
+				if (std::find(MsaaWarned.begin(), MsaaWarned.end(), key) == MsaaWarned.end())
+				{
+					MsaaWarned.push_back(key);
+					if (samples == 1)
+						DE_CORE_WARN("PostProcessStack: {}x MSAA is not supported for the scene formats on this device; the frame is not multisampled.", requested);
+					else
+						DE_CORE_WARN("PostProcessStack: {}x MSAA is not supported for the scene formats on this device; using {}x.", requested, samples);
+				}
+			}
+			return samples;
+		}
 
 		static void ReleaseBloom(BloomChain& bloom)
 		{
@@ -189,6 +248,9 @@ namespace Dingo
 			for (Material*& fxaa : target.Fxaa)
 				DestroyAndDelete(fxaa);
 			DestroyAndDelete(target.ToneMap);
+			DestroyAndDelete(target.Resolve);
+			DestroyAndDelete(target.ResolveCopy);
+			DestroyAndDelete(target.Resolved);
 			DestroyAndDelete(target.Ldr);
 			DestroyAndDelete(target.Target);
 		}
@@ -251,7 +313,7 @@ namespace Dingo
 			chain.Raw = makeTarget("Post AO");
 			chain.Blurred = makeTarget("Post AO blurred");
 
-			Texture* depth = target.Target->GetDepthAttachment();
+			Texture* depth = target.Samples > 1 ? CopyDepth(target) : target.Target->GetDepthAttachment();
 			chain.Sample = AmbientOcclusionSampleShader->CreateMaterial("Post AO sample");
 			chain.Sample->SetTexture(0, depth);
 			chain.Sample->SetSampler(0, Renderer::GetPointSampler());
@@ -298,16 +360,26 @@ namespace Dingo
 		{
 			if (!target.DepthCopy)
 			{
-				if (!DepthCopyShader)
-					DepthCopyShader = std::make_unique<Internal::FullscreenShader>("PostDepthCopy", "PostDepthCopy.glsl");
 				target.DepthCopy = Framebuffer::Create(FramebufferParams()
 					.SetDebugName("Post scene depth copy")
 					.SetWidth(static_cast<int32_t>(target.Target->GetWidth()))
 					.SetHeight(static_cast<int32_t>(target.Target->GetHeight()))
 					.AddAttachment({ TextureFormat::R32F }));
-				target.DepthCopyMaterial = DepthCopyShader->CreateMaterial("Post depth copy");
-				target.DepthCopyMaterial->SetTexture(0, target.Target->GetDepthAttachment());
-				target.DepthCopyMaterial->SetSampler(0, Renderer::GetPointSampler());
+				if (target.Samples > 1)
+				{
+					if (!DepthCopyMultisampleShader)
+						DepthCopyMultisampleShader = std::make_unique<Internal::FullscreenShader>("PostDepthCopyMultisample", "PostDepthCopy.glsl", std::vector<ShaderDefine>{ { "DE_DEPTH_MULTISAMPLE", "" } });
+					target.DepthCopyMaterial = DepthCopyMultisampleShader->CreateMaterial("Post depth copy");
+					Internal::MaterialAccess::BindTexture(target.DepthCopyMaterial, 0, target.Target->GetDepthAttachment());
+				}
+				else
+				{
+					if (!DepthCopyShader)
+						DepthCopyShader = std::make_unique<Internal::FullscreenShader>("PostDepthCopy", "PostDepthCopy.glsl");
+					target.DepthCopyMaterial = DepthCopyShader->CreateMaterial("Post depth copy");
+					target.DepthCopyMaterial->SetTexture(0, target.Target->GetDepthAttachment());
+					target.DepthCopyMaterial->SetSampler(0, Renderer::GetPointSampler());
+				}
 			}
 
 			if (!DepthCopied)
@@ -323,6 +395,8 @@ namespace Dingo
 			DE_PROFILE_SCOPE("PostProcessStack::AmbientOcclusion");
 			Renderer::BeginGpuTimer("AO");
 
+			if (target.Samples > 1)
+				CopyDepth(target);
 			AmbientOcclusionChain& chain = EnsureAmbientOcclusion(target, settings.HalfResolution);
 			const float radius = std::max(FiniteOr(settings.Radius, 0.5f), 1e-3f);
 			const float width = static_cast<float>(chain.Raw->GetWidth());
@@ -388,7 +462,7 @@ namespace Dingo
 			{
 				const Internal::FullscreenShader& shader = level == 0 ? *BloomPrefilterShader : *BloomDownsampleShader;
 				Material* down = shader.CreateMaterial(std::format("Post bloom down {}", level));
-				down->SetTexture(0, level == 0 ? target.Target->GetAttachment(0) : bloom.Levels[level - 1]->GetAttachment(0));
+				down->SetTexture(0, level == 0 ? (target.Resolved ? target.Resolved : target.Target)->GetAttachment(0) : bloom.Levels[level - 1]->GetAttachment(0));
 				down->SetSampler(0, Renderer::GetClampSampler());
 				bloom.Down[level] = down;
 			}
@@ -435,7 +509,9 @@ namespace Dingo
 
 		static uint64_t TargetBytes(const SceneTarget& target)
 		{
-			uint64_t bytes = static_cast<uint64_t>(target.Target->GetWidth()) * target.Target->GetHeight() * (GetBytesPerPixel(target.Format) + GetBytesPerPixel(TextureFormat::D32));
+			uint64_t bytes = static_cast<uint64_t>(target.Target->GetWidth()) * target.Target->GetHeight() * target.Samples * (GetBytesPerPixel(target.Format) + GetBytesPerPixel(TextureFormat::D32));
+			if (target.Resolved)
+				bytes += static_cast<uint64_t>(target.Resolved->GetWidth()) * target.Resolved->GetHeight() * GetBytesPerPixel(target.Format);
 			if (target.Ldr)
 				bytes += static_cast<uint64_t>(target.Ldr->GetWidth()) * target.Ldr->GetHeight() * GetBytesPerPixel(TextureFormat::RGBA8_UNORM);
 			if (target.Bloom)
@@ -484,7 +560,80 @@ namespace Dingo
 			return target.Fxaa[index];
 		}
 
-		SceneTarget& AcquireTarget(uint32_t width, uint32_t height, uint64_t frame, bool hdr, TextureFormat format)
+		Framebuffer* EnsureResolved(SceneTarget& target)
+		{
+			if (!target.Resolved)
+			{
+				target.Resolved = Framebuffer::Create(FramebufferParams()
+					.SetDebugName("Post resolved scene")
+					.SetWidth(static_cast<int32_t>(target.Target->GetWidth()))
+					.SetHeight(static_cast<int32_t>(target.Target->GetHeight()))
+					.AddAttachment({ target.Format }));
+			}
+			return target.Resolved;
+		}
+
+		Material* EnsureResolve(SceneTarget& target)
+		{
+			if (!target.Resolve)
+			{
+				const uint32_t index = target.Samples == 2 ? 0u : (target.Samples == 4 ? 1u : 2u);
+				if (!ResolveShaders[index])
+				{
+					static constexpr const char* k_Names[3] = { "PostResolve2", "PostResolve4", "PostResolve8" };
+					ResolveShaders[index] = std::make_unique<Internal::FullscreenShader>(k_Names[index], "PostResolve.glsl",
+						std::vector<ShaderDefine>{ { "DE_RESOLVE_SAMPLES", std::to_string(target.Samples) } });
+				}
+				target.Resolve = ResolveShaders[index]->CreateMaterial("Post MSAA resolve");
+				Internal::MaterialAccess::BindTexture(target.Resolve, 0, target.Target->GetAttachment(0));
+			}
+			return target.Resolve;
+		}
+
+		Material* EnsureResolveCopy(SceneTarget& target)
+		{
+			if (!target.ResolveCopy)
+			{
+				if (!ResolveCopyShader)
+					ResolveCopyShader = std::make_unique<Internal::FullscreenShader>("PostResolveCopy", "PostResolve.glsl", std::vector<ShaderDefine>{ { "DE_RESOLVE_COPY", "" } });
+				target.ResolveCopy = ResolveCopyShader->CreateMaterial("Post resolve copy");
+				target.ResolveCopy->SetTexture(0, EnsureResolved(target)->GetAttachment(0));
+			}
+			return target.ResolveCopy;
+		}
+
+		// The multisampled scene target into the caller, exactly: the hardware resolve, straight into the
+		// caller's colour when that can be a resolve destination (a single-sample texture of the same
+		// size and format), else into Resolved and copied over, which also covers the swap chain and a
+		// viewport's sub-rectangle.
+		void ResolveIntoCaller(SceneTarget& target)
+		{
+			Internal::CommandList* list = Internal::RendererBackend::TryGetRecordingCommandList();
+			if (!list)
+				return;
+
+			Texture* source = target.Target->GetAttachment(0);
+			const bool hasColour = Caller && !Caller->GetParams().Attachments.empty();
+			Texture* callerColour = hasColour ? Caller->GetAttachment(0) : nullptr;
+			const bool direct = callerColour && !CallerViewport && Internal::GetTextureSampleCount(callerColour) == 1
+				&& Caller->GetParams().Attachments[0].Format == target.Format
+				&& Caller->GetWidth() == target.Target->GetWidth() && Caller->GetHeight() == target.Target->GetHeight();
+			if (direct)
+			{
+				list->ResolveTexture(callerColour, source);
+				return;
+			}
+
+			list->ResolveTexture(EnsureResolved(target)->GetAttachment(0), source);
+			Material* copy = EnsureResolveCopy(target);
+			if (CallerViewport)
+				Internal::DrawFullscreen(copy, Caller, *CallerViewport);
+			else
+				Internal::DrawFullscreen(copy, Caller);
+		}
+
+		// nullptr when the multisampled target can't be made: the caller falls back to one sample.
+		SceneTarget* AcquireTarget(uint32_t width, uint32_t height, uint64_t frame, const Internal::SceneTargetKind& kind)
 		{
 			for (auto it = Targets.begin(); it != Targets.end();)
 			{
@@ -497,47 +646,83 @@ namespace Dingo
 				++it;
 			}
 
+			auto matchOf = [&](const SceneTarget& target)
+			{
+				return Internal::MatchSceneTarget(Internal::SceneTargetKind{ target.Hdr, target.Format, target.Samples },
+					target.Target->GetWidth(), target.Target->GetHeight(), kind, width, height);
+			};
+
 			// One target per Begin of a frame: two scenes sharing one would swap its tone map's bloom
 			// slot (a pipeline rebuild), resize its AO targets and spend its uniform buffer's Vulkan
 			// writes back and forth every frame.
 			for (SceneTarget& target : Targets)
 			{
-				if (target.LastFrame != frame && target.Hdr == hdr && target.Format == format && target.Target->GetWidth() == width && target.Target->GetHeight() == height)
+				if (target.LastFrame != frame && matchOf(target) == Internal::SceneTargetMatch::Exact)
 				{
 					target.LastFrame = frame;
-					return target;
+					return &target;
 				}
 			}
 
 			// A target no output of this frame uses yet is resized in place, so a window being dragged
-			// to a new size doesn't leave one target per size behind. Only within its kind: its pipelines
-			// and bindings are built for its format.
+			// to a new size doesn't leave one target per size behind. Only within its kind: its pipelines,
+			// bindings and sample count are built for it.
 			for (SceneTarget& target : Targets)
 			{
-				if (target.LastFrame != frame && target.Hdr == hdr && target.Format == format)
+				if (target.LastFrame != frame && matchOf(target) == Internal::SceneTargetMatch::Resize)
 				{
 					target.Target->Resize(width, height);
 					if (target.Ldr)
 						target.Ldr->Resize(width, height);
+					if (target.Resolved)
+						target.Resolved->Resize(width, height);
 					ResizeBloom(target);
 					ResizeAmbientOcclusion(target);
 					if (target.DepthCopy)
 						target.DepthCopy->Resize(width, height);
 					target.LastFrame = frame;
-					return target;
+					return &target;
 				}
 			}
 
-			SceneTarget& target = Targets.emplace_back();
-			target.Hdr = hdr;
-			target.Format = format;
-			target.Target = Framebuffer::Create(FramebufferParams()
-				.SetDebugName(hdr ? "Post scene target" : "Post anti-aliasing scene target")
+			const MsaaFailure failure{ kind, width, height };
+			if (kind.Samples > 1 && std::find(MsaaFailed.begin(), MsaaFailed.end(), failure) != MsaaFailed.end())
+				return nullptr;
+
+			// The same size at another sample count is the user switching 2x, 4x and 8x: an idle one is
+			// freed now rather than kept for k_MaxIdleFrames.
+			for (auto it = Targets.begin(); it != Targets.end();)
+			{
+				if (it->LastFrame < frame && it->Hdr == kind.Hdr && it->Format == kind.Format && it->Samples != kind.Samples
+					&& it->Target->GetWidth() == width && it->Target->GetHeight() == height)
+				{
+					Release(*it);
+					it = Targets.erase(it);
+					continue;
+				}
+				++it;
+			}
+
+			const FramebufferParams params = FramebufferParams()
+				.SetDebugName(kind.Samples > 1 ? std::format("Post scene target ({}x MSAA)", kind.Samples) : std::string(kind.Hdr ? "Post scene target" : "Post anti-aliasing scene target"))
 				.SetWidth(static_cast<int32_t>(width))
 				.SetHeight(static_cast<int32_t>(height))
-				.AddAttachment({ format })
-				.SetDepthSampleable(true));
-			if (hdr)
+				.AddAttachment({ kind.Format })
+				.SetDepthSampleable(true);
+			Framebuffer* framebuffer = kind.Samples > 1 ? Internal::CreateMultisampleFramebuffer(params, kind.Samples) : Framebuffer::Create(params);
+			if (!framebuffer)
+			{
+				if (kind.Samples > 1)
+					MsaaFailed.push_back(failure);
+				return nullptr;
+			}
+
+			SceneTarget& target = Targets.emplace_back();
+			target.Hdr = kind.Hdr;
+			target.Format = kind.Format;
+			target.Samples = kind.Samples;
+			target.Target = framebuffer;
+			if (kind.Hdr)
 			{
 				if (!ToneMapShader)
 				{
@@ -546,13 +731,18 @@ namespace Dingo
 					Black = Texture::CreateFromData(1, 1, &black, TextureFormat::RGBA, "Post black");
 				}
 				target.ToneMap = ToneMapShader->CreateMaterial("Post tone map");
-				target.ToneMap->SetTexture(0, target.Target->GetAttachment(0));
+				if (kind.Samples > 1)
+				{
+					EnsureResolve(target);
+					EnsureResolved(target);
+				}
+				target.ToneMap->SetTexture(0, (target.Resolved ? target.Resolved : target.Target)->GetAttachment(0));
 				target.ToneMap->SetSampler(0, Renderer::GetPointSampler());
 				target.ToneMap->SetTexture(1, Black);
 				target.ToneMap->SetSampler(1, Renderer::GetClampSampler());
 			}
 			target.LastFrame = frame;
-			return target;
+			return &target;
 		}
 	};
 
@@ -579,7 +769,11 @@ namespace Dingo
 		m_Data->AmbientOcclusionBlurShader.reset();
 		m_Data->AmbientOcclusionApplyShader.reset();
 		m_Data->DepthCopyShader.reset();
+		m_Data->DepthCopyMultisampleShader.reset();
 		m_Data->DepthRestoreShader.reset();
+		for (auto& shader : m_Data->ResolveShaders)
+			shader.reset();
+		m_Data->ResolveCopyShader.reset();
 		for (auto& shader : m_Data->FxaaShaders)
 			shader.reset();
 		DestroyAndDelete(m_Data->Black);
@@ -640,6 +834,18 @@ namespace Dingo
 				format = attachments[0].Format;
 			}
 		}
+		uint32_t samples = 1;
+		if (settings.AntiAliasing.Mode == AntiAliasingMode::MSAA)
+		{
+			samples = data.PickMsaaSamples(settings.AntiAliasing.MsaaSamples, format);
+			if (!hdr && samples == 1)
+			{
+				data.Stats.AntiAliasing = AntiAliasingMode::None;
+				data.Stats.MsaaSamples = 1;
+				data.Skipped = true;
+				return;
+			}
+		}
 		data.CallerViewport = Renderer::GetViewport();
 		const Framebuffer* output = data.Caller ? data.Caller : Renderer::GetSwapChainFramebuffer();
 		uint32_t width = std::max(output->GetWidth(), 1u);
@@ -653,7 +859,21 @@ namespace Dingo
 		}
 		const uint64_t frame = Renderer::GetFrameIndex();
 
-		Data::SceneTarget& target = data.AcquireTarget(width, height, frame, hdr, format);
+		Data::SceneTarget* acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples });
+		if (!acquired && samples > 1)
+		{
+			samples = 1;
+			if (hdr)
+				acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples });
+		}
+		if (!acquired)
+		{
+			data.Stats.AntiAliasing = AntiAliasingMode::None;
+			data.Stats.MsaaSamples = 1;
+			data.Skipped = true;
+			return;
+		}
+		Data::SceneTarget& target = *acquired;
 		data.CurrentTarget = &target;
 		data.Current = target.Target;
 		data.Settings = settings;
@@ -676,7 +896,8 @@ namespace Dingo
 			data.Stats.AntiAliasedScenes = 0;
 		}
 		++data.Stats.Scenes;
-		data.Stats.AntiAliasing = settings.AntiAliasing.Mode;
+		data.Stats.AntiAliasing = settings.AntiAliasing.Mode == AntiAliasingMode::MSAA && samples == 1 ? AntiAliasingMode::None : settings.AntiAliasing.Mode;
+		data.Stats.MsaaSamples = samples;
 		data.Stats.HdrScene = hdr;
 		data.Stats.Width = width;
 		data.Stats.Height = height;
@@ -800,8 +1021,20 @@ namespace Dingo
 
 		Data::SceneTarget& target = *data.CurrentTarget;
 		const bool antiAlias = data.Settings.AntiAliasing.Mode == AntiAliasingMode::FXAA;
+		const bool multisampled = target.Samples > 1;
 		if (target.Hdr)
 		{
+			if (multisampled)
+			{
+				Renderer::BeginGpuTimer("MSAA");
+				ResolveData resolveData;
+				resolveData.Params.x = std::exp2(std::clamp(FiniteOr(data.Settings.Tone.Exposure, 0.0f), -20.0f, 20.0f));
+				SetUniformIfChanged(target.Resolve, resolveData);
+				Internal::DrawFullscreen(target.Resolve, target.Resolved);
+				Renderer::EndGpuTimer();
+				++data.Stats.AntiAliasedScenes;
+			}
+
 			const BloomSettings& bloom = data.Settings.Bloom;
 			const bool blooms = bloom.Enabled && FiniteOr(bloom.Intensity, 0.0f) > 0.0f;
 			if (blooms)
@@ -837,6 +1070,14 @@ namespace Dingo
 				Internal::DrawFullscreen(target.ToneMap, data.Caller);
 		}
 
+		if (multisampled && !target.Hdr)
+		{
+			Renderer::BeginGpuTimer("AA");
+			data.ResolveIntoCaller(target);
+			Renderer::EndGpuTimer();
+			++data.Stats.AntiAliasedScenes;
+		}
+
 		if (antiAlias)
 		{
 			Renderer::BeginGpuTimer("AA");
@@ -854,6 +1095,12 @@ namespace Dingo
 		const Framebuffer* caller = data.Caller ? data.Caller : Renderer::GetSwapChainFramebuffer();
 		if (caller->GetParams().EnableDepth)
 		{
+			Texture* restoreDepth = target.Target->GetDepthAttachment();
+			if (multisampled)
+			{
+				data.DepthCopied = false;
+				restoreDepth = data.CopyDepth(target);
+			}
 			if (!target.DepthRestore)
 			{
 				if (!data.DepthRestoreShader)
@@ -867,7 +1114,7 @@ namespace Dingo
 					.SetDepthWrite(true)
 					.SetDepthCompare(DepthCompare::Always)
 					.SetBlendMode(BlendMode::Multiply));
-				target.DepthRestore->SetTexture(0, target.Target->GetDepthAttachment());
+				target.DepthRestore->SetTexture(0, restoreDepth);
 				target.DepthRestore->SetSampler(0, Renderer::GetPointSampler());
 			}
 			if (data.CallerViewport)

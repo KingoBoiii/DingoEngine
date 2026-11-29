@@ -476,6 +476,17 @@ void main()
 	{
 		nvrhi::IDevice* device = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle();
 
+		if (texture && texture->getDesc().sampleCount > 1)
+		{
+			static bool s_Warned = false;
+			if (!s_Warned)
+			{
+				DE_CORE_ERROR("ImGui: '{}' is multisampled and can't be drawn as an image; resolve it first. It draws as the font atlas.", texture->getDesc().debugName);
+				s_Warned = true;
+			}
+			texture = m_FontTexture;
+		}
+
 		auto iter = m_BindingsCache.find(texture);
 		if (iter != m_BindingsCache.end())
 		{

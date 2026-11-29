@@ -92,7 +92,15 @@ namespace Dingo
 		/// Fast approximate anti-aliasing, a screen-space pass over the finished 8-bit image: it
 		/// smooths geometry edges and high-contrast detail alike, and leaves every pixel away from
 		/// an edge exactly as it was.
-		FXAA
+		FXAA,
+		/// Multisample anti-aliasing: the 3D pass is rasterised with AntiAliasingSettings::MsaaSamples
+		/// coverage samples a pixel, so only geometry edges are smoothed, and resolved at End. With
+		/// the HDR chain the resolve weighs each sample by 1 / (1 + luma) before the tone map, so a
+		/// bright edge doesn't alias; with the chain off it is the hardware's exact average.
+		/// Everything it needs is cached per output size, at several times the scene target's
+		/// memory. If the device can't do the count for the scene's formats, the nearest one it can
+		/// is used, with one warning; if it can do none, the frame is not anti-aliased.
+		MSAA
 	};
 
 	/// FXAA's cost against reach: how many steps it walks along an edge to find its ends, and how
@@ -114,6 +122,11 @@ namespace Dingo
 	{
 		AntiAliasingMode Mode = AntiAliasingMode::None; ///< Off by default.
 		FxaaQuality Fxaa = FxaaQuality::Medium; ///< Used by AntiAliasingMode::FXAA.
+		/// Used by AntiAliasingMode::MSAA: the samples a pixel, clamped to 2..8 and rounded to the
+		/// nearest count the device supports for the scene formats, with one warning when that
+		/// differs. A device with none draws the frame without MSAA.
+		/// PostProcessStack::Statistics::MsaaSamples reports what was used.
+		uint32_t MsaaSamples = 4;
 	};
 
 	/// Everything PostProcessStack::Begin takes; read when Begin runs, not afterwards.
@@ -126,8 +139,9 @@ namespace Dingo
 		ToneMapSettings Tone; ///< Applied last, at End.
 		BloomSettings Bloom; ///< Added to the scene before the tone curve.
 		AmbientOcclusionSettings AmbientOcclusion; ///< Applied to the opaque 3D colour.
-		/// Applied last, to the 8-bit image (after the tone map when Enabled). It takes effect on its
-		/// own, with Enabled false, but then without ambient occlusion, bloom, raymarched fog
+		/// FXAA is applied last, to the 8-bit image (after the tone map when Enabled); MSAA is the
+		/// 3D pass's own rasterisation, resolved before bloom and the tone map. It takes effect on
+		/// its own, with Enabled false, but then without ambient occlusion, bloom, raymarched fog
 		/// volumes or soft particles: those need the HDR chain.
 		AntiAliasingSettings AntiAliasing;
 	};
@@ -143,6 +157,11 @@ namespace Dingo
 	/// into the render target: the 8-bit result is exact away from edges, except that Vulkan may
 	/// give the swap chain an sRGB surface, where dark tones can differ by several 8-bit steps.
 	/// With both on, the tone map goes into an 8-bit intermediate and the filter runs on that.
+	///
+	/// AntiAliasingMode::MSAA makes the scene target multisampled instead: End resolves it before
+	/// bloom and the tone map with a luma-weighted average, so a very bright edge doesn't turn into
+	/// a hard step after tone mapping; without the chain it uses the hardware resolve into the
+	/// render target, exact away from edges. Memory is the scene target's times the sample count.
 	///
 	/// @code PostProcessStack& post = Renderer::GetPostProcessStack(); post.Begin(settings);
 	/// renderer3D.BeginScene(camera); renderer3D.Clear(...); ...; renderer3D.EndScene();
@@ -202,7 +221,9 @@ namespace Dingo
 		bool IsActive() const;
 		/// The scene target the 3D pass draws into while active, else null; the stack owns it. It is
 		/// RGBA16F with the chain enabled and in the render target's colour format for
-		/// anti-aliasing alone.
+		/// anti-aliasing alone. Under AntiAliasingMode::MSAA its attachments are multisampled: draw
+		/// into it, but it can't be sampled, read back or bound as a texture (use CopySceneDepth for
+		/// the depth).
 		Framebuffer* GetSceneTarget() const;
 
 		/// Counters for the debug window.
@@ -221,6 +242,9 @@ namespace Dingo
 			uint32_t AntiAliasedScenes = 0; ///< Of Scenes, the ones that were anti-aliased.
 			/// The last scene's anti-aliasing mode, None before any ran.
 			AntiAliasingMode AntiAliasing = AntiAliasingMode::None;
+			/// The samples a pixel the last scene used: 1 unless it was multisampled, and then the count
+			/// picked after the device's limits, which may differ from the one asked for.
+			uint32_t MsaaSamples = 1;
 			bool HdrScene = true; ///< Whether the last scene target was RGBA16F (the chain) and not the caller's format.
 		};
 		/// The counters, updated by Begin and End; the reference stays valid for the stack's life.

@@ -2,6 +2,7 @@
 #include "DingoEngine/Graphics/Renderer2D.h"
 
 #include "FramebufferFormat.h"
+#include "SampleCount.h"
 #include "MSDFData.h"
 #include "TextLayout.h"
 
@@ -622,6 +623,17 @@ void main() {
 			// dynamic_cast and runs once per occupied slot for every textured quad.
 			if (m_TextureSlots[i] == texture || m_TextureSlots[i]->NativeEquals(texture))
 				return (float)i;
+		}
+
+		if (Internal::GetTextureSampleCount(texture) > 1)
+		{
+			static bool s_Warned = false;
+			if (!s_Warned)
+			{
+				DE_CORE_ERROR("Renderer2D: '{}' is multisampled and can't be drawn; resolve it first. The quad uses the white texture.", texture->GetParams().DebugName);
+				s_Warned = true;
+			}
+			return 0.0f;
 		}
 
 		// This batch has no free texture slot for a new texture — flush it (which
