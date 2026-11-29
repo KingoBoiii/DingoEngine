@@ -1,4 +1,4 @@
-**Status**: open — Phase 1 (FXAA) committed (`b295af49` + its docs commit), unpushed; next Phase 2a (MSAA plumbing)
+**Status**: open — Phase 1 (FXAA) pushed (`b295af49` + `29f25bc2`); Phase 2a (MSAA plumbing) built and verified, uncommitted; next Phase 2b (MSAA in the chain)
 
 # Anti-aliasing: FXAA, then MSAA
 
@@ -129,6 +129,15 @@ struct PostProcessSettings { ...; AntiAliasingSettings AntiAliasing; };
 - Capability query on all three backends; multisampled texture and framebuffer (internal); `ResolveTexture`; refusals (`ReadPixels`, `Upload`, `SetTexture`); `multisampleEnable`.
 - Tests: Render Target Test checks; `PickSampleCount` doctest.
 - Docs: rendering.md "Render targets and readback".
+
+### Phase 2a as built (2026-11-29)
+
+- The sample-count mask is per `TextureFormat` (bit N = N samples, `VkSampleCountFlags` layout), internal on `NvrhiGraphicsContext`; `CreateMultisampleFramebuffer` checks each attachment's own format plus D32 and returns nullptr if any is unsupported. The 7900 XTX reports 1/2/4/8 on all three backends.
+- `ValidateMultisampleParams` (Texture2D, one layer, one mip, no storage, no initial data) runs from both `CreateMultisampleTexture` and `NvrhiTexture::Reinitialize`.
+- `ResolveTexture` is colour only, restores the source to the state it was in before (D3D12 dedupes the framebuffer in `setGraphicsState`, so `initialState` would leave a later draw into an SRV-tracked target) and the destination to `initialState`.
+- Public `Material::SetTexture` refuses multisampled textures; Phase 2b's resolve and depth-copy passes bind them through `Internal::MaterialAccess::BindTexture`. A slot switching between multisampled and not rebuilds pipelines.
+- Also refused: `CopyTexture` with mismatched sample counts, `TextureReadback::Read` on a multisampled source. Renderer2D / DingoUI / ImGui / RenderPass / ComputePass bindings are not guarded yet: Phase 2b, when `GetSceneTarget()` can return multisampled attachments.
+- Render Target Test: 41 checks, three expected `[error]` refusal lines (in `gpu-test.ps1` `$knownErrors`); no test log line may contain the literal "LOG ERROR" or "[error]", which the CI and GPU runners grep.
 
 ## Phase 2b: MSAA in the chain
 
