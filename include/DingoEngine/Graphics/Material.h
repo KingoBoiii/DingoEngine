@@ -92,6 +92,10 @@ namespace Dingo
 		/// Shade with the per-triangle normal from screen-space derivatives of the world position, not the
 		/// vertex normals; read only by the PBR shader. A normal map still perturbs the flat normal.
 		bool        FlatNormals            = false;
+		/// Light the back of a two-sided (CullMode::None) surface with its normal reversed; read only by the PBR shader.
+		bool        TwoSidedNormals        = false;
+		/// Linear lower bound on the lit colour, as a fraction of the base colour; read only by the PBR shader.
+		glm::vec3   AmbientFloor           = { 0.0f, 0.0f, 0.0f };
 
 		///@{
 		/// Each setter sets the field of the same name and returns *this, for chaining.
@@ -122,6 +126,8 @@ namespace Dingo
 		MaterialParams& SetOcclusion(float occlusion)                     { Occlusion = occlusion; return *this; }
 		MaterialParams& SetNormalScale(float scale)                       { NormalScale = scale; return *this; }
 		MaterialParams& SetFlatNormals(bool flat)                         { FlatNormals = flat; return *this; }
+		MaterialParams& SetTwoSidedNormals(bool twoSided)                 { TwoSidedNormals = twoSided; return *this; }
+		MaterialParams& SetAmbientFloor(const glm::vec3& floor)           { AmbientFloor = floor; return *this; }
 		///@}
 	};
 
@@ -283,12 +289,14 @@ namespace Dingo
 		/// The highlight strength; 0 is none.
 		float             GetSpecular()         const { return m_Params.Specular; }
 		///@{
-		/// The PBR shader's base colour, metallic, occlusion and normal-map strength.
+		/// The PBR shader's base colour, metallic, occlusion, normal-map strength, normal options and ambient floor.
 		const glm::vec4& GetBaseColor()         const { return m_Params.BaseColor; }
 		float             GetMetallic()         const { return m_Params.Metallic; }
 		float             GetOcclusion()        const { return m_Params.Occlusion; }
 		float             GetNormalScale()      const { return m_Params.NormalScale; }
 		bool              GetFlatNormals()      const { return m_Params.FlatNormals; }
+		bool              GetTwoSidedNormals()  const { return m_Params.TwoSidedNormals; }
+		const glm::vec3&  GetAmbientFloor()     const { return m_Params.AmbientFloor; }
 		///@}
 		///@{
 		/// Change the lit shader's surface settings at run time; free to call every frame and read
@@ -305,6 +313,8 @@ namespace Dingo
 		void SetOcclusion(float occlusion)             { m_Params.Occlusion = occlusion; }
 		void SetNormalScale(float scale)               { m_Params.NormalScale = scale; }
 		void SetFlatNormals(bool flat)                 { m_Params.FlatNormals = flat; }
+		void SetTwoSidedNormals(bool twoSided)         { m_Params.TwoSidedNormals = twoSided; }
+		void SetAmbientFloor(const glm::vec3& floor)   { m_Params.AmbientFloor = floor; }
 		///@}
 
 	private:

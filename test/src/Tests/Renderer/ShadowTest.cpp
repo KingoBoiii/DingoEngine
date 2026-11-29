@@ -1,5 +1,6 @@
 #include "ShadowTest.h"
 
+#include <glm/gtc/color_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -27,6 +28,14 @@ namespace Dingo
 		const glm::vec3 k_AcneBlockShadow{ 2.2f, 0.0f, -3.5f };
 
 		const glm::vec4 k_FloorColor{ 0.6f, 0.6f, 0.6f, 1.0f };
+
+		// PBR tiles lying in the box's sun shadow and in the open, and the floor beside the shaded one.
+		const glm::vec3 k_TileShaded{ -0.8f, 0.0f, -0.48f };
+		const glm::vec3 k_TileOpen{ 3.0f, 0.0f, -2.0f };
+		const glm::vec3 k_TileBeside{ -1.2f, 0.0f, -0.7f };
+		const glm::vec3 k_TileSize{ 0.4f, 0.02f, 0.4f };
+		const glm::vec3 k_TileBase{ 0.9f, 0.5f, 0.2f };
+		constexpr float k_TileAmbientFloor = 0.5f;
 
 		// The sun scene: a 1 x 2 x 1 box at the origin, a pillar nearby and one 35 m away.
 		const glm::vec3 k_BoxSize{ 1.0f, 2.0f, 1.0f };
@@ -162,6 +171,15 @@ namespace Dingo
 		m_SunPair = { MakeTarget("ShadowTest sun on"), MakeTarget("ShadowTest sun off") };
 		m_AcnePair = { MakeTarget("ShadowTest acne on"), MakeTarget("ShadowTest acne off") };
 		m_FoxPair = { MakeTarget("ShadowTest fox on"), MakeTarget("ShadowTest fox off") };
+		m_FloorPair = { MakeTarget("ShadowTest ambient floor on"), MakeTarget("ShadowTest ambient floor off") };
+		for (int i = 0; i < 2; ++i)
+		{
+			m_TileMaterials[i] = renderer.CreatePbrMaterial(PbrMaterialParams()
+				.SetMaterial(MaterialParams().SetDebugName(i ? "ShadowTestTileFloor" : "ShadowTestTile"))
+				.SetBaseColor(glm::vec4(k_TileBase, 1.0f))
+				.SetRoughness(1.0f)
+				.SetAmbientFloor(glm::vec3(i ? k_TileAmbientFloor : 0.0f)));
+		}
 		m_SpotPair = { MakeTarget("ShadowTest spot on"), MakeTarget("ShadowTest spot off") };
 		m_PointPair = { MakeTarget("ShadowTest point on"), MakeTarget("ShadowTest point off") };
 		m_BudgetPair = { MakeTarget("ShadowTest budget first"), MakeTarget("ShadowTest budget second") };
@@ -443,6 +461,20 @@ namespace Dingo
 			Renderer::SetRenderTarget(previous);
 	}
 
+	void ShadowTest::DrawFloorTiles(Framebuffer* target, Material* material, const PerspectiveCamera& camera)
+	{
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		Framebuffer* previous = Renderer::GetRenderTarget();
+		Renderer::SetRenderTarget(target);
+		renderer.BeginScene(camera);
+		renderer.Clear(m_ClearColor);
+		DrawMode(renderer, Mode::Sun, true, nullptr);
+		for (const glm::vec3& tile : { k_TileShaded, k_TileOpen })
+			renderer.SubmitMesh(renderer.GetBoxMesh(), Box(tile + glm::vec3(0.0f, 0.5f * k_TileSize.y, 0.0f), k_TileSize), glm::vec4(1.0f), material, ShadowCasting::Off);
+		renderer.EndScene();
+		Renderer::SetRenderTarget(previous);
+	}
+
 	void ShadowTest::RunChecks()
 	{
 		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
@@ -461,6 +493,15 @@ namespace Dingo
 			DrawInto(m_FoxPair.Off, Mode::Skinned, false, foxCamera);
 		}
 		Application::Get().GetSceneRenderer().Render(*m_EntityScene, m_EntityTarget);
+		if (m_TileMaterials[0] && m_TileMaterials[1])
+		{
+			DrawFloorTiles(m_FloorPair.On, m_TileMaterials[1], sunCamera);
+			DrawFloorTiles(m_FloorPair.Off, m_TileMaterials[0], sunCamera);
+		}
+		else
+		{
+			Check(false, "the PBR tiles for the ambient floor check are created");
+		}
 
 		Check(sunStats.ShadowViews == m_DefaultSettings.CascadeCount && sunStats.ShadowDrawCalls > 0,
 			std::format("a casting sun renders {} cascades into the atlas ({} views, {} instanced draws)", m_DefaultSettings.CascadeCount, sunStats.ShadowViews, sunStats.ShadowDrawCalls));
@@ -505,6 +546,33 @@ namespace Dingo
 			Check(std::abs(hidden.r - hidden.g) < 0.05f && shadow.g < 0.75f * sun.g,
 				std::format("a ShadowsOnly box through the ECS isn't drawn but shadows the floor (where it stands {:.2f}/{:.2f}; shadow {:.3f}, sun {:.3f})", hidden.r, hidden.g, shadow.g, sun.g));
 		});
+
+		if (m_TileMaterials[0] && m_TileMaterials[1])
+		{
+			const glm::vec3 top{ 0.0f, k_TileSize.y, 0.0f };
+			const glm::ivec2 shaded = ToPixel(sunViewProjection, k_TileShaded + top, k_CheckWidth, k_CheckHeight);
+			const glm::ivec2 open = ToPixel(sunViewProjection, k_TileOpen + top, k_CheckWidth, k_CheckHeight);
+			const glm::ivec2 beside = ToPixel(sunViewProjection, k_TileBeside, k_CheckWidth, k_CheckHeight);
+			readBack(m_FloorPair.Off, [this](const TexturePixels& pixels) { m_FloorPair.OffPixels = pixels.Data; });
+			readBack(m_FloorPair.On, [this, shaded, open, beside](const TexturePixels& pixels)
+			{
+				const glm::vec4 shadedOn = PixelAt(pixels, shaded);
+				const glm::vec4 shadedOff = PixelAt(m_FloorPair.OffPixels, k_CheckWidth, shaded);
+				const glm::vec3 expected = glm::convertLinearToSRGB(k_TileAmbientFloor * k_TileBase);
+				const glm::vec3 delta = glm::abs(glm::vec3(shadedOn) - expected);
+				Check((std::max)({ delta.r, delta.g, delta.b }) <= 4.0f / 255.0f && shadedOn.g > 1.5f * shadedOff.g,
+					std::format("a PBR tile with an AmbientFloor in the box's shadow reads floor x base colour ({:.3f} {:.3f} {:.3f}, expected {:.3f} {:.3f} {:.3f}; {:.3f} without the floor)",
+						shadedOn.r, shadedOn.g, shadedOn.b, expected.r, expected.g, expected.b, shadedOff.g));
+
+				const glm::vec4 besideOn = PixelAt(pixels, beside);
+				const glm::vec4 besideOff = PixelAt(m_FloorPair.OffPixels, k_CheckWidth, beside);
+				Check(besideOn == besideOff, std::format("the shadowed floor beside it stays as dark ({:.3f} against {:.3f})", besideOn.g, besideOff.g));
+
+				const glm::vec4 openOn = PixelAt(pixels, open);
+				const glm::vec4 openOff = PixelAt(m_FloorPair.OffPixels, k_CheckWidth, open);
+				Check(openOn == openOff, std::format("a tile in the sun, lit above its floor, is unchanged by it ({:.3f} against {:.3f})", openOn.g, openOff.g));
+			});
+		}
 
 		const glm::mat4 acneViewProjection = acneCamera.GetViewProjectionMatrix();
 		readBack(m_AcnePair.Off, [this](const TexturePixels& pixels) { m_AcnePair.OffPixels = pixels.Data; });
@@ -890,7 +958,12 @@ namespace Dingo
 		m_Alive.reset();
 		Application::Get().GetRenderer3D().SetShadowSettings(m_DefaultSettings);
 
-		for (CheckPair* pair : { &m_SunPair, &m_AcnePair, &m_FoxPair, &m_SpotPair, &m_PointPair, &m_BudgetPair })
+		for (Material*& material : m_TileMaterials)
+		{
+			delete material;
+			material = nullptr;
+		}
+		for (CheckPair* pair : { &m_SunPair, &m_AcnePair, &m_FoxPair, &m_FloorPair, &m_SpotPair, &m_PointPair, &m_BudgetPair })
 		{
 			DestroyAndDelete(pair->On);
 			DestroyAndDelete(pair->Off);
