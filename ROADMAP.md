@@ -817,7 +817,7 @@ unit tests (270 cases): 0 failures, 0 VUIDs. Build Windows and Build Linux, with
 **Status**: planned.
 
 A patch release of additive, off-by-default API: the 3D pass gains FXAA and MSAA through
-`PostProcessSettings::AntiAliasing`. With the setting left at `Off`, scenes render as before.
+`PostProcessSettings::AntiAliasing`. With `AntiAliasingSettings::Mode` left at `None`, scenes render as before.
 
 **Rendering** ([#362](https://github.com/KingoBoiii/DingoEngine/pull/362))
 
