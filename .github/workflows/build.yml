@@ -26,3 +26,14 @@ jobs:
 
   linux:
     uses: ./.github/workflows/build-linux.yml
+
+  # A smoke-tested configuration whose build failed has no executables: its smoke job fails at the download.
+  smoke-windows:
+    needs: windows
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/smoke-test-windows.yml
+
+  smoke-linux:
+    needs: linux
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/smoke-test-linux.yml

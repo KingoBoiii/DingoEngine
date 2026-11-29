@@ -30,7 +30,7 @@ No release branch or PR: a release touches only `VERSION` and markdown, and the 
 ## 3. Gate
 
 1. The release commit is the sha pushed in step 2.4. If code merged on top of it since, stop and ask which sha to release.
-2. Master pushes that touch only `VERSION` and markdown start no build (`paths-ignore`), so the release commit has no run. Start it: `gh workflow run build.yml --ref master` (it calls Build Windows and Build Linux). `--ref` takes a branch or tag, never a sha, so it builds master's tip at dispatch: confirm the tip is the release sha first (`git fetch origin && git rev-parse origin/master`; if master moved, stop and ask). Then `gh run list --workflow build.yml --branch master --limit 3 --json databaseId,headSha,status` and pick the run whose `headSha` is the release sha. Wait with `gh run watch <id> --exit-status` in a background command. It must pass on that sha before tagging; tag only that sha. If it fails, stop and report the failing job and step.
+2. Master pushes that touch only `VERSION` and markdown start no build (`paths-ignore`), so the release commit has no run. Start it: `gh workflow run build.yml --ref master` (it calls Build Windows and Build Linux, then Smoke test Windows and Smoke test Linux on their executables). `--ref` takes a branch or tag, never a sha, so it builds master's tip at dispatch: confirm the tip is the release sha first (`git fetch origin && git rev-parse origin/master`; if master moved, stop and ask). Then `gh run list --workflow build.yml --branch master --limit 3 --json databaseId,headSha,status` and pick the run whose `headSha` is the release sha. Wait with `gh run watch <id> --exit-status` in a background command. It must pass on that sha before tagging; tag only that sha. If it fails, stop and report the failing job and step.
 
 ## 4. Tag and GitHub release
 
@@ -42,7 +42,7 @@ No release branch or PR: a release touches only `VERSION` and markdown, and the 
 ## 5. Assets
 
 - Always run `build-release.yml` yourself, straight after step 4, without asking: it is part of every release. It is `workflow_dispatch` only and uploads to an existing release, so it can't start earlier: `gh workflow run build-release.yml --ref vX.Y.Z`, then `gh run watch <id> --exit-status` in a background command. If a job fails, report it and re-run only the failed jobs (`gh run rerun <id> --failed`).
-- Expect **32 assets** (12 examples today): Windows 16 (DingoEngine Debug/Release/Distribution zips, the Distribution symbols zip + 12 example zips) and Linux 16 (3 engine `.tar.gz` + 12 examples + Dingo-TestFramework). Recompute from the workflow: Windows = 4 + the `example-game-*` jobs in `build-release.yml` (`grep -c '^  example-game-' .github/workflows/build-release.yml`); Linux = 3 + the directories in `examples/` (`scripts/package-linux-programs.sh` packs each) + 1. Check with `gh release view vX.Y.Z --json assets --jq '.assets | length'`.
+- Expect **32 assets** (12 examples today): Windows 16 (DingoEngine Debug/Release/Distribution zips, the Distribution symbols zip + 12 example zips) and Linux 16 (3 engine `.tar.gz` + 12 examples + Dingo-TestFramework). Recompute: Windows = 4 + the directories in `examples/`, Linux = 4 + the same; the workflow's `publish` job fails before uploading if the built assets differ from that list. To try the workflow without touching a release, run it with `-f dry-run=true` on any branch. Check with `gh release view vX.Y.Z --json assets --jq '.assets | length'`.
 
 ## 6. Mark released
 

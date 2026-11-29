@@ -1,0 +1,85 @@
+name: Smoke test Linux
+
+# Runs on the executables build-linux.yml uploaded earlier in the same run, so only build.yml calls it.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build-configuration: [Debug-ASan, Release]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        lfs: true
+
+    - uses: ./.github/actions/setup-linux
+      with:
+        runtime: true
+
+    - name: Download executables
+      uses: actions/download-artifact@v4
+      with:
+        name: smoke-bin-linux-${{ matrix.build-configuration }}
+
+    - name: Unpack executables
+      run: |
+        mkdir -p build/bin
+        tar --zstd -xf smoke-bin.tar.zst -C build/bin
+        rm smoke-bin.tar.zst
+
+    # Release adds Marionette's tournament; Debug-ASan checks for leaks too, past the known ones of
+    # Mesa and libxcb, and gives its slower runs longer.
+    - name: Smoke test
+      env:
+        SMOKE_TOURNAMENT: ${{ matrix.build-configuration == 'Release' && '1' || '0' }}
+        SMOKE_SECONDS: ${{ matrix.build-configuration == 'Debug-ASan' && '45' || '20' }}
+        ASAN_OPTIONS: ${{ matrix.build-configuration == 'Debug-ASan' && 'detect_leaks=1' || 'detect_leaks=0' }}
+        LSAN_OPTIONS: suppressions=${{ github.workspace }}/scripts/ci/lsan.supp:print_suppressions=0
+      run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/linux-smoke-test.sh ${{ matrix.build-configuration }}
+
+    - name: Upload smoke-test logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: smoke-test-logs-linux-${{ matrix.build-configuration }}
+        path: build/smoke/
+        if-no-files-found: ignore
+
+  crash-reporting-linux:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        lfs: true
+
+    - uses: ./.github/actions/setup-linux
+      with:
+        runtime: true
+
+    - name: Premake
+      run: premake5 gmake --crash-reporting
+
+    - name: Build
+      run: make -j"$(nproc)" config=debug FlappyBird Dingo-UnitTests
+
+    - name: Unit tests
+      run: build/bin/Debug-linux-x86_64/Dingo-UnitTests/Dingo-UnitTests
+
+    - name: Crash reporting check
+      run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/ci/crash-reporting-check.sh Debug
+
+    - name: Upload crash reporting logs
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: crash-reporting-logs-linux
+        path: build/crash-reporting/
