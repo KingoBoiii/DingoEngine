@@ -779,6 +779,32 @@ Linux must pass on the release commit before it is tagged. Release assets: 32.
 
 ---
 
+## v1.3.3 — PBR Ambient Floor and Two-sided Normals
+**Status**: planned.
+
+A patch release with two additive PBR options for Headstone, both off by default, so existing materials
+render as before. Nothing is removed or changed.
+
+**Headstone requests closed**
+
+- **Per-material ambient floor** ([#359](https://github.com/KingoBoiii/DingoEngine/pull/359), [#357](https://github.com/KingoBoiii/DingoEngine/issues/357)): `PbrMaterialParams::AmbientFloor`
+  is a linear RGB lower bound on a material's lit colour (floor × base colour × occlusion), so a character
+  stays readable in full shadow while its surroundings stay dark, and lit areas are unchanged. Also on
+  `MaterialParams` and settable at run time. [PBR](docs/pbr.md).
+- **Two-sided normals** ([#359](https://github.com/KingoBoiii/DingoEngine/pull/359), [#358](https://github.com/KingoBoiii/DingoEngine/issues/358)): `PbrMaterialParams::TwoSidedNormals` lights
+  the back of a `CullMode::None` triangle with its normal reversed, so grass, leaves and cloth drawn once
+  look the same from either side. The vertex normal marks the front, so mirrored (negative-scale) meshes
+  are unaffected. [PBR](docs/pbr.md).
+
+**CI** ([#356](https://github.com/KingoBoiii/DingoEngine/pull/356)): the smoke tests run in their own workflows on the build workflows' executables,
+and `build-release.yml` builds through those same workflows.
+
+**Test**: PR #359 ran the PBR Material (75 checks), Shadow Test (35) and Lighting (43) test cases on
+Windows (MSVC, Debug) on Vulkan with validation, DX11 and DX12 with the debug layer: 0 failures, 0 VUIDs.
+Build Windows and Build Linux must pass on the release commit before it is tagged. Release assets: 32.
+
+---
+
 ## Modules — shipped out of band
 Not every system earns a slot in the version train. Some ship as optional **modules**: separately
 versioned add-ons that layer onto a released engine, so they neither block a milestone nor force
