@@ -22,6 +22,6 @@ namespace Dingo::Internal
 		glm::vec3 NightAmbient{ 0.0f };
 	};
 
-	// Pure: what one enabled cycle submits. Empty when TimeOfDay or the path gives no finite direction.
+	// Empty when the path gives no finite direction.
 	std::optional<DayNightLighting> EvaluateDayNight(const DayNightCycleComponent& cycle);
 }

@@ -403,6 +403,32 @@ namespace Dingo
 		RenderShot(targets[3], view, empty, scene(12.0f, false, 0.0f));
 		RenderShot(targets[4], view, empty, scene(0.0f, false, 4.0f));
 
+		Environment* followed = MakeEnvironment("ProceduralSkyTest moon shadows follow", MakeSky(30.0f, 0.0f), 32);
+		if (!followed)
+			Check(false, "Procedural Sky 16: the follow-sun environment is created");
+		else
+		{
+			DayNightCycleComponent clock;
+			clock.TimeOfDay = 0.0f;
+			clock.PathYaw = 90.0f;
+			clock.PathTilt = 40.0f;
+			clock.SunCastShadows = true;
+			clock.MoonCastShadows = true;
+			const glm::vec3 sunTravel = glm::normalize(clock.SunTravelDirection(clock.TimeOfDay));
+			Framebuffer* target = NewTarget("ProceduralSkyTest moon shadows follow");
+			RenderShot(target, view, empty, [followed, clock](Renderer3D& renderer)
+			{
+				Scene world("Procedural Sky Moon Follow");
+				world.CreateEntity("Sky").AddComponent<SkyboxComponent>(SkyboxComponent(followed));
+				world.CreateEntity("Clock").AddComponent<DayNightCycleComponent>(clock);
+				world.SubmitLights(renderer);
+			});
+			const ProceduralSky* sky = followed->GetSky();
+			const float alignment = sky ? glm::dot(glm::normalize(sky->SunDirection), sunTravel) : -2.0f;
+			Check(alignment > 0.999f,
+				std::format("Procedural Sky 16: a FollowSun sky keeps following the sun while the moon casts at midnight (alignment {:.4f})", alignment));
+		}
+
 		ReadTargets(targets, [this](const std::vector<TexturePixels>& images)
 		{
 			for (const TexturePixels& image : images)

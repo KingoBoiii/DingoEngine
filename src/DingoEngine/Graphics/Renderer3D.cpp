@@ -2952,7 +2952,15 @@ namespace Dingo
 		const int directionalCount = m_CameraData.LightCounts.x;
 		if (directionalCount > 0)
 		{
-			const int main = m_ShadowLight >= 0 && m_ShadowLight < directionalCount ? m_ShadowLight : 0;
+			int main = m_ShadowLight >= 0 && m_ShadowLight < directionalCount ? m_ShadowLight : 0;
+			// A casting moon takes the shadow slot at night; the sky must keep following the sun.
+			if (main != 0 && environment.Moon && IsFinite(environment.Moon->Direction) && glm::dot(environment.Moon->Direction, environment.Moon->Direction) > 1.0e-12f)
+			{
+				const glm::vec3 lightDirection = glm::vec3(m_CameraData.DirectionalLights[main].Direction);
+				if (IsFinite(lightDirection) && glm::dot(lightDirection, lightDirection) > 1.0e-12f
+					&& glm::dot(glm::normalize(lightDirection), glm::normalize(environment.Moon->Direction)) > 0.99999f)
+					main = 0;
+			}
 			DirectionalLightData& light = m_CameraData.DirectionalLights[main];
 			const glm::vec3 direction = glm::vec3(light.Direction);
 			if (IsFinite(direction) && glm::dot(direction, direction) > 1.0e-12f)

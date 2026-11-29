@@ -436,7 +436,8 @@ namespace Dingo
 	/// update; every frame the component submits a sun and a moon as directional lights (do not also add a
 	/// DirectionalLightComponent for them) and hands the sky the moon to draw as a disc with a phase. The
 	/// sun is submitted first, so it is the scene's main directional light unless another light casts
-	/// shadows: a SkyboxComponent with a procedural sky follows it, so the sky turns with the day. The moon
+	/// shadows: a SkyboxComponent with a procedural sky follows it, so the sky turns with the day. A moon
+	/// casting shadows at night still leaves the sky following the sun. The moon
 	/// always sits opposite the sun, rises as the sun sets and fades out below the horizon. The moon casts
 	/// shadows only with MoonCastShadows, and NightAmbientIntensity adds an ambient light that fades in at night.
 	/// Use one per scene: each enabled one submits its own sun and moon (the scene holds 4 directional lights),

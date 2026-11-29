@@ -200,7 +200,8 @@ range, and keeps the old sky).
 `SceneEnvironment` and `SkyboxComponent` have two switches, both on by default and ignored for a panorama:
 
 - `FollowSun` points the sky's sun along the scene's main directional light (the one that casts shadows, else
-  the first; a scene with no light follows the default one). A scene that moves the light re-bakes the sky when
+  the first; a casting light that travels along `SceneEnvironment::Moon`'s direction counts as moonlight, so the
+  first is followed instead; a scene with no light follows the default one). A scene that moves the light re-bakes the sky when
   the sun has moved `RebakeAngle`; one that does not move it never bakes again.
 - `TintSun` multiplies that light's colour by the atmosphere's transmittance
   (`Environment::GetSunTransmittance`), so lit and PBR surfaces, fog and [volumetric shafts](volumetrics.md)
@@ -237,7 +238,7 @@ sky.AddComponent<DayNightCycleComponent>(18.0f, 90.0f);   // start at 18:00, a 9
   `DirectionalLightComponent::ShadowStrength`). It casts only while it lights the scene: a moon below the horizon
   or a new moon never takes the shadow maps. Only the first casting directional light gets them, and the sun is
   submitted first, so with `SunCastShadows` on too the sun keeps them through twilight and the moon takes them
-  once the sun is down.
+  once the sun is down. The sky's `FollowSun` and `TintSun` keep acting on the sun while the moon holds them.
 - The skybox draws the moon as a disc of `MoonDiscRadius` degrees and `MoonDiscIntensity` radiance, shaded
   to the phase, clipped at the horizon like the sun. It never re-bakes the sky. `MoonDiscRadius = 0` hides the disc
   and keeps the light.

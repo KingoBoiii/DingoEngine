@@ -273,7 +273,8 @@ namespace Dingo
 		/// The lighting uses Intensity x LightingIntensity.
 		float LightingIntensity = 1.0f;
 		/// For a procedural environment, true points its sun along the scene's main directional light (the
-		/// one that casts shadows, else the first) and bakes the sky again when it moves; false keeps the
+		/// one that casts shadows, else the first; a casting light that travels along Moon's direction is
+		/// moonlight, so the first is used instead) and bakes the sky again when it moves; false keeps the
 		/// sun it has. Ignored for a panorama.
 		bool FollowSun = true;
 		/// For a procedural environment, true multiplies the main directional light's colour by the
