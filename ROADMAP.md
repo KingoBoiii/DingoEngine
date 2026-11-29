@@ -779,11 +779,11 @@ Linux must pass on the release commit before it is tagged. Release assets: 32.
 
 ---
 
-## v1.3.3 — PBR Ambient Floor and Two-sided Normals
+## v1.3.3 — PBR Ambient Floor, Two-sided Normals and Moonlit Nights
 **Status**: planned.
 
-A patch release with two additive PBR options for Headstone, both off by default, so existing materials
-render as before. Nothing is removed or changed.
+A patch release of additive options, all off by default, so existing materials and scenes render as
+before: two PBR options for Headstone and two night options on the day/night cycle. Nothing is removed.
 
 **Headstone requests closed**
 
@@ -796,12 +796,22 @@ render as before. Nothing is removed or changed.
   look the same from either side. The vertex normal marks the front, so mirrored (negative-scale) meshes
   are unaffected. [PBR](docs/pbr.md).
 
+**Day/night cycle**
+
+- **Moon shadows and a night ambient** ([#360](https://github.com/KingoBoiii/DingoEngine/pull/360)): `DayNightCycleComponent::MoonCastShadows` and
+  `MoonShadowStrength` let the moon take the directional shadow while it lights the scene (never a new
+  moon or one below the horizon). `NightAmbientColor` and `NightAmbientIntensity` add an ambient that
+  fades in with the stars; it reaches lit materials always and PBR materials without environment
+  lighting. A `FollowSun` procedural sky keeps its sun on the sun while the moon casts.
+  [Environment](docs/environment.md), [Scenes and ECS](docs/scenes-and-ecs.md).
+
 **CI** ([#356](https://github.com/KingoBoiii/DingoEngine/pull/356)): the smoke tests run in their own workflows on the build workflows' executables,
 and `build-release.yml` builds through those same workflows.
 
 **Test**: PR #359 ran the PBR Material (75 checks), Shadow Test (35) and Lighting (43) test cases on
 Windows (MSVC, Debug) on Vulkan with validation, DX11 and DX12 with the debug layer: 0 failures, 0 VUIDs.
-Build Windows and Build Linux must pass on the release commit before it is tagged. Release assets: 32.
+PR #360 ran Procedural Sky (36), Shadow Test (35) and Lighting (43) on the same three backends and the
+unit tests (270 cases): 0 failures, 0 VUIDs. Build Windows and Build Linux must pass on the release commit before it is tagged. Release assets: 32.
 
 ---
 
