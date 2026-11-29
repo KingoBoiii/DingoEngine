@@ -813,6 +813,32 @@ Windows (MSVC, Debug) on Vulkan with validation, DX11 and DX12 with the debug la
 PR #360 ran Procedural Sky (36), Shadow Test (35) and Lighting (43) on the same three backends and the
 unit tests (270 cases): 0 failures, 0 VUIDs. Build Windows and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
 
+## v1.3.4 — Anti-aliasing
+**Status**: planned.
+
+A patch release of additive, off-by-default API: the 3D pass gains FXAA and MSAA through
+`PostProcessSettings::AntiAliasing`. With the setting left at `Off`, scenes render as before.
+
+**Rendering** ([#362](https://github.com/KingoBoiii/DingoEngine/pull/362))
+
+- **FXAA** (`AntiAliasingMode::FXAA`, `FxaaQuality` Low/Medium/High): an edge filter after tone mapping.
+  Pixels away from edges stay bit-identical.
+- **MSAA** (`AntiAliasingMode::MSAA`, `AntiAliasingSettings::MsaaSamples` 2/4/8): the 3D pass is
+  rasterised multisampled. With the HDR chain on, an exposure-aware weighted resolve keeps bright edges
+  from going dark; with it off, a hardware resolve. An unsupported count falls back to a supported one
+  and warns once; `Statistics::MsaaSamples` reports the count used.
+- **AA-only mode** (behaviour change): with the post chain off and a mode set, the stack now runs and
+  draws the 3D pass into a scene target in the caller's format before filtering it into the caller.
+- Multisampled textures are internal only: `ReadPixels`, `Upload`, `Material::SetTexture` and a
+  mismatched `CopyTexture` refuse them. [Post-processing](docs/post-processing.md).
+
+**Dustlight**: the F1 panel gets an Anti-aliasing picker (Off, FXAA Low/Medium/High, MSAA 2x/4x/8x)
+showing the sample count actually used.
+
+**Test**: PR #362 ran Render Target Test (41 checks) and Antialiasing Test (35) on Windows (MSVC) on the
+RX 7900 XTX on Vulkan with validation, DX11 and DX12: 0 failures, 0 VUIDs, D3D12 debug layer clean; unit
+tests 282/282. Build Windows and Build Linux, with their smoke tests, passed on the release commit.
+
 ---
 
 ## Modules — shipped out of band
