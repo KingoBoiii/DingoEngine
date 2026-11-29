@@ -6,6 +6,39 @@
 namespace Dingo
 {
 
+	static NvrhiGraphicsContext::FormatSampleCounts QuerySampleCounts(ID3D11Device* device)
+	{
+		constexpr UINT k_ColorRequired = D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET | D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE | D3D11_FORMAT_SUPPORT_MULTISAMPLE_LOAD;
+
+		const auto formatSupports = [device](DXGI_FORMAT format, UINT required, UINT count)
+		{
+			UINT support = 0;
+			UINT qualityLevels = 0;
+			return SUCCEEDED(device->CheckFormatSupport(format, &support)) && (support & required) == required
+				&& SUCCEEDED(device->CheckMultisampleQualityLevels(format, count, &qualityLevels)) && qualityLevels > 0;
+		};
+
+		struct ColorFormat { TextureFormat Format; DXGI_FORMAT Dxgi; };
+		constexpr ColorFormat k_ColorFormats[] = {
+			{ TextureFormat::RGBA8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM }, { TextureFormat::RGBA32F, DXGI_FORMAT_R32G32B32A32_FLOAT },
+			{ TextureFormat::RGBA16F, DXGI_FORMAT_R16G16B16A16_FLOAT }, { TextureFormat::R11G11B10F, DXGI_FORMAT_R11G11B10_FLOAT },
+			{ TextureFormat::R8, DXGI_FORMAT_R8_UNORM }, { TextureFormat::R16F, DXGI_FORMAT_R16_FLOAT }, { TextureFormat::R32F, DXGI_FORMAT_R32_FLOAT },
+		};
+
+		NvrhiGraphicsContext::FormatSampleCounts counts = {};
+		for (UINT count = 2; count <= 16; count <<= 1)
+		{
+			for (const ColorFormat& color : k_ColorFormats)
+			{
+				if (formatSupports(color.Dxgi, k_ColorRequired, count))
+					counts[static_cast<size_t>(color.Format)] |= count;
+			}
+			if (formatSupports(DXGI_FORMAT_D32_FLOAT, D3D11_FORMAT_SUPPORT_DEPTH_STENCIL, count) && formatSupports(DXGI_FORMAT_R32_FLOAT, D3D11_FORMAT_SUPPORT_MULTISAMPLE_LOAD, count))
+				counts[static_cast<size_t>(TextureFormat::D32)] |= count;
+		}
+		return counts;
+	}
+
 	DirectX11GraphicsContext::DirectX11GraphicsContext(const GraphicsParams& params)
 		: NvrhiGraphicsContext(params)
 	{}
@@ -72,6 +105,8 @@ namespace Dingo
 
 		m_DeviceHandle = nvrhi::d3d11::createDevice(deviceDesc);
 		DE_CORE_ASSERT(m_DeviceHandle, "Failed to create NVRHI D3D11 device.");
+
+		SetSupportedSampleCounts(QuerySampleCounts(m_D3D11Device), "DirectX 11");
 
 		DE_CORE_INFO("DirectX 11 graphics context initialized.");
 	}

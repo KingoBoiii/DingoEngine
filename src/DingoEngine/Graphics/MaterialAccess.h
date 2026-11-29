@@ -6,6 +6,7 @@ namespace Dingo::Internal
 
 	struct MaterialAccess
 	{
+		static void BindTexture(Material* material, uint32_t slot, Texture* texture) { material->BindTexture(slot, texture); }
 		static void SetSceneUniformBuffer(Material* material, GraphicsBuffer* buffer) { material->SetSceneUniformBuffer(buffer); }
 		static void SetSkinUniformBuffer(Material* material, GraphicsBuffer* buffer) { material->SetSkinUniformBuffer(buffer); }
 		static void SetSkinPaletteBuffer(Material* material, GraphicsBuffer* palette) { material->SetSkinPaletteBuffer(palette); }

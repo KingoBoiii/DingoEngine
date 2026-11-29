@@ -40,6 +40,7 @@ namespace Dingo
 		bool FindQueueFamilies(vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface, QueueFamilyIndices& outIndices) const;
 		void CreateDevice();
 		void CreateDeviceHandle();
+		void QuerySupportedSampleCounts();
 
 	private:
 		std::string m_RendererString;

@@ -43,6 +43,9 @@ $knownErrors = [ordered]@{
     "AssetManager: can't open package '.*pack-test.*\.dpak'" = "expected: Pack Test's wrong-key, missing and damaged packages"
     "Package 'damaged\.dpak': 'textures/container\.jpg' is damaged \(CRC mismatch\)" = "expected: Pack Test's damaged entry"
     "SaveData: cannot read a save: '.*check-saves.(store|slots).slot\d+\.json': \[json\.exception\.parse_error" = "expected: Hearthvale --check's damaged-save checks"
+    "Texture::ReadSubresource: 'RenderTargetTest multisample[^']*' is multisampled" = "expected: Render Target Test's multisample ReadPixels refusal"
+    "Material::SetTexture: 'RenderTargetTest multisample[^']*' is multisampled" = "expected: Render Target Test's multisample SetTexture refusal"
+    "Texture::Upload: 'RenderTargetTest multisample[^']*' is multisampled" = "expected: Render Target Test's multisample Upload refusal"
 }
 $knownD3D12 = [ordered]@{
     "Renderer3D_ShadowAtlas \(Depth\)" = "known: duplicate shadow-atlas barrier, on master since v0.9"

@@ -67,6 +67,42 @@ namespace Dingo
 		return adapter;
 	}
 
+	static NvrhiGraphicsContext::FormatSampleCounts QuerySampleCounts(ID3D12Device* device)
+	{
+		constexpr D3D12_FORMAT_SUPPORT1 k_ColorRequired = D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD;
+
+		const auto formatSupports = [device](DXGI_FORMAT format, D3D12_FORMAT_SUPPORT1 required, UINT count)
+		{
+			D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+			support.Format = format;
+			D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels = {};
+			levels.Format = format;
+			levels.SampleCount = count;
+			return SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) && (support.Support1 & required) == required
+				&& SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels))) && levels.NumQualityLevels > 0;
+		};
+
+		struct ColorFormat { TextureFormat Format; DXGI_FORMAT Dxgi; };
+		constexpr ColorFormat k_ColorFormats[] = {
+			{ TextureFormat::RGBA8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM }, { TextureFormat::RGBA32F, DXGI_FORMAT_R32G32B32A32_FLOAT },
+			{ TextureFormat::RGBA16F, DXGI_FORMAT_R16G16B16A16_FLOAT }, { TextureFormat::R11G11B10F, DXGI_FORMAT_R11G11B10_FLOAT },
+			{ TextureFormat::R8, DXGI_FORMAT_R8_UNORM }, { TextureFormat::R16F, DXGI_FORMAT_R16_FLOAT }, { TextureFormat::R32F, DXGI_FORMAT_R32_FLOAT },
+		};
+
+		NvrhiGraphicsContext::FormatSampleCounts counts = {};
+		for (UINT count = 2; count <= 16; count <<= 1)
+		{
+			for (const ColorFormat& color : k_ColorFormats)
+			{
+				if (formatSupports(color.Dxgi, k_ColorRequired, count))
+					counts[static_cast<size_t>(color.Format)] |= count;
+			}
+			if (formatSupports(DXGI_FORMAT_D32_FLOAT, D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL, count) && formatSupports(DXGI_FORMAT_R32_FLOAT, D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD, count))
+				counts[static_cast<size_t>(TextureFormat::D32)] |= count;
+		}
+		return counts;
+	}
+
 	DirectX12GraphicsContext::DirectX12GraphicsContext(const GraphicsParams& params)
 		: NvrhiGraphicsContext(params)
 	{}
@@ -163,6 +199,8 @@ namespace Dingo
 
 		m_DeviceHandle = nvrhi::d3d12::createDevice(deviceDesc);
 		DE_CORE_ASSERT(m_DeviceHandle, "Failed to create NVRHI D3D12 device.");
+
+		SetSupportedSampleCounts(QuerySampleCounts(m_D3D12Device), "DirectX 12");
 
 		DE_CORE_INFO("DirectX 12 graphics context initialized.");
 	}

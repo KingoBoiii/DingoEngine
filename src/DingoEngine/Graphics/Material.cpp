@@ -4,6 +4,7 @@
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/GraphicsDevice.h"
 #include "PushConstants.h"
+#include "SampleCount.h"
 
 #include <atomic>
 #include <cstring>
@@ -106,6 +107,18 @@ namespace Dingo
 	void Material::SetTexture(uint32_t slot, Texture* texture)
 	{
 		DE_CORE_ASSERT(slot < k_MaxTextureSlots, "Texture slot out of range");
+		if (Internal::GetTextureSampleCount(texture) > 1)
+		{
+			DE_CORE_ERROR("Material::SetTexture: '{}' is multisampled and can't be bound as a material texture; resolve it first.", texture->GetParams().DebugName);
+			return;
+		}
+		BindTexture(slot, texture);
+	}
+
+	void Material::BindTexture(uint32_t slot, Texture* texture)
+	{
+		DE_CORE_ASSERT(slot < k_MaxTextureSlots, "Texture slot out of range");
+		const bool multisampled = Internal::GetTextureSampleCount(texture) > 1;
 		const uint64_t textureId = texture ? texture->GetId() : 0;
 		if (m_Textures[slot] == texture && m_TextureIds[slot] == textureId)
 			return;
@@ -114,7 +127,8 @@ namespace Dingo
 		const bool hadTexture = m_TextureIds[slot] != 0;
 		const bool sameKind = hadTexture && texture
 			&& m_TextureFormats[slot] == texture->GetParams().Format
-			&& m_TextureDimensions[slot] == texture->GetParams().Dimension;
+			&& m_TextureDimensions[slot] == texture->GetParams().Dimension
+			&& m_TextureMultisampled[slot] == multisampled;
 
 		m_Textures[slot] = texture;
 		m_TextureIds[slot] = textureId;
@@ -122,6 +136,7 @@ namespace Dingo
 		{
 			m_TextureFormats[slot] = texture->GetParams().Format;
 			m_TextureDimensions[slot] = texture->GetParams().Dimension;
+			m_TextureMultisampled[slot] = multisampled;
 		}
 		++m_BindingRevision;
 

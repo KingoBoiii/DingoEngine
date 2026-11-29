@@ -4,7 +4,9 @@
 
 #include "DingoEngine/Core/FileSystem.h"
 #include "DingoEngine/Graphics/GraphicsContext.h"
+#include "DingoEngine/Graphics/GraphicsDevice.h"
 #include "DingoEngine/Graphics/Renderer.h"
+#include "DingoEngine/Graphics/SampleCount.h"
 #include "NvrhiCommandList.h"
 #include "NvrhiGraphicsContext.h"
 #include "DingoEngine/Graphics/TextureLayout.h"
@@ -87,10 +89,29 @@ namespace Dingo
 			TextureFormat Format = TextureFormat::Unknown;
 		};
 
+		// Why params (normalized) can't be a Texture2DMS of that many samples, or empty.
+		std::string ValidateMultisampleParams(const TextureParams& params, uint32_t samples)
+		{
+			if (samples < 2 || (samples & (samples - 1)) != 0 || (GraphicsContext::Get().As<NvrhiGraphicsContext>().GetSupportedSampleCounts(params.Format) & samples) == 0)
+				return std::format("{} samples is not supported for this format", samples);
+			if (!params.IsRenderTarget && params.Format != TextureFormat::D32)
+				return "a multisampled texture must be a render target or depth texture";
+			if (params.Dimension != TextureDimension::Texture2D || params.IsStorage || Internal::GetTextureArrayLayers(params) != 1 || params.Depth > 1)
+				return "a multisampled texture is a single 2D image with no storage view";
+			if (params.MipLevels != 1 || params.InitialData)
+				return "a multisampled texture has one mip and no initial data";
+			return {};
+		}
+
 		// False when the texture is not a colour texture of a readable format and dimension, or the
 		// mip or layer is out of range; error says which.
 		bool DescribeSubresource(const nvrhi::TextureDesc& desc, uint32_t mip, uint32_t layer, SubresourceView& view, const char*& error)
 		{
+			if (desc.sampleCount > 1)
+			{
+				error = "is multisampled; ResolveTexture it into a single-sample texture and read that";
+				return false;
+			}
 			view.Format = Utils::GetTextureFormat(desc.format);
 			view.Volume = desc.dimension == nvrhi::TextureDimension::Texture3D;
 			const bool readable = desc.dimension == nvrhi::TextureDimension::Texture2D || desc.dimension == nvrhi::TextureDimension::Texture2DArray
@@ -178,7 +199,9 @@ namespace Dingo
 			.setWidth(m_Params.Width)
 			.setHeight(m_Params.Height)
 			.setFormat(Utils::GetTextureFormat(m_Params.Format))
-			.setDimension(m_Params.Dimension == TextureDimension::Texture2D && layers > 1 ? nvrhi::TextureDimension::Texture2DArray : Utils::GetTextureDimension(m_Params.Dimension))
+			.setDimension(m_SampleCount > 1 ? nvrhi::TextureDimension::Texture2DMS
+				: m_Params.Dimension == TextureDimension::Texture2D && layers > 1 ? nvrhi::TextureDimension::Texture2DArray : Utils::GetTextureDimension(m_Params.Dimension))
+			.setSampleCount(m_SampleCount)
 			.setDepth(m_Params.Depth > 0 ? m_Params.Depth : 1)
 			.setMipLevels(m_Params.MipLevels > 0 ? m_Params.MipLevels : 1)
 			.setArraySize(layers)
@@ -221,6 +244,16 @@ namespace Dingo
 			return;
 		}
 
+		if (m_SampleCount > 1)
+		{
+			error = ValidateMultisampleParams(normalized, m_SampleCount);
+			if (!error.empty())
+			{
+				DE_CORE_ERROR("Texture::Reinitialize: '{}': {}.", params.DebugName, error);
+				return;
+			}
+		}
+
 		m_Params = normalized;
 		m_Handle = nullptr; // NVRHI frees the old texture once in-flight frames release it
 		Initialize();
@@ -256,6 +289,12 @@ namespace Dingo
 
 	void NvrhiTexture::UploadLayers(const uint8_t* data, uint32_t mip, uint32_t firstLayer, uint32_t layerCount, uint64_t layerBytes)
 	{
+		if (m_SampleCount > 1)
+		{
+			DE_CORE_ERROR("Texture::Upload: '{}' is multisampled; draw into it or resolve into it instead.", m_Params.DebugName);
+			return;
+		}
+
 		const Internal::TextureExtent extent = Internal::GetMipExtent(m_Params, mip);
 		const uint64_t rowPitch = Utils::GetImageMemoryRowPitch(m_Params.Format, extent.Width);
 		const uint64_t depthPitch = m_Params.Dimension == TextureDimension::Texture3D ? rowPitch * extent.Height : 0;
@@ -372,7 +411,10 @@ namespace Dingo
 				SubresourceView view;
 				const char* error = nullptr;
 				if (!DescribeSubresource(desc, 0, 0, view, error))
+				{
+					DE_CORE_ERROR("TextureReadback::Read: '{}' {}.", source->GetParams().DebugName, error);
 					return false;
+				}
 
 				nvrhi::IDevice* device = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle();
 				if (!m_Staging || m_View.Width != view.Width || m_View.Height != view.Height || m_View.Format != view.Format || m_View.Volume != view.Volume)
@@ -418,6 +460,32 @@ namespace Dingo
 			SubresourceView m_View;
 			bool m_Busy = false;
 		};
+
+		Texture* CreateMultisampleTexture(const TextureParams& params, uint32_t samples)
+		{
+			if (!RequireGraphicsDevice("CreateMultisampleTexture"))
+				return nullptr;
+
+			TextureParams normalized = params;
+			std::string error;
+			if (NormalizeTextureParams(normalized, error))
+				error = ValidateMultisampleParams(normalized, samples);
+
+			if (!error.empty())
+			{
+				DE_CORE_ERROR("CreateMultisampleTexture: '{}': {}.", params.DebugName, error);
+				return nullptr;
+			}
+
+			NvrhiTexture* texture = new NvrhiTexture(normalized, samples);
+			texture->Initialize();
+			return texture;
+		}
+
+		uint32_t GetTextureSampleCount(const Texture* texture)
+		{
+			return texture ? static_cast<const NvrhiTexture*>(texture)->GetSampleCount() : 1;
+		}
 
 		std::shared_ptr<TextureReadback> TextureReadback::Create()
 		{
