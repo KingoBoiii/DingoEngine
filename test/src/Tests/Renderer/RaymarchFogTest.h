@@ -26,7 +26,8 @@ namespace Dingo
 	//  4. the sky behind the box: black with only the in-scatter;
 	//  5. a foreground box in the haze: no halo of the wall's haze on the box, or the box's on the wall, at its
 	//     silhouette, at half and quarter resolution;
-	//  6. a sun shaft: sunlit rays carry the sun's in-scatter, rays under a shadow caster only the ambient;
+	//  6. a sun shaft: sunlit rays carry the sun's in-scatter, rays under a shadow caster only the ambient,
+	//     and a ShadowSoftness widens the edge between them into a ramp;
 	//  7. MaxInScatter scales the strongest channel down to it and leaves the transmittance alone;
 	//  8. near and far fades thin the in-scatter and leave the transmittance alone;
 	//  9. 8 and 64 steps agree within 1/255;

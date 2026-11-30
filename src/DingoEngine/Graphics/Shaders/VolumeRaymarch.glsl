@@ -39,7 +39,7 @@ layout(binding = 7, rgba16f) uniform writeonly image2D u_RayScatter;
 const float k_NoSurface = 1e30;
 const int k_MaxRaymarchVolumes = 4;
 
-vec3 DE_RaymarchSource(int volume, vec3 world, vec3 rayDirection, float sigmaT, float weight, vec3 ambient)
+vec3 DE_RaymarchSource(int volume, vec3 world, vec3 rayDirection, float sigmaT, float weight, vec3 ambient, float rotation)
 {
 	vec3 coef = Volumes[volume].VolumeAlbedo.rgb * Volumes[volume].VolumeTint.rgb * (sigmaT * weight);
 	if (MediaGlobal.z > 0.5)
@@ -47,7 +47,7 @@ vec3 DE_RaymarchSource(int volume, vec3 world, vec3 rayDirection, float sigmaT, 
 
 	vec3 light = ambient * Volumes[volume].VolumeAlbedo.a;
 
-	vec2 parts = ShadowCounts.y >= 0 ? DE_DirectionalShadowVolumeParts(world) : vec2(1.0, 0.0);
+	vec2 parts = ShadowCounts.y >= 0 ? DE_DirectionalShadowVolumePartsSoft(world, Volumes[volume].HeightBand.z, rotation) : vec2(1.0, 0.0);
 	float strength = ShadowParams.x;
 	float shadowed = parts.x * (1.0 - parts.y) + parts.y * (1.0 - strength + strength * Volumes[volume].VolumeTint.a);
 
@@ -127,7 +127,7 @@ void main()
 			DE_FogVolumeSample(volume, world, t, sigmaT, weight);
 			float stepTransmittance = DE_SliceTransmittance(sigmaT, stepLength);
 			if (sigmaT > 0.0)
-				scattered += transmittance * DE_RaymarchSource(volume, world, rayDirection, sigmaT, weight, ambient) * DE_SliceInScatterFactor(sigmaT, stepLength, stepTransmittance);
+				scattered += transmittance * DE_RaymarchSource(volume, world, rayDirection, sigmaT, weight, ambient, fract(jitter + float(i) * 0.618034)) * DE_SliceInScatterFactor(sigmaT, stepLength, stepTransmittance);
 			transmittance *= stepTransmittance;
 		}
 

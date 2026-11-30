@@ -738,8 +738,10 @@ void main()
 		roof.Half = glm::vec3(15.0f, 0.25f, 10.0f);
 		hazy.Solids.push_back(roof);
 		const Frame clean = Clean(hazy);
+		Frame soft = hazy;
+		soft.Volumes[0].Settings.ShadowSoftness = 2.0f;
 
-		const std::shared_ptr<ReadSet> set = MakeSet(2, [this, hazy](const std::vector<Image>& images)
+		const std::shared_ptr<ReadSet> set = MakeSet(3, [this, hazy](const std::vector<Image>& images)
 		{
 			const SunScale scale = [](uint32_t x, uint32_t) { return x < k_Width / 2 ? 0.0f : 1.0f; };
 			Options options;
@@ -761,11 +763,42 @@ void main()
 			}
 			const double contrast = samples ? (lit - shaded) / samples : 0.0;
 			Check(contrast > 0.05, std::format("Raymarch fog 6b: the lit half gains more in-scatter than the shadowed half (mean red gain difference {:.3f})", contrast));
+
+			auto profile = [&](const Image& image)
+			{
+				std::vector<double> gain(k_Width, 0.0);
+				for (uint32_t x = 0; x < k_Width; ++x)
+				{
+					for (uint32_t y = 0; y < k_Height; ++y)
+						gain[x] += image.At(x, y).r - images[0].At(x, y).r;
+					gain[x] /= k_Height;
+				}
+				return gain;
+			};
+			const std::vector<double> hard = profile(images[1]);
+			const std::vector<double> softened = profile(images[2]);
+			const double shadedEnd = hard[0];
+			const double litEnd = hard[k_Width - 1];
+			auto ramp = [&](const std::vector<double>& gain)
+			{
+				uint32_t columns = 0;
+				for (double value : gain)
+				{
+					const double t = (value - shadedEnd) / (std::max)(litEnd - shadedEnd, 1e-6);
+					columns += t > 0.1 && t < 0.9 ? 1u : 0u;
+				}
+				return columns;
+			};
+			const double ends = (std::max)(std::abs(softened[0] - hard[0]), std::abs(softened[k_Width - 1] - hard[k_Width - 1]));
+			Check(ramp(softened) >= ramp(hard) + 2 && ends < 0.1 * (litEnd - shadedEnd),
+				std::format("Raymarch fog 6c: a Raymarch volume's ShadowSoftness 2 widens the shadow edge's ramp and leaves the far columns alone (columns between 0.1 and 0.9 of lit: hard {}, soft {}; far columns differ by {:.4f})", ramp(hard), ramp(softened), ends));
 		});
 		Draw(*m_Renderer, clean, m_Target);
 		Snap(set, 0, m_Target, m_Alive);
 		Draw(*m_Renderer, hazy, m_Target);
 		Snap(set, 1, m_Target, m_Alive);
+		Draw(*m_Renderer, soft, m_Target);
+		Snap(set, 2, m_Target, m_Alive);
 	}
 
 	void RaymarchFogTest::CheckDebugView()

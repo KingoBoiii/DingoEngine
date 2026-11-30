@@ -60,12 +60,13 @@ scatters 0.5.
 | `LightIntensity` | 1 | Scales the directional lights in the medium. |
 | `ScatterTint` | (1, 1, 1) | Multiplies the in-scatter per channel, apart from `Albedo` and the light's colour: a blue haze under a violet sun. Finite and 0 or more, **not clamped**, so a value above 1 brightens. It never changes extinction, so the transmittance is the same. |
 | `OutsideShadowLight` | 1 | How much of the sun reaches a sample no shadow cascade covers, 0 (dark: only air the shadow map proves lit scatters) to 1 (lit, today's behaviour). The light's `ShadowStrength` scales it (`mix(1, OutsideShadowLight, ShadowStrength)`), so outside air is never darker than full shadow. Clamped to 0..1. |
+| `ShadowSoftness` | 0 | World-space radius over which the sun's shadow is averaged in the medium (below). 0 is one hard shadow test. 0 or more. |
 | `NearDistance` | 0.5 | View depth where the volume starts. Above 0. |
 | `MaxDistance` | 64 | View depth where it ends; surfaces past it take the fog at `MaxDistance`. Above `NearDistance`. |
 | `Temporal` | true | Blend each frame with the previous one to smooth the sampling noise. |
 
 `SetVolumetricFog` returns `false` and warns once for a non-finite value, a negative `Density`,
-`HeightFalloff`, intensity or `ScatterTint`, `NearDistance <= 0`, or `MaxDistance <= NearDistance`. It
+`HeightFalloff`, intensity, `ShadowSoftness` or `ScatterTint`, `NearDistance <= 0`, or `MaxDistance <= NearDistance`. It
 clamps `Albedo`, `Anisotropy` and `OutsideShadowLight`. It takes effect only with the capability on.
 
 - **Sun shafts** need a directional light that casts shadows ([Shadows](shadows.md)): the medium in
@@ -75,6 +76,17 @@ clamps `Albedo`, `Anisotropy` and `OutsideShadowLight`. It takes effect only wit
   cascade's tail (the width `CascadeBlend` gives the surface shadows), so there is no edge where the
   map ends. With 1 (the default) the far air is lit; with 0 it goes dark, so a dusty hall shows
   haze only where the shadow map proves light reaches.
+- **Soft shadows in the air**: each sample tests the sun's shadow once, so a thin caster (a window
+  bar, a fence) draws a hard dark line through the shaft, sharper than the filtered shadow on the
+  floor. `ShadowSoftness` averages 8 shadow taps over a disc of that radius across the light, turned
+  per froxel and per frame, so the edge becomes a ramp about twice the radius wide; with `Temporal`
+  the turns average out. Froxel fog without `Temporal` and Raymarch volumes (which keep no history)
+  turn the taps per cell but not per frame, so their ramp keeps a fixed fine grain; lower the radius
+  or, for Raymarch, raise `RaymarchSteps` if it shows. Start at a few times the caster's
+  width and raise it until the streaks read as light, not smoke. A
+  `FogVolume` has its own `ShadowSoftness`; a froxel sample takes the largest radius of the global
+  fog and the volumes it lies in, and a Raymarch volume uses its own. It costs 8 shadow lookups in place of 1 for each froxel and Raymarch step
+  with a radius above 0, and nothing at 0. Surface shadows are unaffected.
 - **Temporal** blends 10 % of the current frame into the previous one, with the sample position
   jittered inside each slice by the same amount for every cell, so the glass shows no dither. Only
   the first temporal scene of a frame (`Renderer::GetFrameIndex`) reads and writes the history; any
@@ -114,7 +126,7 @@ renderer.SubmitFogVolume(hall, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 3
 | Field | Default | What it does |
 |---|---|---|
 | `Shape`, `Mode`, `HalfExtents` | Box, Froxel, 1 | The shape, how it is drawn (below) and its half sizes before the transform's scale. |
-| `Density`, `Albedo`, `Anisotropy`, `ScatterTint`, `OutsideShadowLight`, `AmbientIntensity`, `LightIntensity` | 0.05, 1, 0.2, 1, 1, 1, 1 | As on `VolumetricFog`. Overlapping media add their extinction and in-scatter; the phase function's `g` is the extinction-weighted mean. |
+| `Density`, `Albedo`, `Anisotropy`, `ScatterTint`, `OutsideShadowLight`, `ShadowSoftness`, `AmbientIntensity`, `LightIntensity` | 0.05, 1, 0.2, 1, 1, 0, 1, 1 | As on `VolumetricFog`. Overlapping media add their extinction and in-scatter; the phase function's `g` is the extinction-weighted mean. |
 | `LocalLightIntensity` | 1 | Scales the point and spot lights in this volume, on top of `VolumetricFog::LocalLightIntensity` and each light's `VolumetricIntensity`. |
 | `EdgeFade` | 0.5 | World units over which the density falls to 0 towards the surface of the shape. 0 is a hard edge. |
 | `HeightFadeStart`, `HeightFadeEnd` | 0, 0 | Metres above the volume's bottom along its local up: full density up to the start, 0 at the end. Off when End is not past Start. |
@@ -184,7 +196,7 @@ light's contribution in false colour, in the froxel grid and in the Raymarch mar
 shadow map proves the sample lit, **red** in shadow, **blue** past the last cascade (scaled by how
 far past), **yellow** when the sun casts no shadow. The brightness is the in-scatter the sample would have, so a
 uniform medium reads as a flat colour. It is persistent, and the normal picture returns, bit for bit,
-with `VolumetricDebugView::None`.
+with `VolumetricDebugView::None`. It shows the single shadow tap, without `ShadowSoftness`.
 
 The F9 panel's **Renderer3D volumetrics** block (renderer stats section, after the shadow atlas) shows the counters above,
 the on/off switch, the grid, the raymarch resolution and the debug view as toggles, the
@@ -305,7 +317,7 @@ vec3 fogged(vec3 color, vec3 worldPosition, int target)   // target: 0 opaque/al
 PBR, particle and sky pixels, the inject and integrated slices, the height profile, the
 Henyey-Greenstein ratios, shadow shafts, the temporal history, the custom shader, the grid resize and
 invalid settings, `ScatterTint`, the fade past the last cascade and `OutsideShadowLight`, the history
-reset), then a 2 x 2 view: sun shafts through a slatted wall, height fog over boxes with a lit and a
+reset, `ShadowSoftness` on the global fog and on a froxel volume), then a 2 x 2 view: sun shafts through a slatted wall, height fog over boxes with a lit and a
 PBR sphere, one sun seen with `Anisotropy` -0.5, 0 and 0.8, and a dense fog over spheres at four
 distances with a translucent sphere, particles and the sky.
 

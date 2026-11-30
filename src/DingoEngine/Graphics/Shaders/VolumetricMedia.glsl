@@ -15,7 +15,7 @@ struct FogVolumeRecord
 	vec4 VolumeTint;      // rgb = tint, a = sun light outside every cascade
 	vec4 VolumeLight;     // x = directional, y = local lights, z = max in-scatter, w = 1 with noise
 	vec4 HeightFade;      // x = fade start, y = fade end, z = band bottom, w = band top
-	vec4 HeightBand;      // x = band multiplier, y = softness
+	vec4 HeightBand;      // x = band multiplier, y = softness, z = shadow softness
 	vec4 Fades;           // near start, near end, far start, far end
 	vec4 FadeKeep;        // near keep, far keep, noise min, noise max
 	vec4 Noise;           // xyz = phase in noise tiles, w = 1 / scale
@@ -69,6 +69,34 @@ vec3 DE_ShadowSampleColor(vec3 world)
 		return vec3(1.0, 1.0, 0.0);
 	vec2 parts = DE_DirectionalShadowVolumeParts(world);
 	return mix(mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), parts.x), vec3(0.0, 0.0, 1.0), parts.y);
+}
+
+// DE_DirectionalShadowVolumeParts averaged over a disc of `radius` world units across the shadowed light, so a
+// thin caster leaves a soft shadow in the medium. `rotation` (0..1) turns the taps per sample. The result keeps
+// the Parts contract: y is the mean outside weight and x the mean in-map shadow over the taps that have one, so
+// the caller's (1 - y) x + y outside is the mean visibility of the taps. A radius of 0 is the single tap.
+vec2 DE_DirectionalShadowVolumePartsSoft(vec3 world, float radius, float rotation)
+{
+	if (!(radius > 0.0) || ShadowCounts.x <= 0 || ShadowCounts.y < 0)
+		return DE_DirectionalShadowVolumeParts(world);
+	vec3 axis = normalize(DirectionalLights[ShadowCounts.y].Direction.xyz);
+	vec3 helper = abs(axis.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	vec3 tangent = normalize(cross(helper, axis));
+	vec3 bitangent = cross(axis, tangent);
+	const int taps = 8;
+	float inside = 0.0;
+	float outside = 0.0;
+	for (int i = 0; i < taps; ++i)
+	{
+		float r = radius * sqrt((float(i) + 0.5) / float(taps));
+		float a = float(i) * 2.39996323 + rotation * 6.28318531;
+		vec2 parts = DE_DirectionalShadowVolumeParts(world + (tangent * cos(a) + bitangent * sin(a)) * r);
+		inside += parts.x * (1.0 - parts.y);
+		outside += parts.y;
+	}
+	inside /= float(taps);
+	outside /= float(taps);
+	return vec2(outside < 0.9999 ? inside / (1.0 - outside) : 1.0, outside);
 }
 
 // The ambient light in the medium, in display space like the fog: with the scene lit by its environment,

@@ -228,7 +228,7 @@ namespace Dingo
 			record.ScatterTint = glm::vec4(settings.ScatterTint, settings.OutsideShadowLight);
 			record.Intensities = glm::vec4(settings.LightIntensity, settings.LocalLightIntensity, settings.MaxInScatter, noise ? 1.0f : 0.0f);
 			record.HeightFade = glm::vec4(settings.HeightFadeStart, settings.HeightFadeEnd, settings.HeightBandBottom, settings.HeightBandTop);
-			record.HeightBand = glm::vec4(settings.HeightBandMultiplier, settings.HeightBandSoftness, 0.0f, 0.0f);
+			record.HeightBand = glm::vec4(settings.HeightBandMultiplier, settings.HeightBandSoftness, settings.ShadowSoftness, 0.0f);
 			record.Fades = glm::vec4(settings.NearFadeStart, settings.NearFadeEnd, settings.FarFadeStart, settings.FarFadeEnd);
 			record.FadeKeep = glm::vec4(settings.NearFadeKeep, settings.FarFadeKeep, settings.NoiseMin, settings.NoiseMax);
 			record.Noise = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f / settings.NoiseScale);
@@ -386,7 +386,7 @@ namespace Dingo
 		const bool historyValid = temporal && m_VolumetricHistoryFrame != ~0ull && m_VolumetricHistoryFrame + 1 == frame
 			&& m_VolumetricHistoryGrid == grid && m_VolumetricHistoryRange == range && !dropVolumeHistory;
 
-		data.CameraPosition = glm::vec4(glm::vec3(m_CameraData.CameraPosition), 1.0f);
+		data.CameraPosition = glm::vec4(glm::vec3(m_CameraData.CameraPosition), fog.ShadowSoftness);
 		data.PreviousViewProjection = m_VolumetricPreviousViewProjection;
 		data.Grid = glm::vec4(glm::vec3(grid), historyValid ? 1.0f : 0.0f);
 		const float jitter = temporal ? HaltonBase2(static_cast<uint32_t>(frame % 8) + 1u) : 0.5f;

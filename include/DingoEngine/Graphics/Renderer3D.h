@@ -361,12 +361,12 @@ namespace Dingo
 
 		/// Froxel volumetric fog for this scene, scene-scoped like SetFog: set it before EndScene,
 		/// which clears it. It takes effect only with Renderer3DCapabilities::Volumetrics on and a
-		/// perspective camera. The scene's distance fog (SetFog) still applies over it, as a final blend
-		/// toward its colour. Returns false, warning
-		/// once, for settings it ignores: a non-finite value, a negative Density, HeightFalloff or
-		/// intensity, MaxInScatter, a NearDistance of 0 or less, or a MaxDistance not past NearDistance.
-		/// A non-finite or negative ScatterTint is rejected the same way. Anisotropy is clamped to
-		/// -0.95..0.95, Albedo to 0..1 and OutsideShadowLight to 0..1.
+		/// perspective camera. The scene's distance fog (SetFog) still applies over it, as a final
+		/// blend toward its colour. Returns false, warning once, for settings it ignores: a non-finite
+		/// value, a negative Density, HeightFalloff, intensity, MaxInScatter or ShadowSoftness, a
+		/// NearDistance of 0 or less, or a MaxDistance not past NearDistance. A non-finite or negative
+		/// ScatterTint is rejected the same way. Anisotropy is clamped to -0.95..0.95, Albedo to 0..1
+		/// and OutsideShadowLight to 0..1.
 		bool SetVolumetricFog(const VolumetricFog& fog);
 		/// Removes the scene's volumetric fog.
 		void ClearVolumetricFog();
@@ -375,8 +375,8 @@ namespace Dingo
 		/// transform: its translation places the centre, its rotation and scale turn and size
 		/// FogVolume::HalfExtents. It takes effect only with Renderer3DCapabilities::Volumetrics on
 		/// and a perspective camera. Returns false, warning once, for a volume it ignores: a
-		/// non-finite value, a negative Density, intensity, EdgeFade, noise value or MaxInScatter, a
-		/// HalfExtents or NoiseScale of 0 or less, an unknown Shape or Mode, or a transform that is
+		/// non-finite value, a negative Density, intensity, EdgeFade, noise value, MaxInScatter or
+		/// ShadowSoftness, a HalfExtents or NoiseScale of 0 or less, an unknown Shape or Mode, or a transform that is
 		/// not finite, not affine or squashes an axis flat. Anisotropy, Albedo, OutsideShadowLight,
 		/// the fade keeps and RaymarchSteps are clamped.
 		bool SubmitFogVolume(const FogVolume& volume, const glm::mat4& transform);
@@ -793,7 +793,7 @@ namespace Dingo
 		// std140, mirrored by VolumetricData in VolumetricInject.glsl and VolumetricIntegrate.glsl.
 		struct VolumetricData
 		{
-			glm::vec4 CameraPosition{ 0.0f };
+			glm::vec4 CameraPosition{ 0.0f }; // w = VolumetricFog::ShadowSoftness
 			glm::vec4 FrustumRays[4] = {};    // the view rays through the corners at uv (0,0), (1,0), (0,1), (1,1), scaled to one unit of view depth
 			glm::mat4 PreviousViewProjection{ 1.0f };
 			glm::vec4 Grid{ 0.0f };           // xyz = size, w = 1 when the history is valid
@@ -817,7 +817,7 @@ namespace Dingo
 			glm::vec4 ScatterTint{ 1.0f };  // rgb = tint, a = sun light outside every cascade
 			glm::vec4 Intensities{ 0.0f };  // x = directional, y = local lights, z = max in-scatter, w = flags (1 = noise)
 			glm::vec4 HeightFade{ 0.0f };   // x = fade start, y = fade end, z = band bottom, w = band top
-			glm::vec4 HeightBand{ 0.0f };   // x = band multiplier, y = softness
+			glm::vec4 HeightBand{ 0.0f };   // x = band multiplier, y = softness, z = shadow softness
 			glm::vec4 Fades{ 0.0f };        // near start, near end, far start, far end
 			glm::vec4 FadeKeep{ 0.0f };     // near keep, far keep, noise min, noise max
 			glm::vec4 Noise{ 0.0f };        // xyz = phase in noise tiles, w = 1 / scale

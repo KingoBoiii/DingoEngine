@@ -2767,15 +2767,15 @@ namespace Dingo
 		const bool finite = std::isfinite(fog.Density) && std::isfinite(fog.BaseHeight) && std::isfinite(fog.HeightFalloff) && IsFinite(fog.Albedo)
 			&& std::isfinite(fog.Anisotropy) && std::isfinite(fog.AmbientIntensity) && std::isfinite(fog.LightIntensity)
 			&& std::isfinite(fog.NearDistance) && std::isfinite(fog.MaxDistance) && IsFinite(fog.ScatterTint) && std::isfinite(fog.OutsideShadowLight)
-			&& std::isfinite(fog.LocalLightIntensity) && std::isfinite(fog.MaxInScatter);
+			&& std::isfinite(fog.LocalLightIntensity) && std::isfinite(fog.MaxInScatter) && std::isfinite(fog.ShadowSoftness);
 		const bool usable = finite && fog.Density >= 0.0f && fog.HeightFalloff >= 0.0f && fog.AmbientIntensity >= 0.0f && fog.LightIntensity >= 0.0f
-			&& fog.LocalLightIntensity >= 0.0f && fog.MaxInScatter >= 0.0f
+			&& fog.LocalLightIntensity >= 0.0f && fog.MaxInScatter >= 0.0f && fog.ShadowSoftness >= 0.0f
 			&& fog.NearDistance > 0.0f && fog.MaxDistance > fog.NearDistance && glm::all(glm::greaterThanEqual(fog.ScatterTint, glm::vec3(0.0f)));
 		if (!usable)
 		{
 			if (!m_VolumetricFogWarned)
 			{
-				DE_CORE_WARN("Renderer3D: a volumetric fog was ignored: it needs finite values, no negative Density, HeightFalloff, intensity, MaxInScatter or ScatterTint, a NearDistance above 0 and a MaxDistance past it.");
+				DE_CORE_WARN("Renderer3D: a volumetric fog was ignored: it needs finite values, no negative Density, HeightFalloff, intensity, MaxInScatter, ShadowSoftness or ScatterTint, a NearDistance above 0 and a MaxDistance past it.");
 				m_VolumetricFogWarned = true;
 			}
 			return false;
@@ -2812,9 +2812,9 @@ namespace Dingo
 				volume.ScatterTint.x, volume.ScatterTint.y, volume.ScatterTint.z, volume.OutsideShadowLight, volume.AmbientIntensity, volume.LightIntensity, volume.LocalLightIntensity,
 				volume.EdgeFade, volume.HeightFadeStart, volume.HeightFadeEnd, volume.HeightBandBottom, volume.HeightBandTop, volume.HeightBandMultiplier, volume.HeightBandSoftness,
 				volume.NearFadeStart, volume.NearFadeEnd, volume.NearFadeKeep, volume.FarFadeStart, volume.FarFadeEnd, volume.FarFadeKeep, volume.MaxInScatter,
-				volume.NoiseScale, volume.NoiseVelocity.x, volume.NoiseVelocity.y, volume.NoiseVelocity.z, volume.NoiseMin, volume.NoiseMax })
+				volume.NoiseScale, volume.NoiseVelocity.x, volume.NoiseVelocity.y, volume.NoiseVelocity.z, volume.NoiseMin, volume.NoiseMax, volume.ShadowSoftness })
 			&& nonNegative({ volume.Density, volume.ScatterTint.x, volume.ScatterTint.y, volume.ScatterTint.z, volume.AmbientIntensity, volume.LightIntensity, volume.LocalLightIntensity,
-				volume.EdgeFade, volume.HeightBandMultiplier, volume.HeightBandSoftness, volume.MaxInScatter, volume.NoiseMin, volume.NoiseMax })
+				volume.EdgeFade, volume.HeightBandMultiplier, volume.HeightBandSoftness, volume.MaxInScatter, volume.NoiseMin, volume.NoiseMax, volume.ShadowSoftness })
 			&& volume.HalfExtents.x > 0.0f && volume.HalfExtents.y > 0.0f && volume.HalfExtents.z > 0.0f && volume.NoiseScale > 0.0f;
 
 		if (usable)
@@ -2833,7 +2833,7 @@ namespace Dingo
 		{
 			if (!m_FogVolumeWarned)
 			{
-				DE_CORE_WARN("Renderer3D: a fog volume was ignored: it needs finite values, no negative Density, intensity, EdgeFade, ScatterTint, noise value or MaxInScatter, HalfExtents and NoiseScale above 0, a known Shape and Mode, and an affine transform that keeps every axis.");
+				DE_CORE_WARN("Renderer3D: a fog volume was ignored: it needs finite values, no negative Density, intensity, EdgeFade, ScatterTint, noise value, MaxInScatter or ShadowSoftness, HalfExtents and NoiseScale above 0, a known Shape and Mode, and an affine transform that keeps every axis.");
 				m_FogVolumeWarned = true;
 			}
 			return false;
