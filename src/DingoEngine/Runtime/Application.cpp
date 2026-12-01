@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
 #include "DingoEngine/Graphics/SwapChain.h"
+#include "DingoEngine/Windowing/WindowAccess.h"
 #include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Timer.h"
 #include "DingoEngine/Core/Layer.h"
@@ -224,27 +225,27 @@ namespace Dingo
 
 		if (!IsHeadless())
 		{
-			m_Window = new Window(m_Params.Window);
-			m_Window->m_VSyncForcedOff = Internal::IsLaunchFlagOn(m_Params.CommandLineArgs.Get("no-vsync"));
-			m_Window->m_DisplayRequest = m_LaunchDisplayRequest;
-			m_Window->Initialize();
-			m_Window->SetEventCallback(DE_BIND_EVENT_FN(Application::OnEvent));
-			m_Window->SetVSyncCallback([](bool vsync) { Internal::RendererBackend::QueueVSync(vsync); });
+			m_Window = Internal::WindowAccess::Create(m_Params.Window);
+			Internal::WindowAccess::SetVSyncForcedOff(*m_Window, Internal::IsLaunchFlagOn(m_Params.CommandLineArgs.Get("no-vsync")));
+			Internal::WindowAccess::SetDisplayRequest(*m_Window, m_LaunchDisplayRequest);
+			Internal::WindowAccess::Initialize(*m_Window);
+			Internal::WindowAccess::SetEventCallback(*m_Window, DE_BIND_EVENT_FN(Application::OnEvent));
+			Internal::WindowAccess::SetVSyncCallback(*m_Window, [](bool vsync) { Internal::RendererBackend::QueueVSync(vsync); });
 			m_Focused = m_Window->IsFocused();
 
 			GraphicsParams graphicsParams = m_Params.Graphics;
 			if (const auto validation = m_Params.CommandLineArgs.Get("vulkan-validation"))
 				graphicsParams.VulkanValidation = !(*validation == "off" || *validation == "false" || *validation == "0" || *validation == "no");
-			m_GraphicsContext = GraphicsContext::Create(graphicsParams, m_Window->GetNativeWindowHandle());
+			m_GraphicsContext = GraphicsContext::Create(graphicsParams, Internal::WindowAccess::NativeHandle(*m_Window));
 			if (!m_GraphicsContext)
 				FatalError("No graphics device could be created. See the log for why.");
 			m_GraphicsContext->Initialize();
 
 			m_SwapChain = Internal::SwapChain::Create(Internal::SwapChainParams()
-				.SetNativeWindowHandle(m_Window->GetNativeWindowHandle())
+				.SetNativeWindowHandle(Internal::WindowAccess::NativeHandle(*m_Window))
 				.SetWidth(m_Window->GetWidth())
 				.SetHeight(m_Window->GetHeight())
-				.SetVSync(m_Params.Window.VSync && !m_Window->m_VSyncForcedOff));
+				.SetVSync(m_Params.Window.VSync && !Internal::WindowAccess::IsVSyncForcedOff(*m_Window)));
 			m_SwapChain->Initialize();
 
 			Internal::RendererBackend::Initialize(m_SwapChain);
@@ -291,7 +292,7 @@ namespace Dingo
 		bool enableImGui = !IsHeadless() && (m_Params.EnableImGui || m_Params.EnableDebugOverlays);
 		if (enableImGui)
 		{
-			m_ImGuiLayer = new ImGuiLayer(m_Window->GetNativeWindowHandle(), m_Params.ImGui);
+			m_ImGuiLayer = new ImGuiLayer(Internal::WindowAccess::NativeHandle(*m_Window), m_Params.ImGui);
 			PushOverlay(m_ImGuiLayer);
 		}
 
@@ -380,7 +381,7 @@ namespace Dingo
 		// talks to while it is destroyed (X errors, crashes and hangs on close otherwise).
 		if (m_Window)
 		{
-			m_Window->Shutdown();
+			Internal::WindowAccess::Shutdown(*m_Window);
 			delete m_Window;
 			m_Window = nullptr;
 		}
@@ -527,18 +528,18 @@ namespace Dingo
 
 			if (!shouldUpdate())
 			{
-				m_Window->WaitEvents(k_PausedWaitTimeout);
+				Internal::WindowAccess::WaitEvents(*m_Window, k_PausedWaitTimeout);
 			}
 			else if (m_Minimized)
 			{
 				// No swap-chain image to render into: pace the updates instead of spinning, often
 				// enough that a game's networking keeps answering.
-				m_Window->WaitEvents(k_PacedUpdateInterval - (timer.Elapsed() - lastWaitEnd));
+				Internal::WindowAccess::WaitEvents(*m_Window, k_PacedUpdateInterval - (timer.Elapsed() - lastWaitEnd));
 				lastWaitEnd = timer.Elapsed();
 			}
 			else
 			{
-				m_Window->Update();
+				Internal::WindowAccess::Update(*m_Window);
 			}
 
 			if (m_AudioEngine)

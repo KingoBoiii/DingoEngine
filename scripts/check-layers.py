@@ -29,19 +29,55 @@ TOP_LAYER_FILES = {"EntryPoint.h"}
 
 # src/ headers that higher layers may include, relative to src/DingoEngine.
 ENGINE_INTERNAL = {
-    "Graphics/Renderer3DAccess.h",
-    "Events/PostedEvents.h",
-    "Core/PathText.h",
-    "Core/FileReaders.h",
-    "Core/IO.h",
+    "Core/AssetPath.h",
     "Core/CacheManager.h",
     "Core/CrashHandler.h",
-    "Core/AssetPath.h",
+    "Core/CrashReportText.h",
+    "Core/CrashReporter.h",
+    "Core/FileReaders.h",
     "Core/FileWatch.h",
-    "Graphics/UnmanagedShaderWatch.h",
-    "Graphics/TextureDestroyedHook.h",
+    "Core/IO.h",
+    "Core/InputBackend.h",
+    "Core/LaunchFlags.h",
+    "Core/LogLifecycle.h",
+    "Core/PathText.h",
+    "Core/SaveDirectory.h",
+    "Core/StopSignals.h",
+    "Core/VfsArchive.h",
+    "Events/PostedEvents.h",
+    "Windowing/WindowAccess.h",
     "Physics/3D/MeshColliderSource.h",
+    "Graphics/EngineShaders.h",
+    "Graphics/EnvironmentAccess.h",
+    "Graphics/EnvironmentLayout.h",
+    "Graphics/FramebufferFormat.h",
+    "Graphics/FullscreenPass.h",
+    "Graphics/GraphicsDevice.h",
+    "Graphics/LightMath.h",
+    "Graphics/MSDFData.h",
+    "Graphics/NVRHI/NvrhiCommandList.h",
+    "Graphics/NVRHI/NvrhiFramebuffer.h",
+    "Graphics/NVRHI/NvrhiGraphicsContext.h",
+    "Graphics/NVRHI/NvrhiShader.h",
+    "Graphics/NVRHI/Vulkan/VulkanGraphicsContext.h",
+    "Graphics/ParticleRenderer.h",
+    "Graphics/PbrShaders.h",
+    "Graphics/Renderer2DAccess.h",
+    "Graphics/Renderer3DAccess.h",
+    "Graphics/RendererBackend.h",
+    "Graphics/SampleCount.h",
+    "Graphics/SkinnedVisibility.h",
+    "Graphics/SwapChain.h",
+    "Graphics/TextLayout.h",
+    "Graphics/TextureDestroyedHook.h",
+    "Graphics/UnmanagedShaderWatch.h",
+    "Scene/AnimationDebug.h",
+    "Scene/SceneDebug.h",
     "Scene/SceneServices.h",
+    "UI/DingoUI/DingoUIContext.h",
+    "UI/DingoUI/DingoUIDebug.h",
+    "UI/DingoUI/DingoUILayer.h",
+    "ImGui/ImGuiLayer.h",
 }
 
 # Resolution order of a quoted include: the including file's directory, then premake's includedirs.
@@ -140,29 +176,26 @@ def scan(files):
 
 
 def load_exceptions():
-    listed, friends = set(), set()
+    listed = set()
     with open(EXCEPTIONS, encoding="utf-8") as fh:
         for line in fh:
-            body, _, tail = line.partition("#")
+            body = line.partition("#")[0]
             body = body.strip()
             if not body:
                 continue
             a, sep, b = body.partition("->")
             if not sep:
                 sys.exit("layer-exceptions.txt: bad line: " + line.rstrip())
-            pair = (a.strip(), b.strip())
-            listed.add(pair)
-            if tail.strip().startswith("friend"):
-                friends.add(pair)
-    return listed, friends
+            listed.add((a.strip(), b.strip()))
+    return listed
 
 
 def main():
     found = scan(collect())
-    listed, friends = load_exceptions()
+    listed = load_exceptions()
 
     new = sorted(p for p in found if p not in listed)
-    stale = sorted(p for p in listed if p not in found and p not in friends)
+    stale = sorted(p for p in listed if p not in found)
 
     for f, h in new:
         print("VIOLATION (%s): %s -> %s" % (", ".join(sorted(found[(f, h)])), f, h))
@@ -173,8 +206,8 @@ def main():
     for p in found:
         for k in found[p]:
             counts[k] += 1
-    summary = "%d includes in violation (upward %d, sibling %d, private %d), %d listed, %d friend, %d new, %d stale" % (
-        len(found), counts["upward"], counts["sibling"], counts["private"], len(listed) - len(friends), len(friends), len(new), len(stale))
+    summary = "%d includes in violation (upward %d, sibling %d, private %d), %d listed, %d new, %d stale" % (
+        len(found), counts["upward"], counts["sibling"], counts["private"], len(listed), len(new), len(stale))
     if "--stats" in sys.argv:
         for p in sorted(found):
             print("%s: %s -> %s" % (",".join(sorted(found[p])), p[0], p[1]))

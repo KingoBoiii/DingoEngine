@@ -17,6 +17,11 @@
 namespace Dingo
 {
 
+	namespace Internal
+	{
+		struct Renderer2DAccess;
+	}
+
 	/// Sizing of the 2D renderer's batches.
 	struct Renderer2DCapabilities
 	{
@@ -212,7 +217,7 @@ namespace Dingo
 		Renderer2D(const Renderer2DParams& params) : m_Params(params) {}
 		void Initialize();
 
-		friend class Scene; // counts what RenderEntities culls
+		friend struct Internal::Renderer2DAccess;
 
 	private:
 		float GetTextureIndex(Texture* texture);

@@ -35,6 +35,6 @@ paths:
 | 6 | `ImGui/` |
 | 7 | `Runtime/` (Application, Settings, the entry point, the debug panels) and `EntryPoint.h` |
 
-- Three header tiers per layer: public (`include/DingoEngine/<Layer>/`), engine-internal (a named list in `scripts/check-layers.py` that higher layers may include from `src/`; `Graphics/Renderer3DAccess.h` is the model) and private (the rest of `src/<Layer>/`, that layer only).
+- Three header tiers per layer: public (`include/DingoEngine/<Layer>/`), engine-internal (a named list in `scripts/check-layers.py` that higher layers may include from `src/`; `Graphics/Renderer3DAccess.h` is the model; a lower class's private members reach a higher layer through such an access class, never a `friend` of the higher class) and private (the rest of `src/<Layer>/`, that layer only).
 - `python3 scripts/check-layers.py` (text scan, no build; CI runs it in `lint.yml`) fails on an upward, sibling or private include not listed in `scripts/layer-exceptions.txt`, and on a listed line that no longer occurs. Fix the include rather than adding a line; delete a line when you fix one. `--stats` lists every violation.
 - `include/DingoEngine/Core/Application.h` and `Settings.h` are one-line forwarding headers to `Runtime/` (removed in 2.0); the exceptions file lists them.

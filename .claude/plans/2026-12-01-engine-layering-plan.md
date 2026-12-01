@@ -1,4 +1,4 @@
-**Status**: in progress on `feat/engine-layering` (owner decisions 2026-12-01; order: step 3, 1, 2, 4, 5, 6)
+**Status**: done on feat/engine-layering, awaiting review and PR (2026-12-01)
 
 **Owner answers (2026-12-01):** D2/D3 all stay in Core (Input's GLFW calls are vendor, not a layer). D8 hand in at creation (Application passes AudioEngine / SceneRenderer to SceneManager and ImGuiLayer when it creates them). D9 layer check first. Finish: push and open a PR. D1, D4, D5, D7 accepted as written. D6 decided by Claude: the address of a non-const `inline static` tag (no hashing, no collision check needed).
 
@@ -181,3 +181,9 @@ Each remaining exception either promotes its header to its layer's engine-intern
 - Engine-internal (added to `ENGINE_INTERNAL`): `Graphics/TextureDestroyedHook.h`, `Physics/3D/MeshColliderSource.h`, `Scene/SceneServices.h`.
 - Layer check: 56 listed + 4 friend before (upward 11, private 47), 47 listed + 4 friend after (upward 2, the two D4 forwarding headers; private 45), 0 new, 0 stale. Link 8 is gone.
 - Docs: `.claude/reference/rendering.md` (DingoUI texture hook), `engine-patterns.md` (VSync, ImGuiLayer), `scenes-ecs-physics.md` (mesh shapes). No public API change, so no `docs/*.md` page.
+
+### Step 6 (sort the remaining private includes)
+
+- All 45 private-include lines were real engine coupling and every include is used, so their 34 distinct headers went on `ENGINE_INTERNAL` (now grouped by layer, one per line): Graphics 20, Scene 2, Core 8, UI 3, ImGui 1. No include was deleted.
+- Friends: `Window.h` `friend class ImGuiLayer` deleted (unused). `Window`'s `friend Application` / `friend Settings` became `Internal::WindowAccess` (`src/DingoEngine/Windowing/WindowAccess.h`: create, initialize, shutdown, update, wait, the two callbacks, the VSync-forced flag and the display request). `Renderer2D`'s `friend Scene` became `Internal::Renderer2DAccess` (`src/DingoEngine/Graphics/Renderer2DAccess.h`: `SceneSkipped`, `AddCulledQuads`). No public API change.
+- Layer check: the exceptions file holds only the two D4 forwarding headers (removed in 2.0); no friend lines remain, so the script's friend handling is gone. 0 new, 0 stale.

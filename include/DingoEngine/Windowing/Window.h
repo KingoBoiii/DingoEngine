@@ -12,6 +12,11 @@ struct GLFWmonitor;
 namespace Dingo
 {
 
+	namespace Internal
+	{
+		struct WindowAccess;
+	}
+
 	/// How the application window is created; the members of ApplicationParams::Window.
 	struct WindowParams
 	{
@@ -172,8 +177,7 @@ namespace Dingo
 		void SetVSyncCallback(std::function<void(bool)> callback) { m_VSyncCallback = std::move(callback); }
 		GLFWwindow* GetNativeWindowHandle() const { return m_WindowHandle; }
 
-		friend class Application;
-		friend struct Settings;
+		friend struct Internal::WindowAccess;
 
 		void SetupGLFWCallbacks() const;
 		GLFWmonitor* GetCurrentMonitor() const;
@@ -216,8 +220,6 @@ namespace Dingo
 					AspectRatio = static_cast<float>(width) / static_cast<float>(height);
 			}
 		} m_Data;
-
-		friend class ImGuiLayer;
 	};
 
 }
