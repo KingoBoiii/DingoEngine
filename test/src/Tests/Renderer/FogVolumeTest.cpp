@@ -1470,6 +1470,8 @@ namespace Dingo
 			expect("a negative LightIntensity is rejected", false, [](FogVolume& volume) { volume.LightIntensity = -1.0f; });
 			expect("a negative ScatterTint is rejected", false, [](FogVolume& volume) { volume.ScatterTint = glm::vec3(1.0f, -0.1f, 1.0f); });
 			expect("a negative MaxInScatter is rejected", false, [](FogVolume& volume) { volume.MaxInScatter = -1.0f; });
+			expect("a negative ShadowSoftness is rejected", false, [](FogVolume& volume) { volume.ShadowSoftness = -0.5f; });
+			expect("a NaN ShadowSoftness is rejected", false, [](FogVolume& volume) { volume.ShadowSoftness = k_NaN; });
 			expect("an unknown Shape is rejected", false, [](FogVolume& volume) { volume.Shape = static_cast<FogVolumeShape>(7); });
 			expect("an unknown Mode is rejected", false, [](FogVolume& volume) { volume.Mode = static_cast<FogVolumeMode>(7); });
 			expect("an Anisotropy past the limit is clamped, not rejected", true, [](FogVolume& volume) { volume.Anisotropy = 2.0f; });

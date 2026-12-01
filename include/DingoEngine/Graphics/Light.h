@@ -171,6 +171,13 @@ namespace Dingo
 		/// the scene's surface is added: the strongest channel is scaled down to it, keeping the hue.
 		/// 0 (the default) is no cap. Finite and 0 or more.
 		float MaxInScatter = 0.0f;
+		/// World-space radius over which the shadowed directional light's shadow is averaged in the
+		/// medium, so a thin caster (a window bar) draws a soft-edged shadow through the air instead
+		/// of a hard dark line; the penumbra is about twice this wide. 0 (the default) is one hard
+		/// shadow test, as before. Surface shadows and the ShadowSamples debug view are unaffected. A
+		/// froxel FogVolume's own value applies inside it, and a sample takes the largest radius of
+		/// the media it lies in; a Raymarch volume uses only its own. Finite and 0 or more.
+		float ShadowSoftness = 0.0f;
 	};
 
 	/// The shape of a FogVolume, scaled by its transform.
@@ -269,6 +276,8 @@ namespace Dingo
 		float NoiseMin = 1.0f;
 		float NoiseMax = 1.0f;
 		///@}
+		/// As VolumetricFog::ShadowSoftness, for this volume in either mode: finite and 0 or more.
+		float ShadowSoftness = 0.0f;
 	};
 
 	/// The weight Renderer3D's lit shader gives the light at `point`, from 0 to 1, for gameplay

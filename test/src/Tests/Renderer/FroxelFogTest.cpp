@@ -590,6 +590,8 @@ void main()
 			target.SubmitLight(light);
 		}
 		target.SetVolumetricFog(scene.Fog);
+		for (const FogVolume& volume : scene.Volumes)
+			target.SubmitFogVolume(volume, glm::mat4(1.0f));
 		if (scene.Sky)
 		{
 			SceneEnvironment sky;
@@ -667,6 +669,7 @@ void main()
 		CheckShafts();
 		CheckTint();
 		CheckOutsideShadow();
+		CheckShadowSoftness();
 		RenderReference();
 		m_Stage = Stage::Temporal;
 	}
@@ -858,6 +861,90 @@ void main()
 		RenderScene(shaftScene(true, 0.5f));
 		ReadInto(set, 4, Scatter(), 9, m_Alive);
 		ReadInto(set, 5, Scatter(), 11, m_Alive);
+	}
+
+	void FroxelFogTest::CheckShadowSoftness()
+	{
+		constexpr float k_Density = 0.03f;
+		constexpr float k_Softness = 3.0f;
+		constexpr uint32_t k_Slice = 11;
+		auto softScene = [](bool slab, float globalSoftness, bool asVolume)
+		{
+			Scene scene = UniformScene(asVolume ? 0.0f : k_Density, false);
+			scene.AmbientIntensity = 0.0f;
+			scene.Fog.ShadowSoftness = globalSoftness;
+			Sun sun;
+			sun.Direction = glm::vec3(0.1f, -1.0f, 0.05f);
+			sun.Casts = true;
+			scene.Suns.push_back(sun);
+			scene.Slab = slab;
+			if (asVolume || globalSoftness < 0.0f)
+			{
+				scene.Fog.ShadowSoftness = 0.0f;
+				FogVolume volume;
+				volume.HalfExtents = glm::vec3(200.0f);
+				volume.Density = k_Density;
+				volume.Anisotropy = 0.0f;
+				volume.EdgeFade = 0.0f;
+				volume.ShadowSoftness = k_Softness;
+				scene.Volumes.push_back(volume);
+			}
+			return scene;
+		};
+
+		const std::shared_ptr<ReadSet> set = MakeReadSet(5, [this](const std::vector<TexturePixels>& images)
+		{
+			std::vector<float> hard(k_Grid.x);
+			std::vector<float> soft(k_Grid.x);
+			std::vector<float> volume(k_Grid.x);
+			std::vector<float> mixed(k_Grid.x);
+			bool referenceLit = true;
+			for (uint32_t x = 0; x < k_Grid.x; ++x)
+			{
+				const float reference = TexelAt(images[0], x, k_CentreY).g;
+				referenceLit = referenceLit && reference > 1e-4f;
+				const float scale = reference > 1e-4f ? 1.0f / reference : 0.0f;
+				hard[x] = TexelAt(images[1], x, k_CentreY).g * scale;
+				soft[x] = TexelAt(images[2], x, k_CentreY).g * scale;
+				volume[x] = TexelAt(images[3], x, k_CentreY).g * scale;
+				mixed[x] = TexelAt(images[4], x, k_CentreY).g * 0.5f * scale;
+			}
+			const auto ramp = [](const std::vector<float>& row)
+			{
+				return std::count_if(row.begin(), row.end(), [](float value) { return value > 0.1f && value < 0.9f; });
+			};
+			const auto profile = [](const std::vector<float>& row)
+			{
+				std::string text;
+				for (float value : row)
+					text += std::format(" {:.2f}", value);
+				return text;
+			};
+			float worstVolume = 0.0f;
+			for (uint32_t x = 0; x < k_Grid.x; ++x)
+				worstVolume = (std::max)(worstVolume, std::abs(volume[x] - soft[x]));
+
+			Check(referenceLit && ramp(hard) <= 2 && ramp(soft) >= 3,
+				std::format("Froxel 23a: ShadowSoftness 3 turns the slab shadow's hard edges into ramps (columns between 0.1 and 0.9 of lit: hard {}, soft {};{} /{})", ramp(hard), ramp(soft), profile(hard), profile(soft)));
+			Check(soft[k_CentreX] < 0.05f && soft[0] > 0.95f && soft[k_Grid.x - 1] > 0.95f,
+				std::format("Froxel 23b: the middle of the soft shadow stays dark and the open air on both sides stays lit (centre {:.3f}, sides {:.3f} {:.3f})", soft[k_CentreX], soft[0], soft[k_Grid.x - 1]));
+			Check(worstVolume < 0.03f, std::format("Froxel 23c: a froxel FogVolume with ShadowSoftness 3 and no global fog draws the same ramp (worst {:.4f};{})", worstVolume, profile(volume)));
+			float worstMixed = 0.0f;
+			for (uint32_t x = 0; x < k_Grid.x; ++x)
+				worstMixed = (std::max)(worstMixed, std::abs(mixed[x] - soft[x]));
+			Check(worstMixed < 0.03f, std::format("Froxel 23d: a global fog with ShadowSoftness 0 under a froxel FogVolume with 3 takes the larger radius (worst {:.4f};{})", worstMixed, profile(mixed)));
+		});
+
+		RenderScene(softScene(false, 0.0f, false));
+		ReadInto(set, 0, Scatter(), k_Slice, m_Alive);
+		RenderScene(softScene(true, 0.0f, false));
+		ReadInto(set, 1, Scatter(), k_Slice, m_Alive);
+		RenderScene(softScene(true, k_Softness, false));
+		ReadInto(set, 2, Scatter(), k_Slice, m_Alive);
+		RenderScene(softScene(true, 0.0f, true));
+		ReadInto(set, 3, Scatter(), k_Slice, m_Alive);
+		RenderScene(softScene(true, -1.0f, false));
+		ReadInto(set, 4, Scatter(), k_Slice, m_Alive);
 	}
 
 	void FroxelFogTest::CheckTint()
@@ -1632,6 +1719,9 @@ void main()
 			expect("a ScatterTint above 1 is accepted", true, [](VolumetricFog& fog) { fog.ScatterTint = glm::vec3(0.6f, 0.74f, 3.0f); });
 			expect("a NaN OutsideShadowLight is rejected", false, [](VolumetricFog& fog) { fog.OutsideShadowLight = k_NaN; });
 			expect("an OutsideShadowLight past 1 is clamped, not rejected", true, [](VolumetricFog& fog) { fog.OutsideShadowLight = 2.0f; });
+			expect("a negative ShadowSoftness is rejected", false, [](VolumetricFog& fog) { fog.ShadowSoftness = -0.5f; });
+			expect("a NaN ShadowSoftness is rejected", false, [](VolumetricFog& fog) { fog.ShadowSoftness = k_NaN; });
+			expect("a ShadowSoftness of 2 is accepted", true, [](VolumetricFog& fog) { fog.ShadowSoftness = 2.0f; });
 			expect("a NaN Density is rejected", false, [](VolumetricFog& fog) { fog.Density = k_NaN; });
 			expect("an infinite Density is rejected", false, [](VolumetricFog& fog) { fog.Density = k_Infinity; });
 			expect("a negative LightIntensity is rejected", false, [](VolumetricFog& fog) { fog.LightIntensity = -1.0f; });

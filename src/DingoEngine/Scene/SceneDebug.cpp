@@ -721,6 +721,7 @@ namespace Dingo
 						Add(section, "Volumetric range", std::format("{:.2f} to {:.2f}", volume.NearDistance, volume.MaxDistance));
 						Add(section, "Volumetric scatter tint", Text(volume.ScatterTint));
 						Add(section, "Volumetric outside shadow light", Text(volume.OutsideShadowLight));
+						Add(section, "Volumetric shadow softness", Text(volume.ShadowSoftness));
 						Add(section, "Volumetric temporal", Text(volume.Temporal));
 					}
 				}
@@ -743,6 +744,7 @@ namespace Dingo
 					Add(section, "Near fade", std::format("{:.2f} to {:.2f} keep {:.2f}", settings.NearFadeStart, settings.NearFadeEnd, settings.NearFadeKeep));
 					Add(section, "Far fade", std::format("{:.2f} to {:.2f} keep {:.2f}", settings.FarFadeStart, settings.FarFadeEnd, settings.FarFadeKeep));
 					Add(section, "Noise", std::format("scale {:.2f}, velocity {}, {:.2f} to {:.2f}", settings.NoiseScale, Text(settings.NoiseVelocity), settings.NoiseMin, settings.NoiseMax));
+					Add(section, "Shadow softness", Text(settings.ShadowSoftness));
 				}
 
 				if (const SkyboxComponent* sky = registry.try_get<SkyboxComponent>(handle))

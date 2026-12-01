@@ -20,7 +20,7 @@ layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
 layout(std140, binding = 1) uniform VolumetricData
 {
-	vec4 VolCameraPosition;
+	vec4 VolCameraPosition; // w = shadow softness of the global fog
 	vec4 FrustumRays[4];
 	mat4 PreviousViewProjection;
 	vec4 Grid;        // xyz = size, w = 1 when the history is valid
@@ -45,12 +45,24 @@ float DE_FroxelDensity(vec3 world)
 	return DE_HeightFogDensity(Medium.x, Medium.z, Medium.y, world.y);
 }
 
-vec3 DE_FroxelInScatter(vec3 world, vec3 rayDirection)
+vec3 DE_FroxelInScatter(vec3 world, vec3 rayDirection, float rotation)
 {
 	vec3 light = DE_VolumeAmbient() * Intensities.x;
 	for (int i = 0; i < LightCounts.x; ++i)
 	{
-		float visibility = i == ShadowCounts.y ? DE_DirectionalShadowVolume(world, ScatterTint.a) : 1.0;
+		float visibility = 1.0;
+		if (i == ShadowCounts.y)
+		{
+			if (VolCameraPosition.w > 0.0)
+			{
+				vec2 parts = DE_DirectionalShadowVolumePartsSoft(world, VolCameraPosition.w, rotation);
+				visibility = mix(parts.x, mix(1.0, ScatterTint.a, ShadowParams.x), parts.y);
+			}
+			else
+			{
+				visibility = DE_DirectionalShadowVolume(world, ScatterTint.a);
+			}
+		}
 		float phase = DE_PI * DE_HenyeyGreenstein(dot(DirectionalLights[i].Direction.xyz, -rayDirection), Medium.w);
 		light += phase * DirectionalLights[i].Color.rgb * (Intensities.y * DirectionalScatter[i]) * visibility;
 	}
@@ -60,7 +72,7 @@ vec3 DE_FroxelInScatter(vec3 world, vec3 rayDirection)
 // The medium at `world` is the global fog plus every volume. Extinctions add, the in-scatter coefficients add
 // per light kind (ambient, directional, directional outside the cascades), and the phase function takes the
 // extinction-weighted anisotropy. `drift` is the noise displacement of the volume that dominates the sample.
-vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, out vec3 drift)
+vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, float rotation, out vec3 drift)
 {
 	float sigmaGlobal = DE_FroxelDensity(world);
 	float sigmaT = sigmaGlobal;
@@ -72,6 +84,7 @@ vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, o
 	vec3 coefLocal = base * MediaGlobal.x;
 	drift = vec3(0.0);
 	float dominant = 0.0;
+	float softness = sigmaGlobal > 0.0 ? VolCameraPosition.w : 0.0;
 
 	for (int v = 0; v < int(Intensities.z); ++v)
 	{
@@ -89,6 +102,7 @@ vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, o
 		coefSun += sun;
 		coefSunOutside += sun * Volumes[v].VolumeTint.a;
 		coefLocal += coef * (Volumes[v].VolumeLight.y * MediaGlobal.x);
+		softness = max(softness, Volumes[v].HeightBand.z);
 		if (Volumes[v].VolumeLight.w > 0.5 && sigma > dominant)
 		{
 			dominant = sigma;
@@ -97,7 +111,7 @@ vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, o
 	}
 
 	float g = sigmaT > 1e-6 ? weightedG / sigmaT : Medium.w;
-	vec2 parts = ShadowCounts.y >= 0 ? DE_DirectionalShadowVolumeParts(world) : vec2(1.0, 0.0);
+	vec2 parts = ShadowCounts.y >= 0 ? DE_DirectionalShadowVolumePartsSoft(world, softness, rotation) : vec2(1.0, 0.0);
 	float strength = ShadowParams.x;
 	vec3 sunLit = coefSun * (parts.x * (1.0 - parts.y) + parts.y * (1.0 - strength)) + coefSunOutside * (parts.y * strength);
 
@@ -147,17 +161,18 @@ void main()
 	float depth = DE_VolumeSliceDepth(float(id.z) + Slices.w, size.z, Slices.x, Slices.y);
 	vec3 world = VolCameraPosition.xyz + ray * depth;
 
+	float rotation = fract(DE_InterleavedGradientNoise(vec2(id.xy) + float(id.z) * vec2(5.588238, 2.137719)) + Slices.w);
 	vec4 current;
 	vec3 drift = vec3(0.0);
 	if (Intensities.z > 0.5 || Intensities.w > 0.5 || MediaGlobal.z > 0.5)
 	{
-		current = DE_FroxelMediaSample(world, normalize(ray), length(world - VolCameraPosition.xyz), drift);
+		current = DE_FroxelMediaSample(world, normalize(ray), length(world - VolCameraPosition.xyz), rotation, drift);
 	}
 	else
 	{
 		float sigmaT = DE_FroxelDensity(world);
 		vec3 sigmaS = Albedo.rgb * sigmaT;
-		current = vec4(sigmaS * DE_FroxelInScatter(world, normalize(ray)), sigmaT);
+		current = vec4(sigmaT > 0.0 ? sigmaS * DE_FroxelInScatter(world, normalize(ray), rotation) : vec3(0.0), sigmaT);
 	}
 
 	vec4 result = current;

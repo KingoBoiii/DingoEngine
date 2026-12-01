@@ -40,6 +40,10 @@ namespace Dingo
 	//      frame after blends again.
 	//  21. with the scene lit by a flat environment, the ambient in-scatter is the sky's radiance times
 	//      Intensity x LightingIntensity, sRGB-encoded, whatever the flat ambient colour is.
+	//  23. across the edges of a slab's shadow, ShadowSoftness 3 turns the hard lit/unlit step of a row of
+	//      froxels into a ramp while the middle of the shadow stays dark and the open air stays lit, and a
+	//      froxel FogVolume with the same ShadowSoftness draws the same ramp alone or over a global fog
+	//      whose ShadowSoftness is 0.
 	// The applied fog is checked a step a frame, after the temporal checks, on a 32 x 18 RGBA16F target
 	// where a pixel is a froxel column: a flat quad at the view depth of slice boundary z_b is read at
 	// texel b - 1, so a surface S comes out as S T + L with T = e^(-sigma z_b |ray|) and L = A (1 - T).
@@ -89,6 +93,7 @@ namespace Dingo
 			Environment* Sky = nullptr;
 			float SkyLighting = 1.0f;
 			VolumetricFog Fog;
+			std::vector<FogVolume> Volumes;
 		};
 
 	public:
@@ -109,6 +114,7 @@ namespace Dingo
 		void CheckShafts();
 		void CheckTint();
 		void CheckOutsideShadow();
+		void CheckShadowSoftness();
 		void RenderReference();
 		void StepTemporal();
 		void StepApply();
