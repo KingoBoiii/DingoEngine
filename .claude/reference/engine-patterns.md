@@ -225,6 +225,10 @@ Sections (Grep `## <name>`):
 ## Events
 
 - `EventDispatcher dispatcher(event); dispatcher.Dispatch<WindowResizeEvent>(DE_BIND_EVENT_FN(OnResize));`
+- Dispatch matches the open type id (`GetStaticTypeId()`/`GetTypeId()`, the address of the class's non-const `inline static char s_EventTypeTag` from `DE_EVENT_CLASS_ID()`; not const, or COMDAT folding could merge two). Built-ins keep their `EventType` value through `DE_EVENT_CLASS_TYPE`; a layer-owned event uses `DE_CUSTOM_EVENT_CLASS(Name)` and returns `EventType::Custom`. `EventCategory` stays closed. A new event type lives in the layer that raises it (`include/DingoEngine/<Layer>/Events/`), never in Core's enum.
+- Window and input events are immediate: `Application::OnEvent` walks layers top-down and stops at `Handled`.
+- `PostEvent(std::unique_ptr<Event>)` (`Events/EventQueue.h`, any thread) queues; payloads hold values or never-reused ids, never pointers. `Internal::DeliverPostedEvents(LayerStack&)` (`src/DingoEngine/Events/PostedEvents.h`, on the layer check's engine-internal list) swaps the queue out under its mutex, then per event calls the `Internal::Subscribe<T>` handlers (engine systems that are not layers; `Unsubscribe(token)` on the main thread) and every layer top-down, resetting `Handled` before each. Posted during delivery = next delivery.
+- Delivery points (frozen through 1.x, `docs/application-and-layers.md` "Your own event types"): after `AssetManager::Update` and after the layer `OnUpdate` loop in `RunWindowed` and `RunHeadless` (render thread parked; never before `BeginFrame`), and once per iteration on the paused path. `Destroy` clears the queue before `m_LayerStack.Clear()`, and the queue and subscriptions at its end, so a restart starts empty.
 
 ## Backend hiding
 

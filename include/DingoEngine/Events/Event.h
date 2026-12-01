@@ -9,7 +9,9 @@
 namespace Dingo
 {
 
-	/// Concrete type of an Event; each event class returns its own from GetEventType().
+	/// Concrete type of a built-in window or input Event, returned by GetEventType(). Every event
+	/// type declared outside the engine's Events folder returns Custom; tell those apart by
+	/// Event::GetTypeId().
 	enum class EventType
 	{
 		None = 0,
@@ -18,8 +20,14 @@ namespace Dingo
 		MouseButtonPressed, MouseButtonReleased,
 		MouseMoved, MouseScrolled,
 		GamepadConnected, GamepadDisconnected,
-		KeyTyped
+		KeyTyped,
+		/// An event type declared with DE_CUSTOM_EVENT_CLASS, outside the built-in set.
+		Custom
 	};
+
+	/// Identity of one event class, unique per class within a run; compare with ==. It is an
+	/// address, so never store it or send it to another process.
+	using EventTypeId = const void*;
 
 	/// Bit flags that group event types; one event can be in several (see Event::IsInCategory).
 	enum class EventCategory : uint32_t
@@ -38,28 +46,52 @@ namespace Dingo
 	/// Intersection of two category masks; compare against EventCategory::None.
 	constexpr EventCategory operator&(EventCategory a, EventCategory b) { return EventCategory(uint32_t(a) & uint32_t(b)); }
 
-/// Declares GetStaticType(), GetEventType() and GetName() for an Event subclass of that EventType.
-#define DE_EVENT_CLASS_TYPE(type) static ::Dingo::EventType GetStaticType() { return ::Dingo::EventType::type; }\
+// The tag is not const: the linker may merge identical read-only data (COMDAT folding), which
+// would give two classes one id.
+/// Declares GetStaticTypeId() and GetTypeId() for an Event subclass: one id per class, with no
+/// list to register it in.
+#define DE_EVENT_CLASS_ID() inline static char s_EventTypeTag = 0;\
+								static ::Dingo::EventTypeId GetStaticTypeId() { return &s_EventTypeTag; }\
+								virtual ::Dingo::EventTypeId GetTypeId() const override { return GetStaticTypeId(); }
+
+/// Declares the type id, GetEventType() (EventType::Custom) and GetName() (the class name) for an
+/// event type a layer or game adds; pair it with DE_EVENT_CLASS_CATEGORY.
+#define DE_CUSTOM_EVENT_CLASS(name) DE_EVENT_CLASS_ID()\
+								virtual ::Dingo::EventType GetEventType() const override { return ::Dingo::EventType::Custom; }\
+								virtual const char* GetName() const override { return #name; }
+
+/// Declares the type id, GetStaticType(), GetEventType() and GetName() for a built-in Event
+/// subclass of that EventType.
+#define DE_EVENT_CLASS_TYPE(type) DE_EVENT_CLASS_ID()\
+								static ::Dingo::EventType GetStaticType() { return ::Dingo::EventType::type; }\
 								virtual ::Dingo::EventType GetEventType() const override { return GetStaticType(); }\
 								virtual const char* GetName() const override { return #type; }
 
 /// Declares GetCategoryFlags() for an Event subclass; pass EventCategory names joined with |.
 #define DE_EVENT_CLASS_CATEGORY(category) virtual ::Dingo::EventCategory GetCategoryFlags() const override { using enum ::Dingo::EventCategory; return category; }
 
-	/// Base class of everything a Layer receives in OnEvent. The window raises events on the main
+	/// Base class of everything a Layer receives in OnEvent. The window raises its events on the main
 	/// thread while polling; they reach the layers top-down (overlays first) until one is Handled.
-	/// The event only lives for the duration of the call, so copy what you need out of it.
+	/// Events handed to PostEvent are queued and reach every layer at fixed points in the frame.
+	/// An event only lives for the duration of the call, so copy what you need out of it. Its
+	/// payload holds values or never-reused ids, never pointers: a posted event is delivered later,
+	/// when what a pointer named may be gone.
 	class Event
 	{
 	public:
 		/// Frees the event through the base pointer.
 		virtual ~Event() = default;
 
-		/// True once a handler consumed the event; layers below it no longer receive it.
+		/// True once a handler consumed the event; layers below it no longer receive it. A posted
+		/// event ignores it and reaches every layer.
 		bool Handled = false;
 
-		/// The concrete type; compare with a class's GetStaticType() or use EventDispatcher.
+		/// The concrete built-in type, or EventType::Custom; compare with a class's GetStaticType()
+		/// or use EventDispatcher.
 		virtual EventType GetEventType() const = 0;
+		/// The class's id from DE_EVENT_CLASS_TYPE or DE_CUSTOM_EVENT_CLASS; nullptr for a class
+		/// declared without either.
+		virtual EventTypeId GetTypeId() const { return nullptr; }
 		/// The event type's name, e.g. "KeyPressed"; for logging.
 		virtual const char* GetName() const = 0;
 		/// The EventCategory bits this event belongs to, OR-ed together.
@@ -89,7 +121,12 @@ namespace Dingo
 		template<typename T, typename F>
 		bool Dispatch(const F& func)
 		{
-			if (m_Event.GetEventType() == T::GetStaticType())
+			bool matches = false;
+			if constexpr (requires { T::GetStaticTypeId(); })
+				matches = m_Event.GetTypeId() == T::GetStaticTypeId();
+			else
+				matches = m_Event.GetEventType() == T::GetStaticType();
+			if (matches)
 			{
 				m_Event.Handled |= func(static_cast<T&>(m_Event));
 				return true;

@@ -18,6 +18,7 @@
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Core/KeyCodes.h"
 #include "DingoEngine/Core/Profiler.h"
+#include "DingoEngine/Events/PostedEvents.h"
 #include "DingoEngine/Runtime/Settings.h"
 #include "DingoEngine/Runtime/DebugPanels.h"
 #include "DingoEngine/Graphics/Renderer.h"
@@ -303,6 +304,7 @@ namespace Dingo
 		// Detach layers while the renderer can still answer queries: OnDetach is where a
 		// layer frees its GPU resources, and doing that legitimately involves asking for
 		// the white texture, a sampler or the current framebuffer.
+		Internal::ClearPostedEvents();
 		m_LayerStack.Clear();
 
 		// Only now drop the renderer's own resources and state.
@@ -380,6 +382,10 @@ namespace Dingo
 
 		Internal::CacheManager::Shutdown();
 
+		// Posted during OnDetach or by a subsystem's shutdown; a restarted app must not receive them.
+		Internal::ClearPostedEvents();
+		Internal::ClearEventSubscriptions();
+
 		DE_CORE_INFO("Shut down.");
 	}
 
@@ -445,12 +451,14 @@ namespace Dingo
 				DE_PROFILE_SCOPE("AssetManager::Update");
 				m_AssetManager->Update(m_DeltaTime);
 			}
+			Internal::DeliverPostedEvents(m_LayerStack);
 
 			for (Layer* layer : m_LayerStack)
 			{
 				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
 				layer->OnUpdate(m_DeltaTime);
 			}
+			Internal::DeliverPostedEvents(m_LayerStack);
 
 			m_FrameTimings = {};
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
@@ -536,6 +544,7 @@ namespace Dingo
 			{
 				m_FrameTimings = {};
 				m_LastFrameTime = timer.Elapsed(); // a paused stretch is not a frame delta
+				Internal::DeliverPostedEvents(m_LayerStack);
 				RunPostExecutionCallbacks();
 				continue;
 			}
@@ -572,6 +581,7 @@ namespace Dingo
 				DE_PROFILE_SCOPE("AssetManager::Update");
 				m_AssetManager->Update(m_DeltaTime); // finalize async loads, poll hot-reload
 			}
+			Internal::DeliverPostedEvents(m_LayerStack);
 
 			const float dingoUIBeginStart = timer.Elapsed();
 			BeginDingoUIFrame();
@@ -582,6 +592,7 @@ namespace Dingo
 				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
 				layer->OnUpdate(m_DeltaTime);
 			}
+			Internal::DeliverPostedEvents(m_LayerStack);
 
 			const float dingoUIStart = timer.Elapsed();
 			if (m_DingoUIContext)

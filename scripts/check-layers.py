@@ -30,6 +30,7 @@ TOP_LAYER_FILES = {"EntryPoint.h"}
 # src/ headers that higher layers may include, relative to src/DingoEngine.
 ENGINE_INTERNAL = {
     "Graphics/Renderer3DAccess.h",
+    "Events/PostedEvents.h",
 }
 
 # Resolution order of a quoted include: the including file's directory, then premake's includedirs.

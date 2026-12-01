@@ -45,6 +45,7 @@
 // ----------------------------------------------------------------------
 
 #include "DingoEngine/Events/Event.h"
+#include "DingoEngine/Events/EventQueue.h"
 #include "DingoEngine/Events/WindowEvents.h"
 #include "DingoEngine/Events/KeyEvents.h"
 #include "DingoEngine/Events/MouseEvents.h"
