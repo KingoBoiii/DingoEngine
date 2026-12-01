@@ -14,7 +14,7 @@ Read on demand from CLAUDE.md. Shaders, Renderer2D/3D, lighting, skinning and an
 - A volatile frame UBO (`1/size`) is written every frame the pass is bound.
 - The vertex cache is keyed on a hash of the draw commands plus `Texture::GetId()`s and the target format; an unchanged hash skips the build and the upload.
 - Replaced vertex/index buffers are retired for 8 frames (`k_RetireFrames`).
-- A texture or font atlas destroyed in `NvrhiTexture.cpp` calls `Internal::DingoUIOnTextureDestroyed`, which drops cached vertices and exiting-root commands that name it.
+- A texture or font atlas destroyed in `NvrhiTexture.cpp` calls `Internal::NotifyTextureDestroyed` (`Graphics/TextureDestroyedHook.h`, engine-internal), which runs the one callback DingoUI's context sets in its constructor and clears in its destructor: it drops cached vertices and exiting-root commands that name the texture. Graphics never includes UI.
 - GPU timer `DingoUI`; Tracy zones `DingoUI::*`.
 
 ## Shaders and cache

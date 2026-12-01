@@ -23,6 +23,7 @@
 #include "DingoEngine/Runtime/DebugPanels.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Audio/AudioEngine.h"
+#include "DingoEngine/Scene/SceneServices.h"
 
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/ImGui/ImGuiLayer.h"
@@ -228,6 +229,7 @@ namespace Dingo
 			m_Window->m_DisplayRequest = m_LaunchDisplayRequest;
 			m_Window->Initialize();
 			m_Window->SetEventCallback(DE_BIND_EVENT_FN(Application::OnEvent));
+			m_Window->SetVSyncCallback([](bool vsync) { Internal::RendererBackend::QueueVSync(vsync); });
 			m_Focused = m_Window->IsFocused();
 
 			GraphicsParams graphicsParams = m_Params.Graphics;
@@ -261,6 +263,7 @@ namespace Dingo
 		m_AudioEngine->Initialize();
 		if (m_StartupMasterVolume)
 			m_AudioEngine->SetMasterVolume(*m_StartupMasterVolume);
+		Internal::SetSceneServices({ .Audio = m_AudioEngine, .Renderer = m_SceneRenderer });
 
 		// After audio (clips load through it), before OnInitialize() so layers can load
 		// assets from OnAttach.
@@ -288,7 +291,7 @@ namespace Dingo
 		bool enableImGui = !IsHeadless() && (m_Params.EnableImGui || m_Params.EnableDebugOverlays);
 		if (enableImGui)
 		{
-			m_ImGuiLayer = new ImGuiLayer(m_Params.ImGui);
+			m_ImGuiLayer = new ImGuiLayer(m_Window->GetNativeWindowHandle(), m_Params.ImGui);
 			PushOverlay(m_ImGuiLayer);
 		}
 
@@ -318,6 +321,8 @@ namespace Dingo
 			delete m_AssetManager;
 			m_AssetManager = nullptr;
 		}
+
+		Internal::ClearSceneServices();
 
 		// Tear down audio after the layers (so their destructors can still stop sounds)
 		// but independently of the graphics stack.

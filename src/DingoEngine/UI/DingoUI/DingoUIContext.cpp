@@ -4,13 +4,13 @@
 #include "DingoEngine/Scene/Entity.h"
 #include "DingoEngine/Scene/Scene.h"
 #include "DingoUIBatcher.h"
-#include "DingoUITextureHook.h"
 
 #include "DingoEngine/Core/InputBackend.h"
 #include "DingoEngine/Graphics/Font.h"
 #include "DingoEngine/Graphics/Framebuffer.h"
 #include "DingoEngine/Graphics/FullscreenPass.h"
 #include "DingoEngine/Graphics/TextLayout.h"
+#include "DingoEngine/Graphics/TextureDestroyedHook.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/Texture.h"
 
@@ -23,6 +23,14 @@ namespace Dingo::Internal
 	namespace
 	{
 		DingoUIContext* s_Context = nullptr;
+
+		// Forgets every root transition's kept commands and the batcher's cached vertices that
+		// reference the texture, so an exiting root never reads a freed texture or font.
+		void ForgetDestroyedTexture(const Texture* texture)
+		{
+			if (s_Context && texture)
+				s_Context->OnTextureDestroyed(texture);
+		}
 	}
 
 	DingoUIContext* GetDingoUIContext()
@@ -44,18 +52,13 @@ namespace Dingo::Internal
 		hold(UITextKey::Escape, InputBackend::IsKeyDownUnconsumed(Key::Escape));
 	}
 
-	void DingoUIOnTextureDestroyed(const Texture* texture)
-	{
-		if (s_Context && texture)
-			s_Context->OnTextureDestroyed(texture);
-	}
-
 	DingoUIContext::DingoUIContext(const DingoUIParams& params)
 		: m_Params(params), m_Batcher(std::make_unique<DingoUIBatcher>())
 	{
 		m_StyleStack.push_back(params.Style);
 		DE_CORE_ASSERT(!s_Context, "Only one DingoUIContext may exist at a time");
 		s_Context = this;
+		SetTextureDestroyedCallback(&ForgetDestroyedTexture);
 
 		m_Measure = [this](const Font* font, std::string_view text, float size, float maxWidth) -> glm::vec2
 		{
@@ -75,7 +78,10 @@ namespace Dingo::Internal
 	{
 		InputBackend::ClearConsumed();
 		if (s_Context == this)
+		{
+			SetTextureDestroyedCallback(nullptr);
 			s_Context = nullptr;
+		}
 	}
 
 	void DingoUIContext::BeginFrame(const UIInputState& input)

@@ -4,7 +4,6 @@
 #include "ImGuiLayer.h"
 #include "ImGuiRenderer.h"
 
-#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Graphics/Renderer.h"
@@ -41,10 +40,9 @@ namespace Dingo
 		}
 		style.Colors[ImGuiCol_WindowBg] = ImVec4(0.15f, 0.15f, 0.15f, style.Colors[ImGuiCol_WindowBg].w);
 
-		GLFWwindow* window = Dingo::Application::Get().GetWindow().m_WindowHandle;
 		bool result = (GraphicsContext::Get().GetGraphicsAPI() == GraphicsAPI::Vulkan)
-			? ImGui_ImplGlfw_InitForVulkan(window, true)
-			: ImGui_ImplGlfw_InitForOther(window, true);
+			? ImGui_ImplGlfw_InitForVulkan(m_Window, true)
+			: ImGui_ImplGlfw_InitForOther(m_Window, true);
 		if (!result)
 		{
 			DE_CORE_ERROR("Failed to initialize ImGui for GLFW");

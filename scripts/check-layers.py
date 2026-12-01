@@ -39,6 +39,9 @@ ENGINE_INTERNAL = {
     "Core/AssetPath.h",
     "Core/FileWatch.h",
     "Graphics/UnmanagedShaderWatch.h",
+    "Graphics/TextureDestroyedHook.h",
+    "Physics/3D/MeshColliderSource.h",
+    "Scene/SceneServices.h",
 }
 
 # Resolution order of a quoted include: the including file's directory, then premake's includedirs.

@@ -8,6 +8,7 @@
 
 #include "DingoEngine/Graphics/HalfFloat.h"
 #include "DingoEngine/Graphics/TextureLayout.h"
+#include "TextureDestroyedHook.h"
 #include "NVRHI/NvrhiTexture.h"
 
 #include <atomic>
@@ -211,6 +212,27 @@ namespace Dingo
 	{
 		static std::atomic<uint64_t> s_NextId{ 1 };
 		return s_NextId.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	namespace Internal
+	{
+
+		namespace
+		{
+			std::atomic<TextureDestroyedCallback> s_TextureDestroyedCallback{ nullptr };
+		}
+
+		void SetTextureDestroyedCallback(TextureDestroyedCallback callback)
+		{
+			s_TextureDestroyedCallback.store(callback, std::memory_order_release);
+		}
+
+		void NotifyTextureDestroyed(const Texture* texture)
+		{
+			if (const TextureDestroyedCallback callback = s_TextureDestroyedCallback.load(std::memory_order_acquire))
+				callback(texture);
+		}
+
 	}
 
 }

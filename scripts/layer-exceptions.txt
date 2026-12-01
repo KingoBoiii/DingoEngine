@@ -11,8 +11,6 @@ src/DingoEngine/Asset/AssetManager.cpp -> src/DingoEngine/Graphics/EnvironmentAc
 src/DingoEngine/Asset/AssetManager.cpp -> src/DingoEngine/Graphics/EnvironmentLayout.h
 src/DingoEngine/Asset/AssetManager.cpp -> src/DingoEngine/Graphics/GraphicsDevice.h
 src/DingoEngine/Asset/Pack/PackReader.h -> src/DingoEngine/Core/VfsArchive.h
-src/DingoEngine/Graphics/NVRHI/NvrhiTexture.cpp -> src/DingoEngine/UI/DingoUI/DingoUITextureHook.h
-src/DingoEngine/ImGui/ImGuiLayer.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/ImGui/ImGuiLayer.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiCommandList.h
 src/DingoEngine/ImGui/ImGuiLayer.cpp -> src/DingoEngine/Graphics/NVRHI/Vulkan/VulkanGraphicsContext.h
 src/DingoEngine/ImGui/ImGuiLayer.cpp -> src/DingoEngine/Graphics/RendererBackend.h
@@ -21,7 +19,6 @@ src/DingoEngine/ImGui/ImGuiRenderer.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiF
 src/DingoEngine/ImGui/ImGuiRenderer.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiGraphicsContext.h
 src/DingoEngine/ImGui/ImGuiRenderer.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiShader.h
 src/DingoEngine/ImGui/ImGuiRenderer.cpp -> src/DingoEngine/Graphics/SwapChain.h
-src/DingoEngine/Physics/3D/JoltPhysics/JoltPhysics3D.cpp -> include/DingoEngine/Graphics/Mesh.h
 src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/CrashReportText.h
 src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/CrashReporter.h
 src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/InputBackend.h
@@ -44,10 +41,7 @@ src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/Scene/SceneDebug
 src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/UI/DingoUI/DingoUIDebug.h
 src/DingoEngine/Scene/Scene.cpp -> src/DingoEngine/Graphics/PbrShaders.h
 src/DingoEngine/Scene/SceneData.h -> src/DingoEngine/Graphics/SkinnedVisibility.h
-src/DingoEngine/Scene/SceneDebug.cpp -> include/DingoEngine/Runtime/Application.h
-src/DingoEngine/Scene/SceneManager.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/Scene/Systems/AnimationSystem.cpp -> src/DingoEngine/Graphics/SkinnedVisibility.h
-src/DingoEngine/Scene/Systems/AudioSync.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/Scene/Systems/LightSystem.cpp -> src/DingoEngine/Graphics/LightMath.h
 src/DingoEngine/UI/DingoUI/DingoUIBatcher.cpp -> src/DingoEngine/Graphics/EngineShaders.h
 src/DingoEngine/UI/DingoUI/DingoUIBatcher.cpp -> src/DingoEngine/Graphics/FramebufferFormat.h
@@ -58,6 +52,3 @@ src/DingoEngine/UI/DingoUI/DingoUIContext.cpp -> src/DingoEngine/Graphics/TextLa
 src/DingoEngine/UI/DingoUI/DingoUIDrawList.cpp -> src/DingoEngine/Graphics/MSDFData.h
 src/DingoEngine/UI/DingoUI/DingoUIDrawList.cpp -> src/DingoEngine/Graphics/TextLayout.h
 src/DingoEngine/UI/DingoUI/DingoUINav.cpp -> src/DingoEngine/Core/InputBackend.h
-src/DingoEngine/Windowing/Window.cpp -> include/DingoEngine/Graphics/GraphicsContext.h
-src/DingoEngine/Windowing/Window.cpp -> include/DingoEngine/Graphics/Renderer.h
-src/DingoEngine/Windowing/Window.cpp -> src/DingoEngine/Graphics/RendererBackend.h

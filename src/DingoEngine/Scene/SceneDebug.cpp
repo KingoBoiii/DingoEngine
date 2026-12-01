@@ -2,7 +2,7 @@
 #include "DingoEngine/Scene/SceneDebug.h"
 #include "DingoEngine/Core/PathText.h"
 
-#include "DingoEngine/Runtime/Application.h"
+#include "DingoEngine/Scene/SceneServices.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 #include "DingoEngine/Graphics/AnimationClip.h"
 #include "DingoEngine/Graphics/Material.h"
@@ -1118,7 +1118,8 @@ namespace Dingo
 					else
 					{
 						Add(section, "Sound", std::format("{:#x}", static_cast<uint32_t>(runtime->Sound)));
-						Add(section, "Playing", Text(Application::Get().GetAudioEngine().IsPlaying(runtime->Sound)));
+						const AudioEngine* audio = Internal::GetSceneServices().Audio;
+						Add(section, "Playing", Text(audio && audio->IsPlaying(runtime->Sound)));
 					}
 				}
 

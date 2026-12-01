@@ -4,13 +4,15 @@
 
 #include "ImGuiRenderer.h"
 
+struct GLFWwindow;
+
 namespace Dingo
 {
 
 	class ImGuiLayer : public Layer
 	{
 	public:
-		ImGuiLayer(const ImGuiParams& params = {}) : Layer("ImGui Layer"), m_Params(params) {}
+		ImGuiLayer(GLFWwindow* window, const ImGuiParams& params = {}) : Layer("ImGui Layer"), m_Window(window), m_Params(params) {}
 		virtual ~ImGuiLayer() = default;
 
 	public:
@@ -31,6 +33,7 @@ namespace Dingo
 		void InitializePlatformInterface();
 
 	private:
+		GLFWwindow* m_Window = nullptr;
 		ImGuiParams m_Params;
 		ImGuiRenderer* m_ImGuiRenderer = nullptr;
 	};

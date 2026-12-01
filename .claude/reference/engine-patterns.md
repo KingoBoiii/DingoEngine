@@ -19,7 +19,7 @@ Sections (Grep `## <name>`):
 ## DingoUI
 
 - (v1.0, docs/game-ui.md): `Internal::DingoUIContext` is created by `Application::Initialize` unless headless or `ApplicationParams::DingoUI.Enabled` is off; every `DingoUI::` call is then a no-op.
-- `Internal::DingoUILayer` and the `ImGuiLayer` are pushed as overlays at the end of `Initialize` (DingoUI first, so ImGui draws over it).
+- `Internal::DingoUILayer` and the `ImGuiLayer` are pushed as overlays at the end of `Initialize` (DingoUI first, so ImGui draws over it). `ImGuiLayer` is handed the GLFW window at creation, so it never reaches `Application`.
 - Layout and draw run after all layers' `OnUpdate`.
 - Input it takes goes through `Internal::InputBackend` (`Core/InputBackend.h`): the consume mask makes presses, scroll and navigation keys read as not happening in `Input` until released; engine F-keys and the UI itself read the `...Unconsumed` queries.
 - `DingoUI::IsPointerOverUI/IsCapturingInput` are the game's side.
@@ -32,7 +32,7 @@ Sections (Grep `## <name>`):
 
 - (#244; v1.0 keeps it as the last `GraphicsAPI` enumerator, so `GraphicsAPI{}` is Vulkan): `GraphicsAPI::Headless` skips the window, GLFW, graphics context, swap chain, `Renderer` (no render thread), `Renderer2D/3D`, `SceneRenderer` and ImGui; `Application::RunHeadless` ticks layers at 60 Hz with no `Input` snapshot, and holds an `Internal::StopSignalGuard` (`Core/StopSignals.h`; `RunWindowed` holds one too, since #186, so CI can end a windowed app whose WM_DELETE_WINDOW was lost): SIGINT/SIGTERM or the Windows console events (`SetConsoleCtrlHandler`) only set an atomic that the loop turns into `Close()` (so `OnDetach`/`OnDestroy` run), a second signal falls back to the default, an ignored signal stays ignored, and the previous handlers return when the run ends, except after a Windows close/logoff/shutdown event, whose handler stays registered: removing it would wait out its 4.5 s grace sleep, after which the OS ends the process mid-teardown.
 - A restarted run keeps that caught event and stops at once.
-- `Application::IsHeadless()` gates anything that reaches those (`SceneManager::OnRender`), and `GetWindow`/`GetGraphicsContext`/`GetRenderer2D/3D`/`GetSceneRenderer` assert.
+- `Application::IsHeadless()` gates anything that reaches those (`SceneManager::OnRender` checks the null `Renderer` in `Internal::SceneServices` instead), and `GetWindow`/`GetGraphicsContext`/`GetRenderer2D/3D`/`GetSceneRenderer` assert.
 - No GPU resources: the `Texture/Shader/Sampler/Framebuffer/GraphicsBuffer/RenderPass/ComputePass/Font` factories return `nullptr` with one error (`Internal::RequireGraphicsDevice`, `Graphics/GraphicsDevice.h`), an `AssetManager` load of a texture, shader or font leaves the asset `Failed`, and `Model::Load` skips textures (meshes, skeleton and clips load).
 - Any app's `--graphics=headless` starts it headless; the test app then runs `HeadlessCheckLayer` (`test/src/main.cpp`) instead of the test cases; `--headless-wait` keeps it running until a signal.
 
@@ -138,6 +138,7 @@ Sections (Grep `## <name>`):
 ## VSync
 
 - (#87): `Window::SetVSync/IsVSync` at runtime.
+- Windowing sits below Graphics: `Window::SetVSync` calls the private `m_VSyncCallback`, which `Application::Initialize` sets to `RendererBackend::QueueVSync` right after creating the window (synchronously, same thread as before). Resize needs no callback: it already reaches the swap chain through the `WindowResizeEvent` `Application::OnEvent` handles.
 - `Renderer::QueueVSync` stores it beside the pending resize and applies it at the same two points (render thread after `Present`, or a `BeginFrame` without an image); with a resize pending only the flag is stored (`SwapChain::SetVSyncFlag`) and the resize's recreate takes it.
 - `SwapChain::SetVSync`: D3D stores the flag (read every `Present`), Vulkan recreates the chain.
 - Never call it from the main thread while the render thread runs; read the setting from `Window::IsVSync`.

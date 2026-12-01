@@ -21,6 +21,7 @@ Index of `##` headings (Grep the heading, then Read just that range):
 - `SceneManager` is the default driver: every `SetActiveScene` starts the scene (`OnStart` is idempotent; since v1.0 P9, A301, the first one too), and a switch runs `OnStop`(out)+`OnStart`(in); `CreateScene` never activates.
 - `OnPhysicsStart/Stop` are deprecated (A310).
 - Scripts can request a switch via `RequestSceneTransition(name)` (drained by `SceneManager::OnUpdate` after the active scene updates).
+- Scene sits below Runtime, so it never calls `Application::Get()`: `SceneManager::OnRender`, `AudioSync` and the F9 scene tab read `Internal::GetSceneServices()` (`Scene/SceneServices.h`, engine-internal, main thread only): `Audio` and `Renderer`, which `Application::Initialize` sets once audio exists and `Destroy` clears after the layers detach, before audio is deleted. Null `Renderer` = headless (OnRender is a no-op); null `Audio` = no Application (a static-lifetime scene destroyed after it), and the audio calls are skipped.
 
 ## Scene rendering
 
@@ -155,6 +156,7 @@ Index of `##` headings (Grep the heading, then Read just that range):
 
 - Shape is baked into the body at creation (no separate 3D shape handles).
 - Mesh/ConvexHull shapes are cached per world by `Mesh::GetId()` — never by `Mesh*`, whose address a freed mesh can hand to a new one — and each body wraps the shared shape in its own `ScaledShape`.
+- Physics sits below Graphics, so Jolt never includes `Mesh.h`: it reads `RigidBodyParams3D::Mesh` through `Internal::MeshColliderSource` (`Physics/3D/MeshColliderSource.h`, engine-internal: id, a copy of the positions, the index span), which `Graphics/Mesh.cpp` sets at static initialisation; `BuildMeshShape` takes position and index spans.
 - Triangle meshes are Static/Kinematic only (Dynamic falls back to the hull) and one-sided; fast bodies against them need `ContinuousCollision` (Jolt `LinearCast`).
 - Camera picking:
 - `Scene::ScreenPointToRay(screenPos, viewportSize)` + `Ray::IntersectGroundPlane` (perspective cameras only).

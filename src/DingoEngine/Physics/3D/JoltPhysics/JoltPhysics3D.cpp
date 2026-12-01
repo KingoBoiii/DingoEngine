@@ -5,7 +5,7 @@
 #include "DingoEngine/Physics/3D/JoltPhysics/JoltPhysics3DData.h"
 
 #include "DingoEngine/Physics/3D/JoltPhysics/JoltCharacterController3D.h"
-#include "DingoEngine/Graphics/Mesh.h"
+#include "DingoEngine/Physics/3D/MeshColliderSource.h"
 
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -494,18 +494,15 @@ namespace Dingo
 		return shape;
 	}
 
-	static JPH::ShapeRefC BuildMeshShape(const Mesh& mesh, bool convex)
+	static JPH::ShapeRefC BuildMeshShape(std::span<const glm::vec3> vertices, std::span<const uint32_t> indices, bool convex)
 	{
-		const std::vector<MeshVertex>& vertices = mesh.GetVertices();
-		const std::vector<uint32_t>& indices = mesh.GetIndices();
-
 		JPH::ShapeSettings::ShapeResult result;
 		if (convex)
 		{
 			JPH::Array<JPH::Vec3> points;
 			points.reserve(vertices.size());
-			for (const MeshVertex& vertex : vertices)
-				points.push_back(ToJolt(vertex.Position));
+			for (const glm::vec3& position : vertices)
+				points.push_back(ToJolt(position));
 
 			result = JPH::ConvexHullShapeSettings(points).Create();
 		}
@@ -519,8 +516,8 @@ namespace Dingo
 
 			JPH::VertexList triangleVertices;
 			triangleVertices.reserve(vertices.size());
-			for (const MeshVertex& vertex : vertices)
-				triangleVertices.push_back(JPH::Float3(vertex.Position.x, vertex.Position.y, vertex.Position.z));
+			for (const glm::vec3& position : vertices)
+				triangleVertices.push_back(JPH::Float3(position.x, position.y, position.z));
 
 			// MeshShapeSettings reads every index while it sanitizes, before its own range check.
 			JPH::IndexedTriangleList triangles;
@@ -554,6 +551,10 @@ namespace Dingo
 			DE_CORE_ERROR("Physics3D: a Mesh or ConvexHull collider needs RigidBodyParams3D::Mesh");
 			return nullptr;
 		}
+		const Internal::MeshColliderSource* source = Internal::GetMeshColliderSource();
+		DE_CORE_ASSERT(source, "Physics3D: no mesh collider source is set");
+		if (!source)
+			return nullptr;
 
 		bool convex = params.Shape == ColliderShape3D::ConvexHull;
 		if (!convex && params.Type == BodyType3D::Dynamic)
@@ -564,18 +565,20 @@ namespace Dingo
 
 		auto& cache = convex ? data.ConvexHullShapeCache : data.MeshShapeCache;
 		JPH::ShapeRefC shape;
-		if (auto existing = cache.find(params.Mesh->GetId()); existing != cache.end())
+		const std::uint64_t meshId = source->GetId(*params.Mesh);
+		if (auto existing = cache.find(meshId); existing != cache.end())
 		{
 			shape = existing->second;
 		}
 		else
 		{
-			shape = BuildMeshShape(*params.Mesh, convex);
+			const std::vector<glm::vec3> positions = source->CopyPositions(*params.Mesh);
+			shape = BuildMeshShape(positions, source->GetIndices(*params.Mesh), convex);
 			if (!shape)
 				return nullptr;
 
 			std::erase_if(cache, [](const auto& entry) { return entry.second->GetRefCount() == 1; });
-			cache.emplace(params.Mesh->GetId(), shape);
+			cache.emplace(meshId, shape);
 		}
 
 		const JPH::Vec3 scale = ToJolt(params.MeshScale);
