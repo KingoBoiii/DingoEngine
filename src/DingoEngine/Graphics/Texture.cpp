@@ -2,7 +2,7 @@
 #include "DingoEngine/Core/FileReaders.h"
 #include "DingoEngine/Graphics/Texture.h"
 #include "DingoEngine/Graphics/GraphicsDevice.h"
-#include "DingoEngine/Asset/AssetPath.h"
+#include "DingoEngine/Core/AssetPath.h"
 #include "DingoEngine/Core/FileSystem.h"
 #include "DingoEngine/Core/PathText.h"
 

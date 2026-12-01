@@ -31,6 +31,14 @@ TOP_LAYER_FILES = {"EntryPoint.h"}
 ENGINE_INTERNAL = {
     "Graphics/Renderer3DAccess.h",
     "Events/PostedEvents.h",
+    "Core/PathText.h",
+    "Core/FileReaders.h",
+    "Core/IO.h",
+    "Core/CacheManager.h",
+    "Core/CrashHandler.h",
+    "Core/AssetPath.h",
+    "Core/FileWatch.h",
+    "Graphics/UnmanagedShaderWatch.h",
 }
 
 # Resolution order of a quoted include: the including file's directory, then premake's includedirs.

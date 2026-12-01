@@ -114,7 +114,7 @@ Read on demand from CLAUDE.md. Shaders, Renderer2D/3D, lighting, skinning and an
 - Point/spot lights with intensity/range ≤ 0 or non-finite values are ignored; directional lights only reject non-finite ones.
 - No tone mapping until v0.9: lights clip (K17) and pop at the budget edge (K16).
 - **Lit shader file** (v0.7): `src/DingoEngine/Graphics/Shaders/Renderer3D_Lit.glsl`, embedded into `DingoEngine.lib` by a premake rule running `scripts/embed.lua`; Release/Distribution always use that copy.
-- Debug/Debug-ASan load it from `DE_ENGINE_SHADER_DIR` (silently using the embedded copy if the file is missing) and hot-reload it via `Internal::WatchUnmanagedShader`, only while the AssetManager's opt-in `EnableHotReload` is on.
+- Debug/Debug-ASan load it from `DE_ENGINE_SHADER_DIR` (silently using the embedded copy if the file is missing) and hot-reload it via `Internal::WatchUnmanagedShader` (`Graphics/UnmanagedShaderWatch.h`, which registers a stamp-and-reload callback with the Core file-watch registry `Core/FileWatch.h`; `AssetManager::Update` polls the registry with its own hot-reload poll, and `ConsumeSettledStamp` there is the shared settle rule), only while the AssetManager's opt-in `EnableHotReload` is on.
 - **Pitfall**: an OLD Debug exe runs the CURRENT .glsl; hide the file to A/B old code.
 
 ## Lit materials

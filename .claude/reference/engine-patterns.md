@@ -239,7 +239,7 @@ Sections (Grep `## <name>`):
 ## Failure contracts
 
 - `Model::LoadFromFile`, `Font::Create` and (v0.6) `Texture::CreateFromFile` return `nullptr` on failure, so a wrong path fails loudly, not with a broken object.
-- Since v0.6.3 every raw file factory (those three, `Shader::Create`/`CreateFromFile`, `AudioEngine::LoadClip`) resolves a relative path through `Internal::ResolveRawAssetPath` (`src/DingoEngine/Asset/AssetPath.h`): under the asset root if the file exists there, else unchanged, i.e. cwd-relative.
+- Since v0.6.3 every raw file factory (those three, `Shader::Create`/`CreateFromFile`, `AudioEngine::LoadClip`) resolves a relative path through `Internal::ResolveRawAssetPath` (`src/DingoEngine/Core/AssetPath.h`, defined in Core over `VirtualFileSystem`): under the asset root if the file exists there, else unchanged, i.e. cwd-relative.
 - The `AssetManager` layers its own contract on top: failed loads stay registered with `State == Failed` and `Get*` returns nullptr.
 - Physics per-body calls are no-ops (getters return identity) on invalid/stale handles.
 

@@ -1,7 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Audio/MiniAudio/MiniAudioEngine.h"
 #include "DingoEngine/Core/PathText.h"
-#include "DingoEngine/Asset/AssetPath.h"
+#include "DingoEngine/Core/AssetPath.h"
 #include "DingoEngine/Audio/MiniAudio/MiniAudioVfs.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
 
