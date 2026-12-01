@@ -1,5 +1,5 @@
 #pragma once
-#include <DingoEngine/Core/Settings.h>
+#include <DingoEngine/Runtime/Settings.h>
 
 #include <string>
 

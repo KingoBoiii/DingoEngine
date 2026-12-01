@@ -4,7 +4,7 @@
 #include "ImGuiLayer.h"
 #include "ImGuiRenderer.h"
 
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Graphics/Renderer.h"

@@ -5,7 +5,6 @@ A file may include headers from its own layer or a lower one; siblings on one le
 include each other; another layer's private src/ headers are off limits unless listed below.
 Known violations live in scripts/layer-exceptions.txt, which may only shrink.
 """
-import fnmatch
 import os
 import re
 import sys
@@ -25,16 +24,8 @@ LEVELS = {
 }
 ROOT_LEVEL = 0
 
-# Step 1 moves these into Runtime/; delete this map then. Paths are relative to src/DingoEngine or include/DingoEngine.
-TOP_LAYER_BY_NAME = [
-    "Core/Application.*",
-    "Core/Settings.*",
-    "Core/EntryPoint.cpp",
-    "Core/Layers/EmptyLayer.*",
-    "UI/ImGui/ImGuiDebugPanels.cpp",
-    "UI/DebugPanels.h",
-    "EntryPoint.h",
-]
+# Root headers that sit in the top layer; paths are relative to include/DingoEngine.
+TOP_LAYER_FILES = {"EntryPoint.h"}
 
 # src/ headers that higher layers may include, relative to src/DingoEngine.
 ENGINE_INTERNAL = {
@@ -68,9 +59,8 @@ def classify(path):
         if path in ("src/depch.h", "src/depch.cpp"):
             return ROOT_LEVEL, "Core"
         return None
-    for pat in TOP_LAYER_BY_NAME:
-        if fnmatch.fnmatch(rel, pat):
-            return LEVELS["Runtime"], "Runtime"
+    if rel in TOP_LAYER_FILES:
+        return LEVELS["Runtime"], "Runtime"
     if "/" not in rel:
         return ROOT_LEVEL, "Core"
     folder = rel.split("/", 1)[0]

@@ -2,7 +2,7 @@
 #include "DingoEngine/Scene/SceneDebug.h"
 #include "DingoEngine/Core/PathText.h"
 
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 #include "DingoEngine/Graphics/AnimationClip.h"
 #include "DingoEngine/Graphics/Material.h"

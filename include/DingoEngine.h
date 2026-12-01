@@ -3,7 +3,7 @@
 #include "DingoEngine/Log.h"
 #include "DingoEngine/Version.h"
 
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Layer.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Core/CursorMode.h"
@@ -15,7 +15,7 @@
 #include "DingoEngine/Core/Profiler.h"
 #include "DingoEngine/Core/Ray.h"
 #include "DingoEngine/Core/SaveData.h"
-#include "DingoEngine/Core/Settings.h"
+#include "DingoEngine/Runtime/Settings.h"
 #include "DingoEngine/Core/UUID.h"
 
 #include "DingoEngine/Windowing/DisplayMode.h"

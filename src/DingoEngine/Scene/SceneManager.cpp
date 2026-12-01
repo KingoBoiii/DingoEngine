@@ -3,7 +3,7 @@
 #include "DingoEngine/Scene/Scene.h"
 #include "DingoEngine/Scene/SceneRenderer.h"
 
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 
 namespace Dingo
 {

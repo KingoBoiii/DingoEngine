@@ -1,7 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
 #include "DingoEngine/Graphics/SwapChain.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Timer.h"
 #include "DingoEngine/Core/Layer.h"
 #include "DingoEngine/Core/CacheManager.h"
@@ -11,14 +11,15 @@
 #include "DingoEngine/Core/CrashReportText.h"
 #include "DingoEngine/Core/StopSignals.h"
 #include "DingoEngine/Core/Platform.h"
+#include "DingoEngine/Core/SaveDirectory.h"
 #include "DingoEngine/Core/PathText.h"
 #include "DingoEngine/Core/LaunchFlags.h"
-#include "DingoEngine/Core/Layers/EmptyLayer.h"
+#include "DingoEngine/Runtime/Layers/EmptyLayer.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Core/KeyCodes.h"
 #include "DingoEngine/Core/Profiler.h"
-#include "DingoEngine/Core/Settings.h"
-#include "DingoEngine/UI/DebugPanels.h"
+#include "DingoEngine/Runtime/Settings.h"
+#include "DingoEngine/Runtime/DebugPanels.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 
@@ -136,6 +137,7 @@ namespace Dingo
 			m_Params.SaveDirectory = *directory;
 		if (m_Params.SaveDirectory.empty())
 			m_Params.SaveDirectory = Platform::GetUserDataDir(m_Params.Name) / "saves";
+		Internal::SetSaveDirectory(m_Params.SaveDirectory);
 
 		Internal::OpenLogFile(logDirectory);
 		Internal::CrashHandler::Install(Log::GetFilePath(), logDirectory, m_Params.Name);
@@ -206,6 +208,7 @@ namespace Dingo
 		// valid until teardown has finished.
 		Destroy();
 
+		Internal::SetSaveDirectory({});
 		s_Instance = nullptr;
 	}
 

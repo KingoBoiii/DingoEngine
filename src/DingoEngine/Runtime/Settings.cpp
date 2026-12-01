@@ -1,6 +1,6 @@
 #include "depch.h"
-#include "DingoEngine/Core/Settings.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Settings.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 

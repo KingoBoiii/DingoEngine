@@ -1,9 +1,11 @@
 # Layer-check baseline: includes that break the layer rules today (.claude/rules/engine-invariants.md).
 # One "file -> header" per line, repo-relative, sorted. Delete a line when the include is fixed; the check
 # fails on a line that no longer occurs. Lines tagged "# friend" are friend declarations the scan cannot see.
+include/DingoEngine/Core/Application.h -> include/DingoEngine/Runtime/Application.h # forwarding header (D4), removed in 2.0
+include/DingoEngine/Core/Settings.h -> include/DingoEngine/Runtime/Settings.h # forwarding header (D4), removed in 2.0
 include/DingoEngine/Graphics/Renderer2D.h -> include/DingoEngine/Scene/Scene.h # friend
-include/DingoEngine/Windowing/Window.h -> include/DingoEngine/Core/Application.h # friend
-include/DingoEngine/Windowing/Window.h -> include/DingoEngine/Core/Settings.h # friend
+include/DingoEngine/Windowing/Window.h -> include/DingoEngine/Runtime/Application.h # friend
+include/DingoEngine/Windowing/Window.h -> include/DingoEngine/Runtime/Settings.h # friend
 include/DingoEngine/Windowing/Window.h -> src/DingoEngine/ImGui/ImGuiLayer.h # friend
 src/DingoEngine/Asset/AssetManager.cpp -> src/DingoEngine/Core/CrashHandler.h
 src/DingoEngine/Asset/AssetManager.cpp -> src/DingoEngine/Core/FileReaders.h
@@ -17,24 +19,6 @@ src/DingoEngine/Asset/AssetTypes.cpp -> src/DingoEngine/Core/PathText.h
 src/DingoEngine/Asset/Pack/PackReader.h -> src/DingoEngine/Core/VfsArchive.h
 src/DingoEngine/Audio/MiniAudio/MiniAudioEngine.cpp -> src/DingoEngine/Asset/AssetPath.h
 src/DingoEngine/Audio/MiniAudio/MiniAudioEngine.cpp -> src/DingoEngine/Core/PathText.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/CacheManager.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/CrashHandler.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/CrashReportText.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/CrashReporter.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/InputBackend.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/LaunchFlags.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/LogLifecycle.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/PathText.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Core/StopSignals.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiGraphicsContext.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Graphics/RendererBackend.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/Graphics/SwapChain.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/ImGui/ImGuiLayer.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/UI/DingoUI/DingoUIContext.h
-src/DingoEngine/Core/Application.cpp -> src/DingoEngine/UI/DingoUI/DingoUILayer.h
-src/DingoEngine/Core/EntryPoint.cpp -> src/DingoEngine/Core/CrashReporter.h
-src/DingoEngine/Core/EntryPoint.cpp -> src/DingoEngine/Core/LogLifecycle.h
-src/DingoEngine/Core/SaveData.cpp -> include/DingoEngine/Core/Application.h
 src/DingoEngine/Graphics/Environment.cpp -> src/DingoEngine/Asset/AssetPath.h
 src/DingoEngine/Graphics/Environment.cpp -> src/DingoEngine/Core/FileReaders.h
 src/DingoEngine/Graphics/Environment.cpp -> src/DingoEngine/Core/PathText.h
@@ -46,7 +30,6 @@ src/DingoEngine/Graphics/FullscreenPass.cpp -> src/DingoEngine/Asset/UnmanagedSh
 src/DingoEngine/Graphics/Model.cpp -> src/DingoEngine/Asset/AssetPath.h
 src/DingoEngine/Graphics/Model.cpp -> src/DingoEngine/Core/FileReaders.h
 src/DingoEngine/Graphics/Model.cpp -> src/DingoEngine/Core/PathText.h
-src/DingoEngine/Graphics/NVRHI/NvrhiCommandList.cpp -> include/DingoEngine/Core/Application.h
 src/DingoEngine/Graphics/NVRHI/NvrhiShader.cpp -> src/DingoEngine/Core/CacheManager.h
 src/DingoEngine/Graphics/NVRHI/NvrhiShader.cpp -> src/DingoEngine/Core/FileReaders.h
 src/DingoEngine/Graphics/NVRHI/NvrhiShader.cpp -> src/DingoEngine/Core/PathText.h
@@ -54,7 +37,6 @@ src/DingoEngine/Graphics/NVRHI/NvrhiTexture.cpp -> src/DingoEngine/UI/DingoUI/Di
 src/DingoEngine/Graphics/ParticleRenderer.cpp -> src/DingoEngine/Asset/UnmanagedShaderWatch.h
 src/DingoEngine/Graphics/PbrShaders.cpp -> src/DingoEngine/Asset/UnmanagedShaderWatch.h
 src/DingoEngine/Graphics/Renderer.cpp -> src/DingoEngine/Core/CrashHandler.h
-src/DingoEngine/Graphics/Renderer2D.cpp -> include/DingoEngine/Core/Application.h
 src/DingoEngine/Graphics/Renderer3D.cpp -> src/DingoEngine/Asset/UnmanagedShaderWatch.h
 src/DingoEngine/Graphics/Shader.cpp -> src/DingoEngine/Asset/AssetPath.h
 src/DingoEngine/Graphics/ShaderIncludes.cpp -> src/DingoEngine/Asset/AssetPath.h
@@ -64,7 +46,7 @@ src/DingoEngine/Graphics/Texture.cpp -> src/DingoEngine/Asset/AssetPath.h
 src/DingoEngine/Graphics/Texture.cpp -> src/DingoEngine/Core/FileReaders.h
 src/DingoEngine/Graphics/Texture.cpp -> src/DingoEngine/Core/PathText.h
 src/DingoEngine/Graphics/VolumetricShaders.cpp -> src/DingoEngine/Asset/UnmanagedShaderWatch.h
-src/DingoEngine/ImGui/ImGuiLayer.cpp -> include/DingoEngine/Core/Application.h
+src/DingoEngine/ImGui/ImGuiLayer.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/ImGui/ImGuiLayer.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiCommandList.h
 src/DingoEngine/ImGui/ImGuiLayer.cpp -> src/DingoEngine/Graphics/NVRHI/Vulkan/VulkanGraphicsContext.h
 src/DingoEngine/ImGui/ImGuiLayer.cpp -> src/DingoEngine/Graphics/RendererBackend.h
@@ -75,14 +57,38 @@ src/DingoEngine/ImGui/ImGuiRenderer.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiS
 src/DingoEngine/ImGui/ImGuiRenderer.cpp -> src/DingoEngine/Graphics/SwapChain.h
 src/DingoEngine/Physics/3D/JoltPhysics/JoltPhysics3D.cpp -> include/DingoEngine/Graphics/Mesh.h
 src/DingoEngine/Physics/3D/JoltPhysics/JoltPhysics3DData.h -> src/DingoEngine/Core/CrashHandler.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/CacheManager.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/CrashHandler.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/CrashReportText.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/CrashReporter.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/InputBackend.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/LaunchFlags.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/LogLifecycle.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/PathText.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/SaveDirectory.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Core/StopSignals.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Graphics/NVRHI/NvrhiGraphicsContext.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Graphics/RendererBackend.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/Graphics/SwapChain.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/ImGui/ImGuiLayer.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/UI/DingoUI/DingoUIContext.h
+src/DingoEngine/Runtime/Application.cpp -> src/DingoEngine/UI/DingoUI/DingoUILayer.h
+src/DingoEngine/Runtime/EntryPoint.cpp -> src/DingoEngine/Core/CrashReporter.h
+src/DingoEngine/Runtime/EntryPoint.cpp -> src/DingoEngine/Core/LogLifecycle.h
+src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/Core/LaunchFlags.h
+src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/Core/PathText.h
+src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/Graphics/ParticleRenderer.h
+src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/Scene/AnimationDebug.h
+src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/Scene/SceneDebug.h
+src/DingoEngine/Runtime/ImGuiDebugPanels.cpp -> src/DingoEngine/UI/DingoUI/DingoUIDebug.h
 src/DingoEngine/Scene/AnimationDebug.cpp -> src/DingoEngine/Core/PathText.h
 src/DingoEngine/Scene/Scene.cpp -> src/DingoEngine/Graphics/PbrShaders.h
 src/DingoEngine/Scene/SceneData.h -> src/DingoEngine/Graphics/SkinnedVisibility.h
-src/DingoEngine/Scene/SceneDebug.cpp -> include/DingoEngine/Core/Application.h
+src/DingoEngine/Scene/SceneDebug.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/Scene/SceneDebug.cpp -> src/DingoEngine/Core/PathText.h
-src/DingoEngine/Scene/SceneManager.cpp -> include/DingoEngine/Core/Application.h
+src/DingoEngine/Scene/SceneManager.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/Scene/Systems/AnimationSystem.cpp -> src/DingoEngine/Graphics/SkinnedVisibility.h
-src/DingoEngine/Scene/Systems/AudioSync.cpp -> include/DingoEngine/Core/Application.h
+src/DingoEngine/Scene/Systems/AudioSync.cpp -> include/DingoEngine/Runtime/Application.h
 src/DingoEngine/Scene/Systems/LightSystem.cpp -> src/DingoEngine/Graphics/LightMath.h
 src/DingoEngine/UI/DingoUI/DingoUIBatcher.cpp -> src/DingoEngine/Asset/UnmanagedShaderWatch.h
 src/DingoEngine/UI/DingoUI/DingoUIBatcher.cpp -> src/DingoEngine/Graphics/EngineShaders.h
@@ -94,13 +100,6 @@ src/DingoEngine/UI/DingoUI/DingoUIContext.cpp -> src/DingoEngine/Graphics/TextLa
 src/DingoEngine/UI/DingoUI/DingoUIDrawList.cpp -> src/DingoEngine/Graphics/MSDFData.h
 src/DingoEngine/UI/DingoUI/DingoUIDrawList.cpp -> src/DingoEngine/Graphics/TextLayout.h
 src/DingoEngine/UI/DingoUI/DingoUINav.cpp -> src/DingoEngine/Core/InputBackend.h
-src/DingoEngine/UI/ImGui/ImGuiDebugPanels.cpp -> src/DingoEngine/Core/LaunchFlags.h
-src/DingoEngine/UI/ImGui/ImGuiDebugPanels.cpp -> src/DingoEngine/Core/PathText.h
-src/DingoEngine/UI/ImGui/ImGuiDebugPanels.cpp -> src/DingoEngine/Graphics/ParticleRenderer.h
-src/DingoEngine/UI/ImGui/ImGuiDebugPanels.cpp -> src/DingoEngine/Scene/AnimationDebug.h
-src/DingoEngine/UI/ImGui/ImGuiDebugPanels.cpp -> src/DingoEngine/Scene/SceneDebug.h
-src/DingoEngine/UI/ImGui/ImGuiDebugPanels.cpp -> src/DingoEngine/UI/DingoUI/DingoUIDebug.h
 src/DingoEngine/Windowing/Window.cpp -> include/DingoEngine/Graphics/GraphicsContext.h
 src/DingoEngine/Windowing/Window.cpp -> include/DingoEngine/Graphics/Renderer.h
 src/DingoEngine/Windowing/Window.cpp -> src/DingoEngine/Graphics/RendererBackend.h
-src/DingoEngine/Core/Timer.cpp -> src/DingoEngine/Graphics/Fake.h

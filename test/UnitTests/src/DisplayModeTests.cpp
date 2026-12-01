@@ -1,6 +1,6 @@
 #include <doctest/doctest.h>
 
-#include <DingoEngine/Core/Settings.h>
+#include <DingoEngine/Runtime/Settings.h>
 #include <DingoEngine/Windowing/DisplayMode.h>
 
 using namespace Dingo;

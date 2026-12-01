@@ -4,7 +4,7 @@
 #include "DingoEngine/Scene/Components.h"
 #include "DingoEngine/Scene/Systems/HierarchySystem.h"
 #include "DingoEngine/Scene/Systems/RuntimeComponents.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 
 namespace Dingo

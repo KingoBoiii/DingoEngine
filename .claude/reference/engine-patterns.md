@@ -12,7 +12,7 @@ Sections (Grep `## <name>`):
 
 ## Entry point and layers
 
-- implement `CreateApplication(args)` returning `new MyApp(params)`; `EntryPoint.h` owns `main()` and calls `Internal::Main` (`src/DingoEngine/Core/EntryPoint.cpp`), which calls `Initialize()` (public, idempotent), `Run()` and `delete`, and loops for `RequestRestart` (the constructor applies the pending API).
+- implement `CreateApplication(args)` returning `new MyApp(params)`; `EntryPoint.h` owns `main()` and calls `Internal::Main` (`src/DingoEngine/Runtime/EntryPoint.cpp`), which calls `Initialize()` (public, idempotent), `Run()` and `delete`, and loops for `RequestRestart` (the constructor applies the pending API).
 - `Destroy()` is private (v1.0 P9, A101).
 - override `OnAttach/OnDetach/OnUpdate(dt)/OnImGuiRender` (UI only if ImGui enabled).
 
@@ -124,7 +124,7 @@ Sections (Grep `## <name>`):
 - Numbers outside `float`/`int` read as the fallback (#192); slot names reject Windows device names (`CON`, `COM1`…) on every platform (#194).
 - Non-const `operator[]`/`Push`/`At` never corrupt the tree (a wrong type becomes the right one, logged); `nullptr` is Null and other pointers are deleted constructors.
 - `SaveSlots` keeps `<slot>.json` in `Application::GetSaveDirectory()` (`ApplicationParams::SaveDirectory`, `--save-dir=`, default `GetUserDataDir(Name)/saves`).
-- `Settings` (`Core/Settings.h`: `Display`, `Audio`, `Input`, `Game`) is `Capture`/`Apply` (only what differs)/`Save`/`Load` (the slot over `Capture()`), and `ApplicationParams::SettingsSlot` opens the window in the slot's display settings and sets its master volume and deadzone at start (bus volumes wait for the game's `Apply`).
+- `Settings` (`Runtime/Settings.h`: `Display`, `Audio`, `Input`, `Game`) is `Capture`/`Apply` (only what differs)/`Save`/`Load` (the slot over `Capture()`), and `ApplicationParams::SettingsSlot` opens the window in the slot's display settings and sets its master volume and deadzone at start (bus volumes wait for the game's `Apply`).
 - No scene serialization.
 
 ## Window modes
@@ -172,7 +172,7 @@ Sections (Grep `## <name>`):
 - A shader compile error during reload keeps the old program (no assert).
 - `AssetManager::Reload` uses the same in-place path for textures/shaders/models (fonts and audio are recreated, invalidating pointers); `Unload` always frees the object, so it invalidates pointers games cache — that's why the debug panel offers Reload but no Unload.
 - The manager OWNS what it loads — never `Destroy()`/`delete` a managed asset; raw factories remain for unmanaged resources.
-- The F6 tab is built from `Internal::AssetSummarySection`/`AssetRegistrySection` (`src/DingoEngine/UI/DebugPanels.h`; every debug section and window is engine-internal since v1.0 P9, A113).
+- The F6 tab is built from `Internal::AssetSummarySection`/`AssetRegistrySection` (`src/DingoEngine/Runtime/DebugPanels.h`; every debug section and window is engine-internal since v1.0 P9, A113).
 - See docs/asset-pipeline.md.
 
 ## Asset packages
