@@ -7,6 +7,9 @@ inputs:
   msbuild:
     description: Put MSBuild on PATH
     default: 'false'
+  vulkan-version:
+    description: LunarG Vulkan SDK version; pinned so a cached run needs no lookup
+    default: '1.4.363.1'
   premake-version:
     default: '5.0.0-beta8'
 
@@ -19,26 +22,18 @@ runs:
     with:
       msbuild-architecture: x64
 
-  - name: Get Vulkan SDK version
-    id: vulkan
-    shell: pwsh
-    run: |
-      $version = "$(curl.exe -sSfL --retry 3 --retry-all-errors https://vulkan.lunarg.com/sdk/latest/windows.txt)".Trim()
-      if ($version -notmatch '^\d+(\.\d+)+$') { echo "::error::Vulkan SDK version lookup failed: got '$version'"; exit 1 }
-      echo "version=$version" >> $env:GITHUB_OUTPUT
-
   - name: Cache Vulkan SDK
     id: cache-vulkan
     uses: actions/cache@v4
     with:
-      path: C:\VulkanSDK\${{ steps.vulkan.outputs.version }}
-      key: vulkan-sdk-windows-${{ steps.vulkan.outputs.version }}-debug
+      path: C:\VulkanSDK\${{ inputs.vulkan-version }}
+      key: vulkan-sdk-windows-${{ inputs.vulkan-version }}-debug
 
   - name: Install Vulkan SDK
     if: steps.cache-vulkan.outputs.cache-hit != 'true'
     shell: pwsh
     run: |
-      $version = "${{ steps.vulkan.outputs.version }}"
+      $version = "${{ inputs.vulkan-version }}"
       $installer = "vulkansdk-windows-X64-$version.exe"
       curl.exe -sSfL --retry 3 --retry-all-errors -o "$installer" "https://sdk.lunarg.com/sdk/download/$version/windows/$installer"
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -47,9 +42,17 @@ runs:
 
   - name: Set Vulkan SDK environment
     shell: pwsh
-    run: echo "VULKAN_SDK=C:\VulkanSDK\${{ steps.vulkan.outputs.version }}" >> $env:GITHUB_ENV
+    run: echo "VULKAN_SDK=C:\VulkanSDK\${{ inputs.vulkan-version }}" >> $env:GITHUB_ENV
+
+  - name: Cache premake
+    id: cache-premake
+    uses: actions/cache@v4
+    with:
+      path: ${{ runner.temp }}/premake
+      key: premake-${{ inputs.premake-version }}-windows
 
   - name: Install premake
+    if: steps.cache-premake.outputs.cache-hit != 'true'
     shell: pwsh
     run: |
       $dir = Join-Path $env:RUNNER_TEMP premake
@@ -58,4 +61,7 @@ runs:
       curl.exe -sSfL --retry 3 --retry-all-errors -o "$zip" "https://github.com/premake/premake-core/releases/download/v${{ inputs.premake-version }}/premake-${{ inputs.premake-version }}-windows.zip"
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       Expand-Archive -Path $zip -DestinationPath $dir -Force
-      echo $dir >> $env:GITHUB_PATH
+
+  - name: Put premake on PATH
+    shell: pwsh
+    run: echo (Join-Path $env:RUNNER_TEMP premake) >> $env:GITHUB_PATH

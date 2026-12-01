@@ -9,6 +9,9 @@ inputs:
   runtime:
     description: Install the headless runtime for scripts/ci/linux-smoke-test.sh
     default: 'false'
+  vulkan-version:
+    description: LunarG Vulkan SDK version; pinned so a cached run needs no lookup
+    default: '1.4.363.1'
   premake-version:
     default: '5.0.0-beta8'
   assimp-version:
@@ -37,26 +40,18 @@ runs:
         python3 -c "import Xlib"
       fi
 
-  - name: Get Vulkan SDK version
-    id: vulkan
-    shell: bash
-    run: |
-      version=$(curl -sSfL --retry 3 --retry-all-errors https://vulkan.lunarg.com/sdk/latest/linux.txt | tr -d '[:space:]')
-      [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Vulkan SDK version lookup failed: got '$version'"; exit 1; }
-      echo "version=$version" >> "$GITHUB_OUTPUT"
-
   - name: Cache Vulkan SDK
     id: cache-vulkan
     uses: actions/cache@v4
     with:
-      path: ~/vulkansdk/${{ steps.vulkan.outputs.version }}
-      key: vulkan-sdk-linux-${{ steps.vulkan.outputs.version }}
+      path: ~/vulkansdk/${{ inputs.vulkan-version }}
+      key: vulkan-sdk-linux-${{ inputs.vulkan-version }}
 
   - name: Install Vulkan SDK
     if: steps.cache-vulkan.outputs.cache-hit != 'true'
     shell: bash
     run: |
-      version=${{ steps.vulkan.outputs.version }}
+      version=${{ inputs.vulkan-version }}
       mkdir -p ~/vulkansdk
       archive=$RUNNER_TEMP/vulkansdk.tar.xz
       curl -sSfL --retry 3 --retry-all-errors -o "$archive" "https://sdk.lunarg.com/sdk/download/$version/linux/vulkansdk-linux-x86_64-$version.tar.xz"
@@ -66,7 +61,7 @@ runs:
   - name: Set Vulkan SDK environment
     shell: bash
     run: |
-      sdk=~/vulkansdk/${{ steps.vulkan.outputs.version }}/x86_64
+      sdk=~/vulkansdk/${{ inputs.vulkan-version }}/x86_64
       echo "VULKAN_SDK=$sdk" >> "$GITHUB_ENV"
       echo "VK_ADD_LAYER_PATH=$sdk/share/vulkan/explicit_layer.d" >> "$GITHUB_ENV"
       echo "LD_LIBRARY_PATH=$sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
@@ -90,7 +85,15 @@ runs:
       mkdir -p vendor/assimp/lib/linux-x86_64
       cp "$src/build/lib/libassimp.a" vendor/assimp/lib/linux-x86_64/
 
+  - name: Cache premake
+    id: cache-premake
+    uses: actions/cache@v4
+    with:
+      path: ${{ runner.temp }}/premake
+      key: premake-${{ inputs.premake-version }}-linux
+
   - name: Install premake
+    if: steps.cache-premake.outputs.cache-hit != 'true'
     shell: bash
     run: |
       dir=$RUNNER_TEMP/premake
@@ -99,7 +102,10 @@ runs:
       curl -sSfL --retry 3 --retry-all-errors -o "$archive" "https://github.com/premake/premake-core/releases/download/v${{ inputs.premake-version }}/premake-${{ inputs.premake-version }}-linux.tar.gz"
       tar -xzf "$archive" -C "$dir"
       chmod +x "$dir/premake5"
-      echo "$dir" >> "$GITHUB_PATH"
+
+  - name: Put premake on PATH
+    shell: bash
+    run: echo "$RUNNER_TEMP/premake" >> "$GITHUB_PATH"
 
   - name: Use llvmpipe
     if: inputs.runtime == 'true'
