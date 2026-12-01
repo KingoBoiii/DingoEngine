@@ -150,8 +150,10 @@ namespace Dingo
 		{
 			const nvrhi::TextureDesc& desc = source->getDesc();
 			const uint32_t arraySlice = view.Volume ? 0 : layer;
+			// NVRHI reports Common for a texture no submitted list has touched; on Vulkan that is an
+			// undefined layout, which no barrier may target.
 			nvrhi::ResourceStates state = list->getTextureSubresourceState(source, arraySlice, mip);
-			if (state == nvrhi::ResourceStates::Unknown)
+			if (state == nvrhi::ResourceStates::Unknown || state == nvrhi::ResourceStates::Common)
 				state = desc.initialState;
 
 			nvrhi::TextureSlice slice = nvrhi::TextureSlice()
