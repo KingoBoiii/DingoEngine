@@ -1,10 +1,10 @@
-**Status**: proposed (owner wants the layering, 2026-12-01; no step started)
+**Status**: proposed (owner wants the layering, 2026-12-01; Fable review folded in 2026-12-01; no step started)
 
 # Engine layering: folders as layers, in one project
 
 ## Context
 
-The owner wants the engine to keep a clear architecture: each layer knows only the layers below it. The engine stays **one project and one library** (`DingoEngine`); the layers are its folders. The folders already read as layers, but some files sit in the wrong folder and some includes point the wrong way.
+The owner wants the engine to keep a clear architecture: each layer knows only the layers below it. The engine stays **one project and one library** (`DingoEngine`); the layers are its folders. The folders already read as layers, but some files sit in the wrong folder and some includes and calls point the wrong way.
 
 **Decisions (owner, 2026-12-01):**
 - One project. No separate static libraries, no separate repositories.
@@ -13,12 +13,14 @@ The owner wants the engine to keep a clear architecture: each layer knows only t
 
 **Decisions to confirm:**
 - D1 The top-layer folder is named `Runtime/`.
-- D2 `Core/Input.*` calls GLFW directly (17 calls): move to `Windowing/`, or keep in Core.
+- D2 `Core/Input.*` calls GLFW directly (17 calls; the only Core file that does): move to `Windowing/`, or keep in Core.
 - D3 `Core/PerspectiveCamera.h` and `Core/Ray.h`: keep in Core as math, or move to `Graphics/`.
-- D4 Moved public headers leave a one-line forwarding header at the old path (`DingoEngine/Core/Application.h` includes `DingoEngine/Runtime/Application.h`), so games keep compiling. The forwarding headers are removed in 2.0 (SemVer: a removed include path is a breaking change).
-- D5 The layer check (step 3) is a Python 3 script; engine-internal headers are named in its config, not renamed.
-- D6 Event types get an open id (one per class, no central list) next to the existing `EventType` enum, which stays for the built-in window and input events until 2.0.
-- D7 Events raised by layers are queued and delivered at fixed points in the frame (recommended), not sent immediately. Window and input events stay immediate, as today.
+- D4 Moved public headers leave a one-line forwarding header at the old path (`DingoEngine/Core/Application.h` includes `DingoEngine/Runtime/Application.h`), so games keep compiling. Removed in 2.0 (SemVer: a removed include path is a breaking change). Forwarding headers need no `///` line: include-only headers such as `Events/KeyEvents.h` already pass Doxygen without one.
+- D5 The layer check (step 3) is a Python 3 script; engine-internal headers are named in its config, not renamed. It must resolve the 108 bare `#include "X.h"` lines as well as `DingoEngine/...` ones.
+- D6 Event types get an open id (one per class, no central list) next to the existing `EventType` enum, which stays for the built-in window and input events until 2.0. The id is the address of a **non-const** `inline static` tag, or a `constexpr` hash of the qualified class name with a collision check in the doctest. Not a const tag: `DingoEngine.vcxproj:176,212` enable COMDAT folding, which can merge identical read-only data and give two event classes one id.
+- D7 Events raised by layers are queued and delivered at fixed points in the frame, not sent immediately. Window and input events stay immediate, as today.
+- D8 How Scene reaches `AudioEngine` and `SceneRenderer` once `Application` is above it (link 8): handed in when the scene or `SceneManager` is created, or an accessor in the layer that owns them.
+- D9 Order of the first steps. The review recommends running the layer check (step 3) first, so it measures the baseline (the hand count missed link 8) and steps 1 and 2 prove themselves by shrinking the exceptions list. The owner chose Core first; the check can still come first if the owner prefers. If it does, the four top-layer files map to level 7 by name until step 1 moves them.
 
 ## The layers
 
@@ -35,11 +37,13 @@ A file may include headers only from its own layer or a lower one. Siblings on o
 | 6 | `ImGui/` |
 | 7 | `Runtime/` (new, step 1), plus `EntryPoint.h` |
 
+The review confirmed the order: Asset → Audio (`Asset/AssetManager.cpp:21`), UI → Scene and ImGui → UI all point down.
+
 Inside a layer, headers come in three tiers: **public** (`include/DingoEngine/<Layer>/`, any higher layer and games), **engine-internal** (a short named list of `src/` headers higher layers may use; `Graphics/Renderer3DAccess.h` is the model), and **private** (the rest of `src/<Layer>/`, only that layer).
 
 ## Where the engine stands (counted 2026-12-01)
 
-Wrong-way links:
+Wrong-way links (paths under `src/DingoEngine/`):
 1. Top-layer files live in `Core/` and include every layer: `Application.h/.cpp`, `Settings.h/.cpp`, `Layers/EmptyLayer.*`, `EntryPoint.cpp`.
 2. Core → Application: `Core/SaveData.cpp:696-697` calls `Application::Get().GetSaveDirectory()`.
 3. Graphics → Asset: 13 Graphics files include `Asset/AssetPath.h` or `Asset/UnmanagedShaderWatch.h`.
@@ -47,21 +51,26 @@ Wrong-way links:
 5. Graphics → UI: `Graphics/NVRHI/NvrhiTexture.cpp` → `UI/DingoUI/DingoUITextureHook.h`.
 6. Windowing → Graphics: `Windowing/Window.cpp` → `Renderer.h`, `GraphicsContext.h`, `RendererBackend.h`.
 7. Physics → Graphics: `Physics/3D/JoltPhysics/JoltPhysics3D.cpp` → `Graphics/Mesh.h`.
+8. Lower layers → Application (found by the review): `Application::Get()` is called from `Scene/SceneManager.cpp:89-90`, `Scene/Systems/AudioSync.cpp:46,104,139,149`, `Scene/SceneDebug.cpp:1119`, `ImGui/ImGuiLayer.cpp:44` and `UI/ImGui/ImGuiDebugPanels.cpp` (16 calls). `Graphics/Renderer2D.cpp:9` and `Graphics/NVRHI/NvrhiCommandList.cpp:12` include `Core/Application.h` without using it.
 
 52 cross-layer includes of another layer's private `src/` headers: UI 14, ImGui 7, Asset 7, Graphics 7, Application 7, Scene 5, Audio 2, Physics 1, Windowing 1. Most-shared: `Core/PathText.h`, `Core/CrashHandler.h`, `Core/FileReaders.h`.
 
+The include check cannot see `friend` declarations across layers (`include/DingoEngine/Windowing/Window.h:218`, `include/DingoEngine/Graphics/Renderer2D.h:215`); they are listed in the exceptions file by hand.
+
 ## Step 1: clean the Core folder (one session)
 
-Fixes links 1 and 2. No premake change: the project already globs `src/**` and `include/**`.
+Fixes links 1, 2 and part of 8. No premake change: the project already globs `src/**` and `include/**`.
 
 1. Move to `Runtime/`:
    - `include/DingoEngine/Core/Application.h`, `Settings.h` → `include/DingoEngine/Runtime/`
    - `src/DingoEngine/Core/Application.cpp`, `Settings.cpp`, `EntryPoint.cpp`, `Layers/EmptyLayer.h/.cpp` → `src/DingoEngine/Runtime/`
-2. Forwarding headers at the old public paths (D4), each with its `///` line so Doxygen stays clean.
-3. Update every include of the moved headers in `src/`, `include/`, `test/`, `examples/`, `tools/` to the new path (mechanical sweep).
-4. Link 2: an `Internal` setter in Core (e.g. `Internal::SetSaveDirectory(path)`) that `Application` calls at start-up; SaveData keeps its current fallback when nothing was set.
-5. D2 and D3 moves, if the owner chooses them, the same way (move, forwarding header, include sweep).
-6. Docs: `docs/*.md` pages that name `Core/Application.h` or `Core/Settings.h`, `.claude/reference/engine-patterns.md`, `.claude/reference/project-history.md` (source tree).
+   - `UI/ImGui/ImGuiDebugPanels.cpp` and `UI/DebugPanels.h`: they are Application's debug panels (16 `Application::Get()` calls), so they belong to Runtime.
+2. Forwarding headers at the old public paths (D4).
+3. Update every include of the moved headers in `src/`, `include/`, `test/`, `examples/`, `tools/` to the new path (mechanical sweep). Delete the unused includes in `Graphics/Renderer2D.cpp:9` and `Graphics/NVRHI/NvrhiCommandList.cpp:12`.
+4. Link 2: an `Internal` setter in Core (e.g. `Internal::SetSaveDirectory(path)`) that `Application` calls at start-up and clears on shutdown (`Core/Application.cpp:209`), or a restart keeps a stale directory. SaveData keeps its current fallback when nothing was set.
+5. The rest of link 8 waits for D8: `SceneManager`, `AudioSync`, `SceneDebug` and `ImGuiLayer` stay on the exceptions list until then.
+6. D2 and D3 moves, if the owner chooses them, the same way (move, forwarding header, include sweep).
+7. Docs: `docs/*.md` pages that name `Core/Application.h` or `Core/Settings.h`, `.claude/reference/engine-patterns.md`, `.claude/reference/project-history.md` (source tree).
 
 **Verify:** full Linux Debug build (a public header moved, so every project builds), `doxygen docs/Doxyfile` with an empty `warnings.txt`, the save-data test case and unit tests. The owner builds the solution with MSBuild on Windows (regenerate with premake first, since files moved) and runs one backend.
 
@@ -71,31 +80,43 @@ Fixes links 1 and 2. No premake change: the project already globs `src/**` and `
 
 **Rule.** Core owns the machinery (`Event`, `EventDispatcher`, `Handled`, delivery). Each event type lives in the layer that raises it, e.g. `include/DingoEngine/Scene/Events/SceneLoadedEvent.h`, `include/DingoEngine/Asset/Events/AssetReloadedEvent.h`. Only things several layers or the game care about become events (scene loaded, asset hot-reloaded, settings changed, device lost); one-system hooks stay where they are (script `OnConstraintBroken`, `GetSensorOverlaps`).
 
-**Steps:**
-1. D6: an open per-class event id (e.g. the address of a static tag in each class, set up by a `DE_EVENT_CLASS_ID`-style macro; the engine is one binary, so it is unique). `EventDispatcher::Dispatch` compares ids. The built-in events get ids through `DE_EVENT_CLASS_TYPE`, so existing layers and games keep working unchanged.
-2. A delivery path in Core that any layer can post to without knowing `Application`: `Internal::PostEvent(...)` into a queue, drained by `Application` through the same `OnEvent` path. `Application` drains it at fixed points: after `Scene::OnUpdate` and at the start of the next frame (D7).
-3. No event types are added in this step; the first ones arrive with the feature that needs them.
-4. Docs: the events page in `docs/` (how a layer adds an event type, when to use one), `.claude/reference/engine-patterns.md` "Events".
+**Design (after review):**
+- **Ids:** D6. `EventType` gains a `Custom` value, returned by layer-owned events so the pure virtual `GetEventType()` (`include/DingoEngine/Events/Event.h:62`) stays satisfied; `EventDispatcher::Dispatch` compares the open id. `EventCategory` stays closed.
+- **Posting:** `Internal::PostEvent(std::unique_ptr<Event>)` into a mutex-guarded queue, so asset workers, Jolt jobs and the render thread can post. Drained by swapping the queue out under the lock, like `Core/Application.cpp:674`. Payloads hold values or never-reused ids, never pointers; the comment at `include/DingoEngine/Events/Event.h:51` is reworded to say so.
+- **Delivery:** posted events are notifications, so every layer receives them and `Handled` does not stop them (window and input events keep the top-down walk with `Handled`). Engine subsystems that are not layers listen through `Internal::Subscribe<T>` in Core.
+- **Drain points:** scenes update inside a layer's `OnUpdate` (`Core/Application.cpp:577-581`), so Application cannot drain "after `Scene::OnUpdate`". Drain after `AssetManager::Update` (`:571`) and after the layer loop (`:581`), both while the render thread is parked; never before `BeginFrame` (`:551`). Also drain in `RunHeadless` (`:450`) and on the paused path (`:536`). Clear the queue before layers detach.
+- **Timing is public behaviour:** `docs/versioning.md:20` freezes event timing through 1.x, so the drain points are documented and fixed once shipped.
 
-**Verify:** a doctest case in `test/UnitTests` (ids are unique per class, `Dispatch` matches only its type, a posted event is delivered once and in order). Full Linux build (public header), Doxygen clean. SemVer: additions only, so a minor release.
+**Steps:**
+1. Open ids and `EventType::Custom` (D6).
+2. The queue, `PostEvent`, `Subscribe<T>` and the drain points above.
+3. No event types are added in this step; the first ones arrive with the feature that needs them.
+4. Docs: the events page in `docs/` (how a layer adds an event type, when to use one, when it is delivered), `.claude/reference/engine-patterns.md` "Events".
+
+**Verify:** a doctest case in `test/UnitTests` (ids are unique per class with no collisions, `Dispatch` matches only its type, a posted event is delivered once, in order, to every layer, and from another thread). Full Linux build (public header), Doxygen clean. SemVer: additions only, so a minor release.
 
 ## Step 3: the layer check (about 1 hour)
 
-1. `scripts/check-layers.py`: maps every engine file to a level by its folder, reads each `#include "DingoEngine/..."`, and reports an include from a higher level or a sibling, and an include of another layer's private header.
-2. `scripts/layer-exceptions.txt`: today's violations, one `file -> header` per line. The check fails on a violation not listed and on a listed line that no longer occurs, so the list only shrinks.
+1. `scripts/check-layers.py`: maps every engine file to a level by its folder, reads each `#include` (both `DingoEngine/...` and bare `"X.h"`, D5), and reports an include from a higher level or a sibling, and an include of another layer's private header.
+2. `scripts/layer-exceptions.txt`: today's violations, one `file -> header` per line, plus the `friend` declarations by hand. The check fails on a violation not listed and on a listed line that no longer occurs, so the list only shrinks.
 3. `lint.yml`: run it on every PR (text scan, no build).
 4. `.claude/rules/engine-invariants.md`: the layer table and the three tiers.
 5. Verify: passes on master; a test include of `Graphics/Renderer.h` from a Core file fails it.
 
 ## Step 4: move the shared helpers down
 
-`Asset/AssetPath.h` and `Asset/UnmanagedShaderWatch.h` move to `Core/` (fixes links 3 and 4). Decide per Core header used across the engine (`PathText.h`, `CrashHandler.h`, `FileReaders.h`, `IO.h`, `CacheManager.h`) whether it goes on Core's engine-internal list. Delete the matching exception lines.
+Fixes links 3 and 4. Moving the headers alone is not enough: the definitions stay in `Asset/AssetManager.cpp:49,919,932`, and `Asset/UnmanagedShaderWatch.h:5` names Graphics' `Shader`.
+- Move `ResolveRawAssetPath`'s definition (and `AssetPath.h`) into Core.
+- Replace the shader watch with a Core file-watch callback registry that Graphics registers its shaders with.
+- Decide per Core header used across the engine (`PathText.h`, `CrashHandler.h`, `FileReaders.h`, `IO.h`, `CacheManager.h`) whether it goes on Core's engine-internal list.
+- Delete the matching exception lines.
 
 ## Step 5: invert the remaining upward links
 
 - Graphics → UI: UI registers the texture hook as a callback with Graphics.
 - Windowing → Graphics: the window reports resize and VSync through a callback the renderer registers.
 - Physics → Graphics: Jolt mesh shapes take vertex and index spans instead of `Mesh`.
+- Lower layers → Application (rest of link 8): as decided in D8.
 
 ## Step 6: sort the remaining private includes
 
