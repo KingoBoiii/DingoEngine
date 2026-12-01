@@ -9,7 +9,6 @@
 #include "NvrhiShader.h"
 #include "NvrhiTexture.h"
 
-#include "DingoEngine/Core/Application.h"
 
 #include <nvrhi/utils.h>
 

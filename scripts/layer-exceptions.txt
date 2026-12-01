@@ -1,0 +1,6 @@
+# Layer-check baseline: includes that break the layer rules today (.claude/rules/engine-invariants.md).
+# One "file -> header" per line, repo-relative, sorted. Delete a line when the include is fixed; the check
+# fails on a line that no longer occurs.
+include/DingoEngine/Core/Application.h -> include/DingoEngine/Runtime/Application.h # forwarding header (D4), removed in 2.0
+include/DingoEngine/Core/Settings.h -> include/DingoEngine/Runtime/Settings.h # forwarding header (D4), removed in 2.0
+

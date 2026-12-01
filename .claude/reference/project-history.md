@@ -16,8 +16,9 @@ Index (Grep the heading, Read to the next one).
 
 ```
 include/DingoEngine/       Public API headers (Core, Graphics, Events, Windowing,
-                           Physics/2D, Physics/3D, Scene, UI, Audio, Asset)
+                           Physics/2D, Physics/3D, Scene, UI, Audio, Asset, Runtime)
 src/DingoEngine/           Implementations, incl. backend-only code:
+  Runtime/                 the top layer: Application, Settings, EntryPoint, EmptyLayer, the debug panels
   Graphics/NVRHI/          NVRHI wrappers (Vulkan/, DirectX11/, DirectX12/)
   Graphics/Shaders/        engine GLSL (Renderer3D_Lit.glsl, DingoUI.glsl), embedded into the lib
   UI/DingoUI/              DingoUI internals (context, layout, nav, tweens, batcher, world roots, debug)

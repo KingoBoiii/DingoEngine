@@ -27,8 +27,9 @@ namespace Dingo
 		/// Called once per frame with the seconds since the previous frame. Not called while the
 		/// app is paused in the background (see ApplicationParams::UpdateInBackground).
 		virtual void OnUpdate(float deltaTime) {}
-		/// Receives window, key, mouse and gamepad events. Set e.Handled to stop the event from
-		/// reaching the layers below; EventDispatcher routes by type.
+		/// Receives window, key, mouse and gamepad events, and the events handed to PostEvent. Set
+		/// e.Handled to stop a window or input event from reaching the layers below (posted events
+		/// reach every layer); EventDispatcher routes by type.
 		virtual void OnEvent(Event& e) {}
 		/// Draw immediate-mode UI (DingoEngine/UI/UI.h) here. EnableImGui must be enabled for this
 		/// to be called.

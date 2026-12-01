@@ -6,8 +6,6 @@
 #include "MSDFData.h"
 #include "TextLayout.h"
 
-#include "DingoEngine/Core/Application.h"
-
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 

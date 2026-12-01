@@ -10,7 +10,7 @@
 #include "DingoEngine/Graphics/MipChain.h"
 #include "DingoEngine/Graphics/PbrShaders.h"
 #include "DingoEngine/Graphics/Renderer3D.h"
-#include "DingoEngine/Asset/AssetPath.h"
+#include "DingoEngine/Core/AssetPath.h"
 #include "DingoEngine/Core/FileSystem.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
 #include "DingoEngine/Log.h"

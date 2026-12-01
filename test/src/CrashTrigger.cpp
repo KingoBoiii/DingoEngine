@@ -2,7 +2,7 @@
 
 #include <DingoEngine/Assertion.h>
 #include <DingoEngine/Asset/AssetManager.h>
-#include <DingoEngine/Core/Application.h>
+#include <DingoEngine/Runtime/Application.h>
 #include <DingoEngine/Core/CrashHandler.h>
 #include <DingoEngine/Core/FatalError.h>
 #include <DingoEngine/Physics/3D/Physics3D.h>

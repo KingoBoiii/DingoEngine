@@ -1,6 +1,6 @@
 #include "depch.h"
 #include "DingoEngine/Core/SaveData.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Core/SaveDirectory.h"
 #include "DingoEngine/Core/Platform.h"
 #include "DingoEngine/Core/PathText.h"
 
@@ -22,6 +22,18 @@
 
 namespace Dingo
 {
+
+	namespace
+	{
+		std::mutex s_SaveDirectoryMutex;
+		std::filesystem::path s_SaveDirectory;
+	}
+
+	void Internal::SetSaveDirectory(const std::filesystem::path& directory)
+	{
+		std::lock_guard lock(s_SaveDirectoryMutex);
+		s_SaveDirectory = directory;
+	}
 
 	namespace
 	{
@@ -693,8 +705,11 @@ namespace Dingo
 
 	std::filesystem::path SaveSlots::GetDirectory()
 	{
-		if (Application::HasInstance())
-			return Application::Get().GetSaveDirectory();
+		{
+			std::lock_guard lock(s_SaveDirectoryMutex);
+			if (!s_SaveDirectory.empty())
+				return s_SaveDirectory;
+		}
 		return Platform::GetUserDataDir(Internal::PathToUtf8(Platform::GetExecutablePath().stem())) / "saves";
 	}
 

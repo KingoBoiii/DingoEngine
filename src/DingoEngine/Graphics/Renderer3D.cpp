@@ -2,7 +2,7 @@
 #include "DingoEngine/Graphics/MaterialAccess.h"
 #include "DingoEngine/Graphics/Renderer3D.h"
 #include "DingoEngine/Graphics/Renderer3DAccess.h"
-#include "DingoEngine/Asset/UnmanagedShaderWatch.h"
+#include "DingoEngine/Graphics/UnmanagedShaderWatch.h"
 #include "DingoEngine/Graphics/EngineShaders.h"
 #include "DingoEngine/Graphics/EnvironmentAccess.h"
 #include "DingoEngine/Graphics/EnvironmentShaders.h"

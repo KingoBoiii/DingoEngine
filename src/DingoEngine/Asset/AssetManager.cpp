@@ -4,15 +4,15 @@
 #include "DingoEngine/Core/PathText.h"
 
 #include "DingoEngine/Asset/AssetManagerData.h"
-#include "DingoEngine/Asset/AssetPath.h"
-#include "DingoEngine/Asset/UnmanagedShaderWatch.h"
 #include "DingoEngine/Core/FileSystem.h"
+#include "DingoEngine/Core/FileWatch.h"
 #include "DingoEngine/Core/CrashHandler.h"
 #include "DingoEngine/Core/Platform.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
 #include "DingoEngine/Graphics/GraphicsDevice.h"
 #include "DingoEngine/Graphics/Texture.h"
 #include "DingoEngine/Graphics/Shader.h"
+#include "DingoEngine/Graphics/UnmanagedShaderWatch.h"
 #include "DingoEngine/Graphics/Model.h"
 #include "DingoEngine/Graphics/Font.h"
 #include "DingoEngine/Graphics/Environment.h"
@@ -31,29 +31,6 @@ namespace Dingo
 	using Internal::AsyncJob;
 	using Internal::AsyncResult;
 	using Internal::CompanionWatch;
-
-	struct UnmanagedShaderWatch
-	{
-		Shader* Target = nullptr;
-		std::filesystem::file_time_type LastWriteTime{};
-		std::filesystem::file_time_type PendingWriteTime{};
-	};
-
-	// Main-thread only, like the registry. A static rather than AssetManagerData because the
-	// renderers register their shaders before the AssetManager is constructed.
-	static std::vector<UnmanagedShaderWatch> s_UnmanagedShaderWatches;
-
-	namespace Internal
-	{
-
-		std::filesystem::path ResolveRawAssetPath(const std::filesystem::path& path)
-		{
-			if (path.empty() || path.is_absolute())
-				return path;
-			return VirtualFileSystem::GetVirtualPath(path);
-		}
-
-	}
 
 	namespace Utils
 	{
@@ -110,58 +87,16 @@ namespace Dingo
 			metadata.LastWriteTime = ReadWriteTime(absolutePath);
 		}
 
-		// A shader also changes when a file it #includes does, so it is watched by the newest of them.
-		// A missing shader file reads as the epoch, as ReadWriteTime does.
-		static std::filesystem::file_time_type ReadShaderWriteTime(const Shader* shader, const std::filesystem::path& path)
-		{
-			const std::filesystem::file_time_type own = ReadWriteTime(path);
-			if (!shader || own == std::filesystem::file_time_type{})
-				return own;
-
-			std::filesystem::file_time_type newest = own;
-			for (const std::filesystem::path& included : shader->GetIncludedFiles())
-				newest = std::max(newest, ReadWriteTime(included));
-			return newest;
-		}
-
-		// True when a file stamped `writeTime` changed since `lastWriteTime` and the change has settled,
-		// in which case `lastWriteTime` takes the new stamp.
-		//
-		// Wait for the timestamp to repeat before believing the write finished. An editor that
-		// truncates and then writes can be caught mid-save, and Windows resolves mtime to one
-		// ~15.6 ms clock tick, so the partial file and the final file can carry the SAME
-		// timestamp - reload the partial one and no later poll ever sees a difference again,
-		// losing the edit until the next save. A file still being written keeps moving its
-		// timestamp and simply waits here.
-		static bool ConsumeSettledStamp(std::filesystem::file_time_type writeTime, std::filesystem::file_time_type& lastWriteTime, std::filesystem::file_time_type& pendingWriteTime)
-		{
-			if (writeTime == lastWriteTime)
-			{
-				pendingWriteTime = {};
-				return false;
-			}
-
-			if (pendingWriteTime != writeTime)
-			{
-				pendingWriteTime = writeTime;
-				return false;
-			}
-
-			pendingWriteTime = {};
-			lastWriteTime = writeTime;
-			return true;
-		}
-
 		// For a file that isn't a shader, pass a null shader.
 		static bool ConsumeSettledWrite(const Shader* shader, const std::filesystem::path& path, std::filesystem::file_time_type& lastWriteTime, std::filesystem::file_time_type& pendingWriteTime)
 		{
-			const std::filesystem::file_time_type writeTime = ReadShaderWriteTime(shader, path);
+			const std::filesystem::file_time_type writeTime = Internal::ReadShaderWriteTime(shader, path);
 			if (writeTime == std::filesystem::file_time_type{})
 			{
 				pendingWriteTime = {};
 				return false;
 			}
-			return ConsumeSettledStamp(writeTime, lastWriteTime, pendingWriteTime);
+			return Internal::ConsumeSettledStamp(writeTime, lastWriteTime, pendingWriteTime);
 		}
 
 		static TextureParams MakeTextureParams(const std::string& debugName, uint32_t width, uint32_t height, uint32_t channels, const uint8_t* pixels)
@@ -601,7 +536,7 @@ namespace Dingo
 
 	static void StampWatchedWriteTime(const AssetManagerData& data, Internal::AssetRecord& metadata)
 	{
-		metadata.LastWriteTime = Utils::ReadShaderWriteTime(FindLoadedShader(data, metadata), metadata.AbsolutePath);
+		metadata.LastWriteTime = Internal::ReadShaderWriteTime(FindLoadedShader(data, metadata), metadata.AbsolutePath);
 	}
 
 	static bool RefuseWithoutGraphicsDevice(Internal::AssetRecord& metadata)
@@ -902,38 +837,7 @@ namespace Dingo
 			}
 		}
 
-		for (UnmanagedShaderWatch& watch : s_UnmanagedShaderWatches)
-		{
-			const std::filesystem::path& path = watch.Target->GetParams().FilePath;
-			if (!Utils::ConsumeSettledWrite(watch.Target, path, watch.LastWriteTime, watch.PendingWriteTime))
-				continue;
-
-			DE_CORE_INFO("AssetManager: '{}' changed on disk - hot-reloading.", Internal::PathToGenericUtf8(path));
-			watch.Target->Reload();
-		}
-	}
-
-	namespace Internal
-	{
-
-		void WatchUnmanagedShader(Shader* shader)
-		{
-			if (!shader || shader->GetParams().FilePath.empty())
-				return;
-
-			const bool alreadyWatched = std::any_of(s_UnmanagedShaderWatches.begin(), s_UnmanagedShaderWatches.end(),
-				[shader](const UnmanagedShaderWatch& watch) { return watch.Target == shader; });
-			if (alreadyWatched)
-				return;
-
-			s_UnmanagedShaderWatches.push_back({ shader, Utils::ReadShaderWriteTime(shader, shader->GetParams().FilePath), {} });
-		}
-
-		void UnwatchUnmanagedShader(Shader* shader)
-		{
-			std::erase_if(s_UnmanagedShaderWatches, [shader](const UnmanagedShaderWatch& watch) { return watch.Target == shader; });
-		}
-
+		Internal::PollFileWatches();
 	}
 
 	AssetManager::AssetManager(const AssetManagerParams& params, AudioEngine* audioEngine)
@@ -1304,8 +1208,7 @@ namespace Dingo
 			}
 		}
 
-		for (UnmanagedShaderWatch& watch : s_UnmanagedShaderWatches)
-			watch.LastWriteTime = Utils::ReadShaderWriteTime(watch.Target, watch.Target->GetParams().FilePath);
+		Internal::RestampFileWatches();
 	}
 
 	uint32_t AssetManager::GetRegisteredCount() const

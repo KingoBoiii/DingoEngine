@@ -1,8 +1,9 @@
 #include "depch.h"
-#include "DingoEngine/Core/Settings.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Settings.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Audio/AudioEngine.h"
+#include "DingoEngine/Windowing/WindowAccess.h"
 
 #include <cmath>
 
@@ -46,7 +47,7 @@ namespace Dingo
 		if (!application.IsHeadless())
 		{
 			const Window& window = application.GetWindow();
-			if (const std::optional<WindowParams>& request = window.m_DisplayRequest)
+			if (const std::optional<WindowParams>& request = Internal::WindowAccess::DisplayRequest(window))
 			{
 				settings.Display.Mode = request->Mode;
 				settings.Display.Width = request->Width;
@@ -89,7 +90,7 @@ namespace Dingo
 		if (!application.IsHeadless())
 		{
 			Window& window = application.GetWindow();
-			if (std::optional<WindowParams>& request = window.m_DisplayRequest)
+			if (std::optional<WindowParams>& request = Internal::WindowAccess::DisplayRequest(window))
 			{
 				request->Mode = Display.Mode;
 				request->Width = Display.Width;
