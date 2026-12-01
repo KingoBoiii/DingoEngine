@@ -6,6 +6,7 @@ paths:
   - "src/DingoEngine/UI/**"
   - "src/DingoEngine/Core/**"
   - "src/DingoEngine/Physics/**"
+  - "scripts/check-layers.py"
 ---
 
 **Engine invariants**
@@ -20,3 +21,20 @@ paths:
 - A factory returns a ready object or `nullptr`, and `delete` frees everything; engine-only surface is private or under `Internal` (docs/conventions.md). SemVer from 1.0.0 (docs/versioning.md): an API addition waits for a minor release, a removal or rename for a major one.
 - A new scene system skips entities carrying `InactiveComponent`, as every existing one does (`.claude/reference/scenes-ecs-physics.md` "Active").
 - A scene call that draws or reads transforms for the camera runs inside a `Scene::InterpolatedView`, or it sees the latest tick instead of the blended pose.
+
+**Layers** (one project; the folders are the layers). A file includes only its own layer or a lower one; siblings on one level never include each other.
+
+| Level | Folder |
+|---|---|
+| 0 | `Core/`, `Events/`, root headers (`Log.h`, `Assertion.h`, `Version.h`, `Common.h`, `BuildInfo.h`), the pch |
+| 1 | `Windowing/`, `Audio/`, `Physics/` |
+| 2 | `Graphics/` |
+| 3 | `Asset/` |
+| 4 | `Scene/` |
+| 5 | `UI/` |
+| 6 | `ImGui/` |
+| 7 | `Runtime/` (new, plan step 1) and `EntryPoint.h` |
+
+- Three header tiers per layer: public (`include/DingoEngine/<Layer>/`), engine-internal (a named list in `scripts/check-layers.py` that higher layers may include from `src/`; `Graphics/Renderer3DAccess.h` is the model) and private (the rest of `src/<Layer>/`, that layer only).
+- `python3 scripts/check-layers.py` (text scan, no build; CI runs it in `lint.yml`) fails on an upward, sibling or private include not listed in `scripts/layer-exceptions.txt`, and on a listed line that no longer occurs. Fix the include rather than adding a line; delete a line when you fix one. `--stats` lists every violation.
+- Until plan step 1 runs, the by-name map `TOP_LAYER_BY_NAME` in the script treats `Application`, `Settings`, `EntryPoint`, `EmptyLayer` and the debug panels as level 7.

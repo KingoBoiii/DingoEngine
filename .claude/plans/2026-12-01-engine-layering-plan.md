@@ -131,4 +131,12 @@ Each remaining exception either promotes its header to its layer's engine-intern
 
 ## As built
 
-(empty)
+### Step 3 (run first, baseline measured before steps 1 and 2)
+
+- `scripts/check-layers.py` (stdlib Python; config constants at its top: `LEVELS`, `TOP_LAYER_BY_NAME` for step 1 to delete, `ENGINE_INTERNAL` seeded with `Graphics/Renderer3DAccess.h`), `scripts/layer-exceptions.txt`, a `layers` job in `lint.yml`, the layer section in `.claude/rules/engine-invariants.md`.
+- Bare includes resolve against the including file's directory, then `include/`, then `src/` (premake `includedirs`; the pch is `src/depch.h`). `<DingoEngine/...>` and quoted forms both count; other angle includes are ignored.
+- Baseline: 98 flagged includes: 10 upward only, 15 upward and private, 73 private only, 0 sibling; plus 4 friend lines (`Window.h` lines 174, 175, 218 and `Renderer2D.h:215`). `--stats` prints them.
+- Decisions: Core, Events, root headers and the pch are one level-0 layer (so `Events` and `Core` do not count as siblings and `Log.cpp` may use Core headers). A file mapped to level 7 by name is layer `Runtime`, so Application's includes of Core private headers count as private (9 today); step 1 will keep them listed until Core's engine-internal list is decided (step 4). `Window.h` lines 174-175 (`friend Application`, `friend Settings`) are listed as friends too, beyond the two the plan named. Exception lines name the resolved repo path of the header.
+- Differences from the counts above: 52 private includes was a hand count; the script finds 88 private (13 are Graphics to Asset/UI, links 3 and 5; 9 are Application to Core private headers, the rest are more Core headers used by Graphics, UI and Asset). Link 8's `Application::Get()` calls show up as the includes of `Core/Application.h` (SceneManager, AudioSync, SceneDebug, ImGuiLayer; SaveData for link 2); the 16 calls in `ImGuiDebugPanels.cpp` are calls, not includes, and the file is level 7 by name. Links 1-7 all appear.
+- Verified: passes on the tree; a `#include "DingoEngine/Graphics/Renderer.h"` added to `Core/Timer.cpp` failed with that line reported, then reverted.
+
