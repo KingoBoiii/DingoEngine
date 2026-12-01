@@ -113,7 +113,7 @@ def classify(path):
         return ROOT_LEVEL, "Core"
     folder = rel.split("/", 1)[0]
     if folder not in LEVELS:
-        return None
+        sys.exit("unmapped engine folder %s: add it to LEVELS" % folder)
     return LEVELS[folder], "Core" if folder == "Events" else folder
 
 
@@ -147,7 +147,7 @@ def scan(files):
         if src is None:
             continue
         slevel, slayer = src
-        with open(os.path.join(ROOT, f), encoding="utf-8", errors="replace") as fh:
+        with open(os.path.join(ROOT, f), encoding="utf-8-sig", errors="replace") as fh:
             for line in fh:
                 m = INCLUDE_RE.match(line)
                 if not m:
@@ -177,7 +177,7 @@ def scan(files):
 
 def load_exceptions():
     listed = set()
-    with open(EXCEPTIONS, encoding="utf-8") as fh:
+    with open(EXCEPTIONS, encoding="utf-8-sig") as fh:
         for line in fh:
             body = line.partition("#")[0]
             body = body.strip()

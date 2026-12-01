@@ -23,7 +23,7 @@ namespace Dingo::Internal
 		return SubscribeEvent(T::GetStaticTypeId(), [handler = std::move(handler)](Event& e) { handler(static_cast<T&>(e)); });
 	}
 
-	// Main thread, render thread parked. Delivers what was queued before the call; events posted
+	// Main thread; the render thread may still be presenting (the paused-path drain skips BeginFrame). Delivers what was queued before the call; events posted
 	// meanwhile wait for the next call.
 	void DeliverPostedEvents(LayerStack& layers);
 

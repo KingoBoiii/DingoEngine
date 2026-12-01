@@ -65,14 +65,21 @@ namespace Dingo
 		void Unsubscribe(EventSubscription subscription)
 		{
 			EventQueueState& state = State();
-			std::lock_guard lock(state.SubscriptionMutex);
-			std::erase_if(state.Subscriptions, [subscription](const std::shared_ptr<Subscription>& entry)
+			std::vector<std::shared_ptr<Subscription>> removed;
 			{
-				if (entry->Id != subscription)
-					return false;
-				entry->Active = false;
-				return true;
-			});
+				std::lock_guard lock(state.SubscriptionMutex);
+				for (auto it = state.Subscriptions.begin(); it != state.Subscriptions.end();)
+				{
+					if ((*it)->Id != subscription)
+					{
+						++it;
+						continue;
+					}
+					(*it)->Active = false;
+					removed.push_back(std::move(*it));
+					it = state.Subscriptions.erase(it);
+				}
+			}
 		}
 
 		void DeliverPostedEvents(LayerStack& layers)
@@ -93,6 +100,9 @@ namespace Dingo
 				subscriptions = state.Subscriptions;
 			}
 
+			// A handler may push a layer, which would invalidate iterators into the stack.
+			const std::vector<Layer*> snapshot(layers.rbegin(), layers.rend());
+
 			for (const std::unique_ptr<Event>& event : draining)
 			{
 				const EventTypeId type = event->GetTypeId();
@@ -102,10 +112,10 @@ namespace Dingo
 						subscription->Handler(*event);
 				}
 
-				for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+				for (Layer* layer : snapshot)
 				{
 					event->Handled = false;
-					(*it)->OnEvent(*event);
+					layer->OnEvent(*event);
 				}
 			}
 		}
@@ -121,10 +131,13 @@ namespace Dingo
 		void ClearEventSubscriptions()
 		{
 			EventQueueState& state = State();
-			std::lock_guard lock(state.SubscriptionMutex);
-			for (const std::shared_ptr<Subscription>& subscription : state.Subscriptions)
-				subscription->Active = false;
-			state.Subscriptions.clear();
+			std::vector<std::shared_ptr<Subscription>> removed;
+			{
+				std::lock_guard lock(state.SubscriptionMutex);
+				for (const std::shared_ptr<Subscription>& subscription : state.Subscriptions)
+					subscription->Active = false;
+				removed.swap(state.Subscriptions);
+			}
 		}
 
 	}

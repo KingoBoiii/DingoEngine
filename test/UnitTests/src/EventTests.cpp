@@ -220,4 +220,46 @@ TEST_SUITE("Events")
 		Internal::DeliverPostedEvents(layers);
 		CHECK(calls == 0);
 	}
+
+	TEST_CASE("a layer pushed during posted-event delivery does not break the walk")
+	{
+		EventTestReset reset;
+		std::vector<std::string> log;
+		Internal::LayerStack layers;
+
+		class PushingLayer : public Layer
+		{
+		public:
+			PushingLayer(Internal::LayerStack& stack, std::vector<std::string>& log)
+				: Layer("pusher"), m_Stack(stack), m_Log(log)
+			{}
+
+			void OnEvent(Event& e) override
+			{
+				if (e.GetTypeId() != FirstTestEvent::GetStaticTypeId())
+					return;
+				m_Log.push_back("pusher");
+				if (!m_Pushed)
+				{
+					m_Pushed = true;
+					for (int i = 0; i < 64; ++i)
+						m_Stack.PushLayer(new RecordingLayer("extra" + std::to_string(i), m_Log, false));
+				}
+			}
+
+		private:
+			Internal::LayerStack& m_Stack;
+			std::vector<std::string>& m_Log;
+			bool m_Pushed = false;
+		};
+
+		layers.PushLayer(new RecordingLayer("bottom", log, false));
+		layers.PushOverlay(new PushingLayer(layers, log));
+
+		PostEvent(std::make_unique<FirstTestEvent>(1));
+		Internal::DeliverPostedEvents(layers);
+		CHECK(log == std::vector<std::string>{ "pusher", "bottom:first1" });
+
+		layers.Clear();
+	}
 }

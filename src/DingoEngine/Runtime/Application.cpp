@@ -403,11 +403,12 @@ namespace Dingo
 		dispatcher.Dispatch<WindowResizeEvent>(DE_BIND_EVENT_FN(Application::OnWindowResizeEvent));
 		dispatcher.Dispatch<WindowFocusEvent>(DE_BIND_EVENT_FN(Application::OnWindowFocusEvent));
 
-		for (auto it = m_LayerStack.rbegin(); it != m_LayerStack.rend(); ++it)
+		const std::vector<Layer*> layers(m_LayerStack.rbegin(), m_LayerStack.rend());
+		for (Layer* layer : layers)
 		{
 			if (e.Handled)
 				break;
-			(*it)->OnEvent(e);
+			layer->OnEvent(e);
 		}
 	}
 
