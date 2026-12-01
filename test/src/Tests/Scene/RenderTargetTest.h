@@ -79,6 +79,8 @@ namespace Dingo
 		Framebuffer* m_ReusedTarget = nullptr;
 		Framebuffer* m_UploadTarget = nullptr;
 		Texture* m_UploadTexture = nullptr;
+		Framebuffer* m_CopySourceTarget = nullptr;
+		Framebuffer* m_CopyDestTarget = nullptr;
 		Framebuffer* m_SamplerSwapTarget = nullptr;
 		Texture* m_SamplerSwapTexture = nullptr;
 		Sampler* m_SamplerSwapSampler = nullptr;

@@ -164,6 +164,12 @@ namespace Dingo
 			dstDesc.arraySize == srcDesc.arraySize && dstDesc.mipLevels == srcDesc.mipLevels && dstDesc.format == srcDesc.format && dstDesc.sampleCount == srcDesc.sampleCount,
 			"CopyTexture needs textures of the same size, layers, mips, samples and format.");
 
+		// Per subresource, since a mip chain written mip by mip can hold a different state in each.
+		std::vector<nvrhi::ResourceStates> srcBefore(static_cast<size_t>(srcDesc.arraySize) * srcDesc.mipLevels);
+		for (uint32_t layer = 0; layer < srcDesc.arraySize; ++layer)
+			for (uint32_t mip = 0; mip < srcDesc.mipLevels; ++mip)
+				srcBefore[layer * srcDesc.mipLevels + mip] = m_CommandListHandle->getTextureSubresourceState(srcHandle, layer, mip);
+
 		m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::CopySource);
 		m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::CopyDest);
 		m_CommandListHandle->commitBarriers();
@@ -181,11 +187,24 @@ namespace Dingo
 		m_UploadedSinceDraw = m_LastDrawFramebuffer != nullptr;
 
 		// As UploadTexture: a stable binding set samples dst, and NVRHI only re-requires a set's states
-		// when the bound sets change. src goes back too, so a later dispatch into it starts from its own state.
+		// when the bound sets change. src goes back to the state it was in, as in ResolveTexture: a
+		// framebuffer drawn into again is deduped by D3D12's setGraphicsState and must still find its
+		// attachment in the render-target or depth-write state.
 		if (dstDesc.initialState != nvrhi::ResourceStates::Unknown)
 			m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, dstDesc.initialState);
-		if (srcDesc.initialState != nvrhi::ResourceStates::Unknown)
-			m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, srcDesc.initialState);
+		for (uint32_t layer = 0; layer < srcDesc.arraySize; ++layer)
+		{
+			for (uint32_t mip = 0; mip < srcDesc.mipLevels; ++mip)
+			{
+				// NVRHI reports Common for a texture no submitted list has touched; on Vulkan that is an
+				// undefined layout, which no barrier may target.
+				nvrhi::ResourceStates state = srcBefore[layer * srcDesc.mipLevels + mip];
+				if (state == nvrhi::ResourceStates::Unknown || state == nvrhi::ResourceStates::Common)
+					state = srcDesc.initialState;
+				if (state != nvrhi::ResourceStates::Unknown)
+					m_CommandListHandle->setTextureState(srcHandle, nvrhi::TextureSubresourceSet(mip, 1, layer, 1), state);
+			}
+		}
 		m_CommandListHandle->commitBarriers();
 	}
 
@@ -208,7 +227,9 @@ namespace Dingo
 		// The source goes back to the state it was in, as Texture::ReadPixels does: a framebuffer
 		// drawn into again in this list is deduped by D3D12's setGraphicsState and must still find its
 		// colour attachment in the render-target state.
-		const nvrhi::ResourceStates srcBefore = m_CommandListHandle->getTextureSubresourceState(srcHandle, 0, 0);
+		nvrhi::ResourceStates srcBefore = m_CommandListHandle->getTextureSubresourceState(srcHandle, 0, 0);
+		if (srcBefore == nvrhi::ResourceStates::Unknown || srcBefore == nvrhi::ResourceStates::Common)
+			srcBefore = srcDesc.initialState;
 
 		// setTextureState is also what makes a Vulkan command buffer hold both textures: NVRHI's
 		// resolveTexture doesn't (see Clear).
