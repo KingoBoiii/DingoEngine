@@ -1,4 +1,4 @@
-**Status**: open
+**Status**: done (#298 closed)
 
 # physics-coop: active ragdolls (#298)
 

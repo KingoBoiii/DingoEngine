@@ -1,4 +1,4 @@
-**Status**: proposed (owner wants the layering, 2026-12-01; Fable review folded in 2026-12-01; no step started)
+**Status**: done (PR #368)
 
 # Engine layering: folders as layers, in one project
 

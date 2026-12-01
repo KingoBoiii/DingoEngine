@@ -1,4 +1,4 @@
-**Status**: open — Phase 1 (FXAA) `b295af49` + `29f25bc2`; Phase 2a (MSAA plumbing) `95beae21` + `7ab49b73`; Phase 2b (MSAA in the chain) `79cf311f` + `4b2f501f`, all pushed; Phase 3 (Dustlight showcase) built, awaiting the owner's live look; then the milestone PR
+**Status**: done (PR #362)
 
 # Anti-aliasing: FXAA, then MSAA
 

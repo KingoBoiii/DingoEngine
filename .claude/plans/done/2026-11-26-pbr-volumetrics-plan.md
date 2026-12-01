@@ -1,4 +1,4 @@
-**Status**: open — Phases 1–6 committed (`3d33d8fc`, `97235b5e`, `13c54ffb`, `a94c3af8`, `04693ec3`, `e15b509f`, `1a5fbb2a`, `88e1a5ca`, `20a29660`, `930e4214`, `7af93366`); Phase 7 committed (`8937818e`, `692a1fe1`, `536e72a9`, `dfafcac9`, `e351da56`); Phase 8 (procedural sky) built, uncommitted; D3D12 #1008 shadow-atlas duplicate-barrier warning rises to ~2.5k lines in the froxel run (atlas used as compute SRV), same known warning
+**Status**: done (PR #343, v1.3.0)
 
 # v1.3: PBR materials, image-based lighting and volumetric fog
 
