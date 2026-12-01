@@ -1,4 +1,6 @@
-**Status**: proposed (owner wants the layering, 2026-12-01; Fable review folded in 2026-12-01; no step started)
+**Status**: in progress on `feat/engine-layering` (owner decisions 2026-12-01; order: step 3, 1, 2, 4, 5, 6)
+
+**Owner answers (2026-12-01):** D2/D3 all stay in Core (Input's GLFW calls are vendor, not a layer). D8 hand in at creation (Application passes AudioEngine / SceneRenderer to SceneManager and ImGuiLayer when it creates them). D9 layer check first. Finish: push and open a PR. D1, D4, D5, D7 accepted as written. D6 decided by Claude: the address of a non-const `inline static` tag (no hashing, no collision check needed).
 
 # Engine layering: folders as layers, in one project
 
