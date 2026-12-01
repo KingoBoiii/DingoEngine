@@ -2,7 +2,7 @@ name: Set up a Linux build
 description: >
   Installs the build dependencies, the Vulkan SDK (LunarG's Linux tarball: Ubuntu's packages are too
   old), assimp 6.0.4 built as a static library into vendor/assimp/lib/linux-x86_64, and premake.
-  With runtime, also what the headless smoke test runs on: Xvfb, Mesa's llvmpipe, python3-xlib and gdb
+  With runtime, also what the headless smoke test runs on: Xvfb, Mesa's llvmpipe, python-xlib and gdb
   (the smoke test dumps a hung run's threads).
 
 inputs:
@@ -22,10 +22,20 @@ runs:
     run: |
       packages="build-essential cmake ninja-build python3 zlib1g-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libcurl4-openssl-dev"
       if [[ "${{ inputs.runtime }}" == "true" ]]; then
-        packages+=" xvfb xauth mesa-vulkan-drivers python3-xlib gdb"
+        packages+=" xvfb xauth mesa-vulkan-drivers gdb"
       fi
-      sudo apt-get update -q
-      sudo apt-get install -y -q $packages
+      apt="sudo apt-get -o Acquire::Retries=5"
+      $apt update -q
+      $apt install -y -q $packages
+      # security.ubuntu.com has repeatedly refused python3-xlib from GitHub's runners; PyPI has the same library.
+      if [[ "${{ inputs.runtime }}" == "true" ]]; then
+        for attempt in 1 2 3; do
+          $apt install -y -q python3-xlib && break
+          sleep 10
+        done
+        python3 -c "import Xlib" 2>/dev/null || python3 -m pip install --user --break-system-packages python-xlib || true
+        python3 -c "import Xlib"
+      fi
 
   - name: Get Vulkan SDK version
     id: vulkan
@@ -48,7 +58,9 @@ runs:
     run: |
       version=${{ steps.vulkan.outputs.version }}
       mkdir -p ~/vulkansdk
-      curl -sSfL "https://sdk.lunarg.com/sdk/download/$version/linux/vulkansdk-linux-x86_64-$version.tar.xz" | tar -xJ -C ~/vulkansdk
+      archive=$RUNNER_TEMP/vulkansdk.tar.xz
+      curl -sSfL --retry 3 --retry-all-errors -o "$archive" "https://sdk.lunarg.com/sdk/download/$version/linux/vulkansdk-linux-x86_64-$version.tar.xz"
+      tar -xJf "$archive" -C ~/vulkansdk
 
   # What the SDK's setup-env.sh sets, minus PATH: the layer path brings its validation layer.
   - name: Set Vulkan SDK environment
@@ -83,7 +95,9 @@ runs:
     run: |
       dir=$RUNNER_TEMP/premake
       mkdir -p "$dir"
-      curl -sSfL "https://github.com/premake/premake-core/releases/download/v${{ inputs.premake-version }}/premake-${{ inputs.premake-version }}-linux.tar.gz" | tar -xz -C "$dir"
+      archive=$RUNNER_TEMP/premake.tar.gz
+      curl -sSfL --retry 3 --retry-all-errors -o "$archive" "https://github.com/premake/premake-core/releases/download/v${{ inputs.premake-version }}/premake-${{ inputs.premake-version }}-linux.tar.gz"
+      tar -xzf "$archive" -C "$dir"
       chmod +x "$dir/premake5"
       echo "$dir" >> "$GITHUB_PATH"
 

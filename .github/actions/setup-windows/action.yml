@@ -23,7 +23,8 @@ runs:
     id: vulkan
     shell: pwsh
     run: |
-      $version = (Invoke-WebRequest -Uri "https://vulkan.lunarg.com/sdk/latest/windows.txt").Content.Trim()
+      $version = (Invoke-WebRequest -Uri "https://vulkan.lunarg.com/sdk/latest/windows.txt" -MaximumRetryCount 3 -RetryIntervalSec 5).Content.Trim()
+      if ($version -notmatch '^\d+(\.\d+)+$') { echo "::error::Vulkan SDK version lookup failed: got '$version'"; exit 1 }
       echo "version=$version" >> $env:GITHUB_OUTPUT
 
   - name: Cache Vulkan SDK
@@ -39,7 +40,7 @@ runs:
     run: |
       $version = "${{ steps.vulkan.outputs.version }}"
       $installer = "vulkansdk-windows-X64-$version.exe"
-      Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/$installer" -OutFile $installer
+      Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/$installer" -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
       Start-Process -FilePath ".\$installer" -ArgumentList "--accept-licenses --default-answer --confirm-command install com.lunarg.vulkan.debug" -Wait
       Remove-Item $installer
 
@@ -52,6 +53,6 @@ runs:
     run: |
       $dir = Join-Path $env:RUNNER_TEMP premake
       $zip = Join-Path $env:RUNNER_TEMP premake.zip
-      Invoke-WebRequest -Uri "https://github.com/premake/premake-core/releases/download/v${{ inputs.premake-version }}/premake-${{ inputs.premake-version }}-windows.zip" -OutFile $zip
+      Invoke-WebRequest -Uri "https://github.com/premake/premake-core/releases/download/v${{ inputs.premake-version }}/premake-${{ inputs.premake-version }}-windows.zip" -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
       Expand-Archive -Path $zip -DestinationPath $dir -Force
       echo $dir >> $env:GITHUB_PATH
