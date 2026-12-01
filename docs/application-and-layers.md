@@ -292,7 +292,9 @@ Once running, each frame the `Application`:
 3. Begins the frame: waits for the render thread to finish the last one and opens the frame's
    command list (engine-internal; `Renderer::IsFrameSkipped()` says when there is nothing to draw into).
 4. Calls `OnUpdate(deltaTime)` on every layer, bottom to top, between the start and the end of
-   the game UI's frame (DingoUI, not with `GraphicsAPI::Headless`).
+   the game UI's frame (DingoUI, not with `GraphicsAPI::Headless`). Events posted with
+   `PostEvent` are delivered just before and just after this step
+   ([Your own event types](#your-own-event-types-v14)).
 5. If ImGui is enabled, calls `OnImGuiRender()` on every layer.
 6. Ends the frame: hands the command list to the render thread, which submits and presents it.
 
@@ -346,7 +348,8 @@ or, on any app's command line, `--graphics=headless`.
 - `OnInitialize`, `OnAttach`, `OnDetach` and `OnDestroy` run as usual, and `Run()` calls every
   layer's `OnUpdate(deltaTime)` 60 times a second on average. The loop sleeps to a running
   deadline, so individual deltas vary with the OS timer (Windows' default ticks every 15.6 ms).
-  There is no `OnImGuiRender`, no debug window and no events; `EnableImGui` and
+  There is no `OnImGuiRender`, no debug window and no window or input events (events posted
+  with `PostEvent` are delivered as usual); `EnableImGui` and
   `EnableDebugOverlays` are ignored.
 - There is no window to close, so `Close()` is the only way out of the loop. `RequestRestart`
   works, to or from Headless. Ctrl+C, `SIGTERM` (Linux) and a console close (Windows) end the run
@@ -644,6 +647,56 @@ bool OnFocus(WindowFocusEvent& e)
 > For most gameplay, polling with `Input` is simpler than handling key events. Reach
 > for events when you need the exact press/release moment, repeat counts
 > (`KeyPressedEvent::IsRepeat()`), or window-level notifications like resize.
+
+### Your own event types (v1.4)
+
+A layer, an engine system or a game can add its own event type and post it with `PostEvent`
+(`DingoEngine/Events/EventQueue.h`). Use one for a notification several layers care about, such
+as "level finished" or "player died"; a call between two pieces of code that already know each
+other stays a plain function call.
+
+```cpp
+class LevelFinishedEvent : public Event
+{
+public:
+    explicit LevelFinishedEvent(uint32_t level) : m_Level(level) {}
+    uint32_t GetLevel() const { return m_Level; }
+
+    DE_CUSTOM_EVENT_CLASS(LevelFinishedEvent)
+    DE_EVENT_CLASS_CATEGORY(None)
+
+private:
+    uint32_t m_Level;
+};
+
+PostEvent(std::make_unique<LevelFinishedEvent>(3));   // from any thread
+
+void OnEvent(Event& e) override
+{
+    EventDispatcher dispatcher(e);
+    dispatcher.Dispatch<LevelFinishedEvent>(DE_BIND_EVENT_FN(OnLevelFinished));
+}
+```
+
+- `DE_CUSTOM_EVENT_CLASS(Name)` gives the class its own type id (`GetStaticTypeId()`,
+  `GetTypeId()`), which `EventDispatcher` matches on; no central list names it.
+  `GetEventType()` returns `EventType::Custom` for every such class, so route with the dispatcher
+  or compare `GetTypeId()`, not `GetEventType()`. `EventCategory` is a fixed set; most custom
+  events use `None`.
+- A posted event holds values or never-reused ids (an entity's `UUID`, `Mesh::GetId()`), never
+  pointers: it is delivered later, when what a pointer named may be gone.
+- `PostEvent` only queues the event, from any thread. The main thread delivers the queue at fixed
+  points in each frame, in posting order:
+  1. after `AssetManager` finishes loads and polls hot-reload, before the layers' `OnUpdate`;
+  2. after every layer's `OnUpdate`, before the game UI's layout and `OnImGuiRender`.
+
+  The same two points run in a [headless](#headless) app's loop, and while the app is paused in
+  the background the queue is delivered once per loop iteration, after the window's events. An
+  event posted while the queue is delivered (from an `OnEvent`, say) waits for the next point.
+  Events still queued when the app shuts down, before `OnDetach`, are dropped.
+- A posted event reaches **every** layer, top-down (overlays first); `Handled` does not stop it.
+  Window and input events keep their immediate, top-down, stop-at-`Handled` delivery.
+- These delivery points are part of the 1.x timing promise ([versioning](versioning.md)).
 
 ## Limits
 

@@ -7,7 +7,7 @@ needs (a level, a position, an inventory) and rebuilds the rest when it loads.
 
 ```cpp
 #include <DingoEngine/Core/SaveData.h>
-#include <DingoEngine/Core/Settings.h>
+#include <DingoEngine/Runtime/Settings.h>
 ```
 
 ## SaveData

@@ -1,7 +1,7 @@
 #include "HierarchyTest.h"
 
 #include "DingoEngine/Scene/SceneDebug.h"
-#include "DingoEngine/UI/DebugPanels.h"
+#include "DingoEngine/Runtime/DebugPanels.h"
 
 #include <glm/gtc/constants.hpp>
 #include <imgui.h>

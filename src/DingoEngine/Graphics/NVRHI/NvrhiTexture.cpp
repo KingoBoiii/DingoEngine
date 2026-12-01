@@ -11,7 +11,7 @@
 #include "NvrhiGraphicsContext.h"
 #include "DingoEngine/Graphics/TextureLayout.h"
 #include "DingoEngine/Graphics/TextureReadback.h"
-#include "DingoEngine/UI/DingoUI/DingoUITextureHook.h"
+#include "DingoEngine/Graphics/TextureDestroyedHook.h"
 
 #include <cstring>
 
@@ -227,12 +227,12 @@ namespace Dingo
 
 	NvrhiTexture::~NvrhiTexture()
 	{
-		Internal::DingoUIOnTextureDestroyed(this);
+		Internal::NotifyTextureDestroyed(this);
 	}
 
 	void NvrhiTexture::Destroy()
 	{
-		Internal::DingoUIOnTextureDestroyed(this);
+		Internal::NotifyTextureDestroyed(this);
 		m_Handle = nullptr;
 	}
 

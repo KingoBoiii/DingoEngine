@@ -1,7 +1,4 @@
 #include "depch.h"
-#include "DingoEngine/Graphics/RendererBackend.h"
-#include "DingoEngine/Graphics/GraphicsContext.h"
-#include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Windowing/Window.h"
 #include "DingoEngine/Core/Input.h"
 
@@ -207,8 +204,8 @@ namespace Dingo
 			return;
 
 		m_Params.VSync = vsync;
-		if (!m_VSyncForcedOff)
-			Internal::RendererBackend::QueueVSync(vsync);
+		if (!m_VSyncForcedOff && m_VSyncCallback)
+			m_VSyncCallback(vsync);
 	}
 
 	GLFWmonitor* Window::GetCurrentMonitor() const

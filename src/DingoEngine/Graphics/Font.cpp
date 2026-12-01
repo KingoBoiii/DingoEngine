@@ -6,7 +6,7 @@
 #include "DingoEngine/Core/CacheManager.h"
 #include "DingoEngine/Core/FileSystem.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
-#include "DingoEngine/Asset/AssetPath.h"
+#include "DingoEngine/Core/AssetPath.h"
 
 #undef INFINITE
 #define MSDFGEN_PUBLIC

@@ -1,5 +1,5 @@
 #include "depch.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/LogLifecycle.h"
 #include "DingoEngine/Core/CrashReporter.h"
 

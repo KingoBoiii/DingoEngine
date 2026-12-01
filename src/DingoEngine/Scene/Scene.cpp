@@ -6,6 +6,7 @@
 
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/Renderer2D.h"
+#include "DingoEngine/Graphics/Renderer2DAccess.h"
 #include "DingoEngine/Graphics/Renderer3D.h"
 #include "DingoEngine/Graphics/Renderer3DAccess.h"
 #include "DingoEngine/Graphics/Model.h"
@@ -706,7 +707,7 @@ namespace Dingo
 		// A sprite or circle is a quad of Size about its position, turned by its rotation, so the square
 		// around its circumcircle holds it at any angle. Removing a quad that draws nothing leaves the
 		// rest in the same order, so the frame is the same.
-		const bool culling = renderer.IsCullingEnabled() && !renderer.m_SceneSkipped;
+		const bool culling = renderer.IsCullingEnabled() && !Internal::Renderer2DAccess::SceneSkipped(renderer);
 		const glm::mat4& viewProjection = renderer.GetViewProjection();
 		uint32_t culled = 0;
 		auto collectQuad = [&](entt::entity entity, const TransformComponent& transform, SceneData::Draw2DKind kind)
@@ -726,7 +727,7 @@ namespace Dingo
 			collectQuad(entity, sprites.get<TransformComponent>(entity), SceneData::Draw2DKind::Sprite);
 		for (entt::entity entity : circles)
 			collectQuad(entity, circles.get<TransformComponent>(entity), SceneData::Draw2DKind::Circle);
-		renderer.m_Statistics.CulledQuads += culled;
+		Internal::Renderer2DAccess::AddCulledQuads(renderer, culled);
 		for (entt::entity entity : texts)
 		{
 			const TextComponent& text = texts.get<TextComponent>(entity);

@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/Mesh.h"
 #include "DingoEngine/Graphics/Renderer.h"
+#include "DingoEngine/Physics/3D/MeshColliderSource.h"
 
 #include <glm/gtc/constants.hpp>
 #include <atomic>
@@ -10,6 +11,25 @@ namespace Dingo
 {
 
 	static_assert(sizeof(SkinnedMeshVertex) == 56, "SkinnedMeshVertex is uploaded as-is as a vertex stream");
+
+	namespace
+	{
+		const Internal::MeshColliderSource k_MeshColliderSource{
+			.GetId = [](const Mesh& mesh) { return mesh.GetId(); },
+			.CopyPositions = [](const Mesh& mesh)
+			{
+				std::vector<glm::vec3> positions;
+				positions.reserve(mesh.GetVertices().size());
+				for (const MeshVertex& vertex : mesh.GetVertices())
+					positions.push_back(vertex.Position);
+				return positions;
+			},
+			.GetIndices = [](const Mesh& mesh) { return std::span<const std::uint32_t>(mesh.GetIndices()); },
+		};
+
+		// Every Mesh calls into this file (AllocateId), so it is linked and this runs before any Mesh exists.
+		[[maybe_unused]] const bool s_MeshColliderSourceSet = (Internal::SetMeshColliderSource(&k_MeshColliderSource), true);
+	}
 
 	Mesh::~Mesh()
 	{

@@ -11,6 +11,8 @@ on:
       - '**/premake5.lua'
       - 'scripts/ci/lint-changed.sh'
       - 'scripts/embed.lua'
+      - 'scripts/check-layers.py'
+      - 'scripts/layer-exceptions.txt'
       - '.github/workflows/lint.yml'
       - '.github/actions/**'
 
@@ -22,6 +24,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  layers:
+    name: Layers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Layer check
+      run: python3 scripts/check-layers.py
+
   linux:
     name: Linux (GCC)
     runs-on: ubuntu-24.04

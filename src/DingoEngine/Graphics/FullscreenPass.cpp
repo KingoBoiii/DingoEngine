@@ -1,7 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/FullscreenPass.h"
 #include "DingoEngine/Graphics/EngineShaders.h"
-#include "DingoEngine/Asset/UnmanagedShaderWatch.h"
+#include "DingoEngine/Graphics/UnmanagedShaderWatch.h"
 
 namespace Dingo::Internal
 {

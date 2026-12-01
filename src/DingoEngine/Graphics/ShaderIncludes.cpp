@@ -3,7 +3,7 @@
 #include "DingoEngine/Graphics/ShaderIncludes.h"
 #include "DingoEngine/Core/PathText.h"
 #include "DingoEngine/Graphics/EngineShaders.h"
-#include "DingoEngine/Asset/AssetPath.h"
+#include "DingoEngine/Core/AssetPath.h"
 #include "DingoEngine/Core/FileSystem.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
 

@@ -12,14 +12,14 @@ Sections (Grep `## <name>`):
 
 ## Entry point and layers
 
-- implement `CreateApplication(args)` returning `new MyApp(params)`; `EntryPoint.h` owns `main()` and calls `Internal::Main` (`src/DingoEngine/Core/EntryPoint.cpp`), which calls `Initialize()` (public, idempotent), `Run()` and `delete`, and loops for `RequestRestart` (the constructor applies the pending API).
+- implement `CreateApplication(args)` returning `new MyApp(params)`; `EntryPoint.h` owns `main()` and calls `Internal::Main` (`src/DingoEngine/Runtime/EntryPoint.cpp`), which calls `Initialize()` (public, idempotent), `Run()` and `delete`, and loops for `RequestRestart` (the constructor applies the pending API).
 - `Destroy()` is private (v1.0 P9, A101).
 - override `OnAttach/OnDetach/OnUpdate(dt)/OnImGuiRender` (UI only if ImGui enabled).
 
 ## DingoUI
 
 - (v1.0, docs/game-ui.md): `Internal::DingoUIContext` is created by `Application::Initialize` unless headless or `ApplicationParams::DingoUI.Enabled` is off; every `DingoUI::` call is then a no-op.
-- `Internal::DingoUILayer` and the `ImGuiLayer` are pushed as overlays at the end of `Initialize` (DingoUI first, so ImGui draws over it).
+- `Internal::DingoUILayer` and the `ImGuiLayer` are pushed as overlays at the end of `Initialize` (DingoUI first, so ImGui draws over it). `ImGuiLayer` is handed the GLFW window at creation, so it never reaches `Application`.
 - Layout and draw run after all layers' `OnUpdate`.
 - Input it takes goes through `Internal::InputBackend` (`Core/InputBackend.h`): the consume mask makes presses, scroll and navigation keys read as not happening in `Input` until released; engine F-keys and the UI itself read the `...Unconsumed` queries.
 - `DingoUI::IsPointerOverUI/IsCapturingInput` are the game's side.
@@ -32,7 +32,7 @@ Sections (Grep `## <name>`):
 
 - (#244; v1.0 keeps it as the last `GraphicsAPI` enumerator, so `GraphicsAPI{}` is Vulkan): `GraphicsAPI::Headless` skips the window, GLFW, graphics context, swap chain, `Renderer` (no render thread), `Renderer2D/3D`, `SceneRenderer` and ImGui; `Application::RunHeadless` ticks layers at 60 Hz with no `Input` snapshot, and holds an `Internal::StopSignalGuard` (`Core/StopSignals.h`; `RunWindowed` holds one too, since #186, so CI can end a windowed app whose WM_DELETE_WINDOW was lost): SIGINT/SIGTERM or the Windows console events (`SetConsoleCtrlHandler`) only set an atomic that the loop turns into `Close()` (so `OnDetach`/`OnDestroy` run), a second signal falls back to the default, an ignored signal stays ignored, and the previous handlers return when the run ends, except after a Windows close/logoff/shutdown event, whose handler stays registered: removing it would wait out its 4.5 s grace sleep, after which the OS ends the process mid-teardown.
 - A restarted run keeps that caught event and stops at once.
-- `Application::IsHeadless()` gates anything that reaches those (`SceneManager::OnRender`), and `GetWindow`/`GetGraphicsContext`/`GetRenderer2D/3D`/`GetSceneRenderer` assert.
+- `Application::IsHeadless()` gates anything that reaches those (`SceneManager::OnRender` checks the null `Renderer` in `Internal::SceneServices` instead), and `GetWindow`/`GetGraphicsContext`/`GetRenderer2D/3D`/`GetSceneRenderer` assert.
 - No GPU resources: the `Texture/Shader/Sampler/Framebuffer/GraphicsBuffer/RenderPass/ComputePass/Font` factories return `nullptr` with one error (`Internal::RequireGraphicsDevice`, `Graphics/GraphicsDevice.h`), an `AssetManager` load of a texture, shader or font leaves the asset `Failed`, and `Model::Load` skips textures (meshes, skeleton and clips load).
 - Any app's `--graphics=headless` starts it headless; the test app then runs `HeadlessCheckLayer` (`test/src/main.cpp`) instead of the test cases; `--headless-wait` keeps it running until a signal.
 
@@ -124,7 +124,7 @@ Sections (Grep `## <name>`):
 - Numbers outside `float`/`int` read as the fallback (#192); slot names reject Windows device names (`CON`, `COM1`…) on every platform (#194).
 - Non-const `operator[]`/`Push`/`At` never corrupt the tree (a wrong type becomes the right one, logged); `nullptr` is Null and other pointers are deleted constructors.
 - `SaveSlots` keeps `<slot>.json` in `Application::GetSaveDirectory()` (`ApplicationParams::SaveDirectory`, `--save-dir=`, default `GetUserDataDir(Name)/saves`).
-- `Settings` (`Core/Settings.h`: `Display`, `Audio`, `Input`, `Game`) is `Capture`/`Apply` (only what differs)/`Save`/`Load` (the slot over `Capture()`), and `ApplicationParams::SettingsSlot` opens the window in the slot's display settings and sets its master volume and deadzone at start (bus volumes wait for the game's `Apply`).
+- `Settings` (`Runtime/Settings.h`: `Display`, `Audio`, `Input`, `Game`) is `Capture`/`Apply` (only what differs)/`Save`/`Load` (the slot over `Capture()`), and `ApplicationParams::SettingsSlot` opens the window in the slot's display settings and sets its master volume and deadzone at start (bus volumes wait for the game's `Apply`).
 - No scene serialization.
 
 ## Window modes
@@ -138,6 +138,7 @@ Sections (Grep `## <name>`):
 ## VSync
 
 - (#87): `Window::SetVSync/IsVSync` at runtime.
+- Windowing sits below Graphics: `Window::SetVSync` calls the private `m_VSyncCallback`, which `Application::Initialize` sets to `RendererBackend::QueueVSync` right after creating the window (synchronously, same thread as before). Resize needs no callback: it already reaches the swap chain through the `WindowResizeEvent` `Application::OnEvent` handles.
 - `Renderer::QueueVSync` stores it beside the pending resize and applies it at the same two points (render thread after `Present`, or a `BeginFrame` without an image); with a resize pending only the flag is stored (`SwapChain::SetVSyncFlag`) and the resize's recreate takes it.
 - `SwapChain::SetVSync`: D3D stores the flag (read every `Present`), Vulkan recreates the chain.
 - Never call it from the main thread while the render thread runs; read the setting from `Window::IsVSync`.
@@ -172,7 +173,7 @@ Sections (Grep `## <name>`):
 - A shader compile error during reload keeps the old program (no assert).
 - `AssetManager::Reload` uses the same in-place path for textures/shaders/models (fonts and audio are recreated, invalidating pointers); `Unload` always frees the object, so it invalidates pointers games cache — that's why the debug panel offers Reload but no Unload.
 - The manager OWNS what it loads — never `Destroy()`/`delete` a managed asset; raw factories remain for unmanaged resources.
-- The F6 tab is built from `Internal::AssetSummarySection`/`AssetRegistrySection` (`src/DingoEngine/UI/DebugPanels.h`; every debug section and window is engine-internal since v1.0 P9, A113).
+- The F6 tab is built from `Internal::AssetSummarySection`/`AssetRegistrySection` (`src/DingoEngine/Runtime/DebugPanels.h`; every debug section and window is engine-internal since v1.0 P9, A113).
 - See docs/asset-pipeline.md.
 
 ## Asset packages
@@ -225,6 +226,10 @@ Sections (Grep `## <name>`):
 ## Events
 
 - `EventDispatcher dispatcher(event); dispatcher.Dispatch<WindowResizeEvent>(DE_BIND_EVENT_FN(OnResize));`
+- Dispatch matches the open type id (`GetStaticTypeId()`/`GetTypeId()`, the address of the class's non-const `inline static char s_EventTypeTag` from `DE_EVENT_CLASS_ID()`; not const, or COMDAT folding could merge two). Built-ins keep their `EventType` value through `DE_EVENT_CLASS_TYPE`; a layer-owned event uses `DE_CUSTOM_EVENT_CLASS(Name)` and returns `EventType::Custom`. `EventCategory` stays closed. A new event type lives in the layer that raises it (`include/DingoEngine/<Layer>/Events/`), never in Core's enum.
+- Window and input events are immediate: `Application::OnEvent` walks layers top-down and stops at `Handled`.
+- `PostEvent(std::unique_ptr<Event>)` (`Events/EventQueue.h`, any thread) queues; payloads hold values or never-reused ids, never pointers. `Internal::DeliverPostedEvents(LayerStack&)` (`src/DingoEngine/Events/PostedEvents.h`, on the layer check's engine-internal list) swaps the queue out under its mutex, then per event calls the `Internal::Subscribe<T>` handlers (engine systems that are not layers; `Unsubscribe(token)` on the main thread) and every layer top-down, resetting `Handled` before each. Posted during delivery = next delivery.
+- Delivery points (frozen through 1.x, `docs/application-and-layers.md` "Your own event types"): after `AssetManager::Update` and after the layer `OnUpdate` loop in `RunWindowed` and `RunHeadless` (render thread parked; never before `BeginFrame`), and once per iteration on the paused path. `Destroy` clears the queue before `m_LayerStack.Clear()`, and the queue and subscriptions at its end, so a restart starts empty.
 
 ## Backend hiding
 
@@ -235,7 +240,7 @@ Sections (Grep `## <name>`):
 ## Failure contracts
 
 - `Model::LoadFromFile`, `Font::Create` and (v0.6) `Texture::CreateFromFile` return `nullptr` on failure, so a wrong path fails loudly, not with a broken object.
-- Since v0.6.3 every raw file factory (those three, `Shader::Create`/`CreateFromFile`, `AudioEngine::LoadClip`) resolves a relative path through `Internal::ResolveRawAssetPath` (`src/DingoEngine/Asset/AssetPath.h`): under the asset root if the file exists there, else unchanged, i.e. cwd-relative.
+- Since v0.6.3 every raw file factory (those three, `Shader::Create`/`CreateFromFile`, `AudioEngine::LoadClip`) resolves a relative path through `Internal::ResolveRawAssetPath` (`src/DingoEngine/Core/AssetPath.h`, defined in Core over `VirtualFileSystem`): under the asset root if the file exists there, else unchanged, i.e. cwd-relative.
 - The `AssetManager` layers its own contract on top: failed loads stay registered with `State == Failed` and `Get*` returns nullptr.
 - Physics per-body calls are no-ops (getters return identity) on invalid/stale handles.
 

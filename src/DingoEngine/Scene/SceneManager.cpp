@@ -2,8 +2,7 @@
 #include "DingoEngine/Scene/SceneManager.h"
 #include "DingoEngine/Scene/Scene.h"
 #include "DingoEngine/Scene/SceneRenderer.h"
-
-#include "DingoEngine/Core/Application.h"
+#include "SceneServices.h"
 
 namespace Dingo
 {
@@ -86,8 +85,9 @@ namespace Dingo
 
 	void SceneManager::OnRender()
 	{
-		if (m_ActiveScene && !Application::Get().IsHeadless())
-			Application::Get().GetSceneRenderer().Render(*m_ActiveScene);
+		SceneRenderer* renderer = Internal::GetSceneServices().Renderer;
+		if (m_ActiveScene && renderer)
+			renderer->Render(*m_ActiveScene);
 	}
 
 	void SceneManager::Clear()

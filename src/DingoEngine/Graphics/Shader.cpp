@@ -1,7 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/Shader.h"
 #include "DingoEngine/Graphics/GraphicsDevice.h"
-#include "DingoEngine/Asset/AssetPath.h"
+#include "DingoEngine/Core/AssetPath.h"
 #include "DingoEngine/Core/FileSystem.h"
 
 #include "PushConstants.h"

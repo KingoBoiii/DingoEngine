@@ -4,7 +4,7 @@
 #include "DingoEngine/Scene/Components.h"
 #include "DingoEngine/Scene/Systems/HierarchySystem.h"
 #include "DingoEngine/Scene/Systems/RuntimeComponents.h"
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Scene/SceneServices.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 
 namespace Dingo
@@ -43,7 +43,9 @@ namespace Dingo
 
 			void SyncListenerAndSources(entt::registry& registry, HierarchySystem::WorldMemo& memo)
 			{
-				AudioEngine& audio = Application::Get().GetAudioEngine();
+				AudioEngine* audio = GetSceneServices().Audio;
+				if (!audio)
+					return;
 				memo.Begin(registry);
 
 				auto sourceView = registry.view<AudioSourceRuntime, AudioSourceComponent>();
@@ -52,7 +54,7 @@ namespace Dingo
 					if (!sourceView.get<AudioSourceComponent>(handle).Spatialized)
 						continue;
 
-					audio.SetPosition(sourceView.get<AudioSourceRuntime>(handle).Sound, PositionOf(registry, handle, memo));
+					audio->SetPosition(sourceView.get<AudioSourceRuntime>(handle).Sound, PositionOf(registry, handle, memo));
 				}
 
 				// Primary listener search mirrors CameraUtils::FindPrimaryCamera: first
@@ -77,18 +79,18 @@ namespace Dingo
 
 				if (registry.all_of<Transform3DComponent>(listenerHandle))
 				{
-					audio.SetListenerPosition(memo.Position(listenerHandle));
+					audio->SetListenerPosition(memo.Position(listenerHandle));
 
 					// Orientation only comes from a 3D transform (same convention as the
 					// perspective camera view in CameraUtils::ViewProjection: the entity's local
 					// -Z is forward, +Y is up). A 2D listener has no rotation to derive this
 					// from, so it keeps whatever orientation the engine already has.
 					const glm::quat rotation = memo.Rotation(listenerHandle);
-					audio.SetListenerOrientation(rotation * glm::vec3(0.0f, 0.0f, -1.0f), rotation * glm::vec3(0.0f, 1.0f, 0.0f));
+					audio->SetListenerOrientation(rotation * glm::vec3(0.0f, 0.0f, -1.0f), rotation * glm::vec3(0.0f, 1.0f, 0.0f));
 				}
 				else
 				{
-					audio.SetListenerPosition(PositionOf(registry, listenerHandle, memo));
+					audio->SetListenerPosition(PositionOf(registry, listenerHandle, memo));
 				}
 			}
 
@@ -101,9 +103,11 @@ namespace Dingo
 				if (!source.Clip)
 					return;
 
-				AudioEngine& audio = Application::Get().GetAudioEngine();
+				AudioEngine* audio = GetSceneServices().Audio;
+				if (!audio)
+					return;
 				if (const AudioSourceRuntime* runtime = registry.try_get<AudioSourceRuntime>(handle))
-					audio.Stop(runtime->Sound);
+					audio->Stop(runtime->Sound);
 
 				SoundPlayParams params;
 				params.Volume = source.Volume;
@@ -117,7 +121,7 @@ namespace Dingo
 					params.Attenuation = source.Attenuation;
 				}
 
-				const AudioSoundId sound = audio.Play(source.Clip, params);
+				const AudioSoundId sound = audio->Play(source.Clip, params);
 				if (sound != k_InvalidSound)
 					registry.emplace_or_replace<AudioSourceRuntime>(handle).Sound = sound;
 				else
@@ -136,7 +140,8 @@ namespace Dingo
 				if (!runtime)
 					return;
 
-				Application::Get().GetAudioEngine().Stop(runtime->Sound);
+				if (AudioEngine* audio = GetSceneServices().Audio)
+					audio->Stop(runtime->Sound);
 				registry.remove<AudioSourceRuntime>(handle);
 			}
 
@@ -144,12 +149,11 @@ namespace Dingo
 			{
 				// Reachable from ~Scene (via Clear) — a static-lifetime scene can be destroyed
 				// after the Application is gone, when there is no engine left to stop.
-				if (Application::HasInstance())
+				if (AudioEngine* audio = GetSceneServices().Audio)
 				{
-					AudioEngine& audio = Application::Get().GetAudioEngine();
-					registry.view<AudioSourceRuntime>().each([&audio](const AudioSourceRuntime& runtime)
+					registry.view<AudioSourceRuntime>().each([audio](const AudioSourceRuntime& runtime)
 					{
-						audio.Stop(runtime.Sound);
+						audio->Stop(runtime.Sound);
 					});
 				}
 

@@ -1,10 +1,10 @@
 #include "depch.h"
 
-#include "DingoEngine/UI/DebugPanels.h"
+#include "DingoEngine/Runtime/DebugPanels.h"
 #include "DingoEngine/Core/PathText.h"
 #include "DingoEngine/Core/LaunchFlags.h"
 
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Input.h"
 #include "DingoEngine/Core/Profiler.h"
 #include "DingoEngine/Graphics/Renderer2D.h"
@@ -37,7 +37,7 @@
 #include <vector>
 
 // ImGui-backed implementation of the engine's renderer debug panels
-// (DingoEngine/UI/DebugPanels.h). Like ImGuiUI.cpp, this is one of the only
+// (DingoEngine/Runtime/DebugPanels.h). Like ImGuiUI.cpp, this is one of the only
 // translation units that includes <imgui.h>; clients call only Dingo::UI.
 
 namespace Dingo::Internal

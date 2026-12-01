@@ -1,5 +1,5 @@
 #pragma once
-#include "DingoEngine/Core/Application.h"
+#include "DingoEngine/Runtime/Application.h"
 
 #if DE_DISTRIBUTION && DE_PLATFORM_WINDOWS
 
