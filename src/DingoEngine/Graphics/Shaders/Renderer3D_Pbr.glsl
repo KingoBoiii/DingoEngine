@@ -117,13 +117,9 @@ vec3 PbrAmbient(vec3 diffuseColor, vec3 F0, float roughness, float NoV, float oc
 	vec3 flatAmbient = SrgbToLinear(AmbientColor.rgb) * (diffuseColor + EnvBRDFApprox(F0, roughness, NoV)) * occlusion;
 
 	vec3 reflected = reflect(-toCamera, normal);
-	vec3 lookupNormal = DE_RotateY(normal, EnvironmentParams.z, EnvironmentParams.w);
 	vec3 lookupReflected = DE_RotateY(reflected, EnvironmentParams.z, EnvironmentParams.w);
 
-	vec3 irradiance = vec3(0.0);
-	for (int i = 0; i < 9; ++i)
-		irradiance += Sh[i].rgb * DE_ShBasis(i, lookupNormal);
-	irradiance = max(irradiance, vec3(0.0));
+	vec3 irradiance = max(DE_ShIrradiance(Sh[0].rgb, Sh[1].rgb, Sh[2].rgb, Sh[3].rgb, Sh[4].rgb, Sh[5].rgb, Sh[6].rgb, Sh[7].rgb, Sh[8].rgb, normal), vec3(0.0));
 
 	vec3 prefiltered = textureLod(samplerCube(u_EnvironmentSpecular, u_EnvironmentSampler), lookupReflected, DE_PrefilterLod(roughness)).rgb;
 	vec2 dfg = textureLod(sampler2D(u_EnvironmentBrdf, u_EnvironmentSampler), DE_BrdfLutUv(NoV, roughness), 0.0).rg;

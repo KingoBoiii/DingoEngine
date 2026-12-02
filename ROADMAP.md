@@ -841,6 +841,54 @@ tests 282/282. Build Windows and Build Linux, with their smoke tests, passed on 
 
 ---
 
+## v1.4.0 — Scene files and prefabs
+**Status**: planned (not released).
+
+A minor release that makes a level data: a scene saves to a JSON `.dscene` file and loads back, an entity tree
+saves as a `.dprefab` and spawns any number of times, and the game's own components and scripts take part by
+name. Everything is additive; a game that never calls `SceneSerializer` is unchanged.
+[Scene files and prefabs](docs/scene-files.md).
+
+**Scene files**
+
+- `SceneSerializer::Save`/`Load` (and `ToSaveData`/`FromSaveData`) write every entity with its UUID, name,
+  parent, joint, active flag and built-in components. Keys are sorted, so saving a loaded scene again gives the
+  same bytes. A field the file lacks keeps its default; an unknown field, component or enum name warns once.
+
+**Resource references**
+
+- `SceneResources` names what components point at: `asset:<path>` (and `asset:<path>#<n>` for a model's
+  submesh), `box:` and `sphere:` primitive meshes, and `res:<name>` for objects the game registers.
+  An unresolved reference leaves a null field with one warning instead of losing the entity.
+
+**Game components and scripts**
+
+- `SceneSerializer::RegisterComponent<T>` and `RegisterScript<T>` put a game component or a script in scene
+  files by name, with `SceneReadContext::MapEntity` for entity references.
+
+**Prefabs**
+
+- `.dprefab` is an asset type. `SavePrefab` writes a subtree, and `Scene::Instantiate(prefab, resources,
+  PrefabPlacement)` spawns it with fresh UUIDs, references inside the prefab remapped, a placement for the
+  root, bodies built at once in a running scene and scripts attached parent-first.
+
+**Packing and hot reload**
+
+- A `.dscene` in a `.dpak` is read through the virtual file system and shadows a loose one; a loose scene keeps
+  its `.tmp`/`.bak` recovery, and `*.bak` and `*.tmp` files are never packed. A `.dprefab` is hot-reload
+  watched: the `Prefab` pointer stays, the id changes, existing instances are untouched.
+
+**DungeonCrawler3D showcase**
+
+- The level is a shell `.dscene` plus `floor`, `wall`, `player`, `skeleton` and `treasure` prefabs that the
+  generator instantiates. Walls are spawned in C++ for speed, with `wall.dprefab` kept as the reference.
+  `--hot-reload` and `--check` are new flags.
+
+**Test**: `--test=files`, `--test=prefabs` and `--test=pack` in the test app, the unit-test doctests, and
+`DungeonCrawler3D --check`.
+
+---
+
 ## Modules — shipped out of band
 Not every system earns a slot in the version train. Some ship as optional **modules**: separately
 versioned add-ons that layer onto a released engine, so they neither block a milestone nor force

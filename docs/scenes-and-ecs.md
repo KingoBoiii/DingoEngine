@@ -71,7 +71,7 @@ An entity destroyed from a script keeps its UUID until the end of that update pa
 | `TagComponent` / `IDComponent` | Name / `UUID` (added automatically) |
 | `CameraComponent` | `ProjectionType Type` (`Orthographic`/`Perspective`), ortho `OrthographicSize`/`OrthoNear`/`OrthoFar`, perspective `FOV`/`PerspNear`/`PerspFar`, `bool Primary`; the camera the `SceneRenderer` views the scene through |
 | `PostProcessComponent` (v0.9) | `PostProcessSettings Settings` (`Enabled`, false by default; `Tone`: operator, exposure, knee, white point; `Bloom`; `AmbientOcclusion`; `AntiAliasing`: FXAA, with or without `Enabled`); on the primary perspective camera, the `SceneRenderer` runs the 3D pass through the post chain. See [Post-processing](post-processing.md) |
-| `DirectionalLightComponent` | `glm::vec3 Direction` (the way the light travels), `glm::vec3 Color` and `float Intensity` (v0.7), `float Ambient` (deprecated, 0 by default, removed in 2.0: use an `AmbientLightComponent`), `bool CastShadows`, `float ShadowStrength` and `uint32_t ShadowCasterGroups` (v0.9, see [Shadows](shadows.md)), `float VolumetricIntensity` (v1.3, default 1: how much it scatters in [volumetric fog](volumetrics.md); 0 keeps it out of the haze) — a sun |
+| `DirectionalLightComponent` | `glm::vec3 Direction` (the way the light travels), `glm::vec3 Color` and `float Intensity` (v0.7), `float Ambient` (deprecated, 0 by default, removed in 2.0: use an `AmbientLightComponent`), `bool CastShadows`, `float ShadowStrength` and `uint32_t ShadowCasterGroups` (v0.9, see [Shadows](shadows.md)), `uint32_t ShadowCascadeUpdateInterval` (v1.3.5, default 0 = the renderer's setting, see [Cascade update interval](shadows.md#cascade-update-interval)), `float VolumetricIntensity` (v1.3, default 1: how much it scatters in [volumetric fog](volumetrics.md); 0 keeps it out of the haze) — a sun |
 | `ParticleEmitterComponent` (v0.9) | `ParticleEffect* Effect`, `bool Playing`, `float RateScale`, `bool WorldSpace` — GPU particles from the entity's world transform, stepped by `Scene::OnUpdate` and drawn by the `SceneRenderer`; `Scene::EmitParticles` / `EmitParticlesAt` fire bursts. See [Particles](particles.md) |
 | `ParticleEventComponent` (v0.9) | `Bindings` (`Bind(event, emitterUUID, count)`, `BindRange(event, emitterUUID)`) — the entity's animation events burst emitter entities or play them while a range is open. See [Particles](particles.md#from-animation-events) |
 | `AmbientLightComponent` (v0.7) | `glm::vec3 Color`, `float Intensity` — light that reaches every face equally; all of them add up |
@@ -833,6 +833,9 @@ bullet.AddComponent<SpriteRendererComponent>(SpriteRendererComponent{ yellow });
 bullet.AddScript<BulletScript>(glm::vec2{ 0.0f, 20.0f });
 ```
 
+Behaviours update in entity index order (ascending), the same rule lights use, on every run and platform.
+A new entity that reuses a destroyed entity's index takes that slot in the order. A script attached during an update first runs on the next frame.
+
 `Scene::OnUpdate(dt)` drives every behaviour's `OnFixedUpdate` and `OnUpdate`, then the animators
 (and their events' `OnAnimationEvent`), then physics. It caps
 `dt` at 4/60 s for all of them, so a stall (a cold shader compile, a breakpoint) runs the scene slow
@@ -995,8 +998,8 @@ scene.Each<Listener, Queue>([](Entity entity, Listener& listener, Queue& queue)
   struct holding a `std::vector<std::unique_ptr<Item>>`) opts out with
   `template<> struct Dingo::ComponentTraits<Inventory> { static constexpr bool Copyable = false; };`.
 - Views include inactive entities; filter with `entity.IsActiveInHierarchy()` when it matters.
-- Built-in components can't be viewed or sorted, and saving game components is the game's job: the
-  engine doesn't enumerate or serialise them.
+- Built-in components can't be viewed or sorted. Scene files save a game component only when the game
+  registers it (see [Scene files](#scene-files)); the engine otherwise never serialises one.
 
 ### Lifetime: what the engine handles for you
 
@@ -1016,6 +1019,10 @@ scene.Each<Listener, Queue>([](Entity entity, Listener& listener, Queue& queue)
   Entity b = GetScene().CreateEntity("Bullet");                        // may move `t`
   b.GetComponent<TransformComponent>().Position = muzzle;              // use the copy
   ```
+
+## Scene files
+
+`SceneSerializer` saves a `Scene` to a JSON file and builds one back, and a `.dprefab` file holds an entity tree that `Scene::Instantiate` spawns any number of times. Both, with game components and scripts, resource references, packing and hot reload, are in [Scene files and prefabs](scene-files.md).
 
 ## SceneManager: multiple scenes & lifecycle
 
@@ -1149,5 +1156,5 @@ in a real game.
 - A settings component is read when the object it describes is built; editing it on a live body
   changes nothing until the body is rebuilt.
 - 2D and 3D transforms don't convert into each other in a mixed hierarchy.
-- A view takes game components only, never a built-in one, and the engine neither enumerates nor
-  saves game components.
+- A view takes game components only, never a built-in one, and scene files save only the game
+  components the game registers.

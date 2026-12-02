@@ -6,83 +6,28 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
 #include <cmath>
 #include <format>
+#include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
-	// Unlit "glow" material for the treasures: tints the mesh's vertex colour toward a
-	// glow colour by a pulsing intensity. Showcases a custom per-mesh shader that reads
-	// the engine scene UBO at binding 0 (for the view-projection) plus its own material
-	// uniform at binding 1.
-	constexpr const char* k_GlowShaderSource = R"(
-#type vertex
-#version 450
-
-layout(location = 0) in vec3 a_Position;
-layout(location = 1) in vec3 a_Normal;
-layout(location = 2) in vec4 a_Color;
-
-layout(std140, binding = 0) uniform CameraData
-{
-	mat4 ViewProjection;
-	vec4 LightDirection;
-	vec4 Ambient;
-};
-
-layout(location = 0) out vec4 v_Color;
-layout(location = 1) out vec3 v_Normal;
-
-void main()
-{
-	gl_Position = ViewProjection * vec4(a_Position, 1.0);
-	v_Color = a_Color;
-	v_Normal = a_Normal;
-}
-
-#type fragment
-#version 450
-
-layout(location = 0) in vec4 v_Color;
-layout(location = 1) in vec3 v_Normal;
-
-layout(std140, binding = 1) uniform GlowParams
-{
-	vec4 GlowColor; // rgb tint
-	vec4 Params;    // x = intensity
-};
-
-layout(location = 0) out vec4 o_Color;
-
-void main()
-{
-	// Emissive tint toward GlowColor by the pulsing intensity, with a touch of facet
-	// shading from the normal (which also keeps the shared layout's normal consumed).
-	float facet = 0.8 + 0.2 * (normalize(v_Normal).y * 0.5 + 0.5);
-	vec3 color = mix(v_Color.rgb, GlowColor.rgb, clamp(Params.x, 0.0, 1.0)) * facet;
-	o_Color = vec4(color, v_Color.a);
-}
-)";
-
-	// CPU mirror of the binding-1 UBO above (std140: two vec4s).
-	struct GlowParams
-	{
-		glm::vec4 GlowColor{ 1.0f, 0.95f, 0.55f, 1.0f };
-		glm::vec4 Params{ 0.0f };
-	};
-
-	// --seed=<n> picks the first dungeon only (0 = random). The flag lives outside the controller
-	// because R restarts the scene with a brand-new controller.
+	// --seed=<n> picks the first dungeon only (0 = random); --check without a seed uses 1. The flag
+	// lives outside the controller because R restarts the scene with a brand-new controller.
 	unsigned int TakeSeedArgument()
 	{
 		static bool s_Taken = false;
 		if (std::exchange(s_Taken, true))
 			return 0;
 
-		auto seed = Dingo::Application::Get().GetCommandLineArgs().Get("seed");
+		const auto& args = Dingo::Application::Get().GetCommandLineArgs();
+		auto seed = args.Get("seed");
 		if (!seed)
-			return 0;
+			return args.Get("check").has_value() ? 1 : 0;
 
 		unsigned int value = 0;
 		const auto [end, error] = std::from_chars(seed->data(), seed->data() + seed->size(), value);
@@ -93,10 +38,45 @@ void main()
 		}
 		return value;
 	}
+
+	Dingo::Entity FindByName(Dingo::Scene& scene, const char* name)
+	{
+		Dingo::Entity found;
+		scene.ForEachEntity([&](Dingo::Entity entity)
+		{
+			if (!found.IsValid() && entity.GetName() == name)
+				found = entity;
+		});
+		return found;
+	}
+
+	// A treasure's bob phase from where it stands, so a reloaded level bobs the same way.
+	float PhaseFromPosition(const glm::vec3& position)
+	{
+		const auto cell = [](float v) { return static_cast<std::uint32_t>(static_cast<std::int32_t>(std::lround(v))); };
+		std::uint32_t hash = cell(position.x) * 73856093u ^ cell(position.z) * 19349663u;
+		hash ^= hash >> 15;
+		hash *= 2246822519u;
+		hash ^= hash >> 13;
+		return static_cast<float>(hash % 628u) * 0.01f;
+	}
 }
 
 namespace Dingo
 {
+	void RegisterGameScripts()
+	{
+		static bool s_Registered = false;
+		if (std::exchange(s_Registered, true))
+			return;
+
+		SceneSerializer::RegisterScript<DungeonControllerScript>("DungeonController");
+		SceneSerializer::RegisterScript<HudScript>("Hud");
+		SceneSerializer::RegisterScript<PlayerScript>("Player");
+		SceneSerializer::RegisterScript<EnemyScript>("Enemy");
+		SceneSerializer::RegisterScript<TreasureScript>("Treasure");
+	}
+
 	// ======================================================================
 	// DungeonControllerScript — builds the world and runs the game loop
 	// ======================================================================
@@ -112,23 +92,10 @@ namespace Dingo
 
 		m_Night = Application::Get().GetCommandLineArgs().Get("night").has_value();
 
-		GetScene().SetClearColor({ 0.05f, 0.06f, 0.09f, 1.0f });
-		GetScene().SetGravity(GRAVITY); // vec3 overload -> the 3D world
-
-		// Custom per-mesh material for the treasures (created before BuildDungeon spawns
-		// them). SetUniform now so the binding-1 UBO exists before the first draw.
-		m_GlowShader = Shader::CreateFromSource("TreasureGlowShader", k_GlowShaderSource);
-		m_GlowMaterial = Material::Create(MaterialParams()
-			.SetDebugName("TreasureGlow")
-			.SetShader(m_GlowShader)
-			.SetCullMode(CullMode::None));
-		m_GlowMaterial->SetUniform(GlowParams{});
-
-		SetupCameraAndLight();
+		FindCameraAndLight();
+		if (m_Night)
+			ApplyNight();
 		BuildDungeon();
-
-		// HUD owns its own UI camera + entities (drawn as the SceneRenderer's 2D overlay).
-		GetScene().CreateEntity("Hud").AddScript<HudScript>(&m_Context);
 
 		UpdateCamera(); // frame a correct view before the first render
 		// Scripts start before physics (Scene::OnStart), so every rigid body
@@ -142,12 +109,8 @@ namespace Dingo
 		UpdateCamera();
 
 		// Pulse the shared treasure-glow material (a per-material uniform at binding 1).
-		if (m_GlowMaterial)
-		{
-			GlowParams params;
-			params.Params.x = 0.35f + 0.35f * std::sin(m_Context.ElapsedTime * 3.0f);
-			m_GlowMaterial->SetUniform(params);
-		}
+		if (m_Resources)
+			m_Resources->SetGlowIntensity(0.35f + 0.35f * std::sin(m_Context.ElapsedTime * 3.0f));
 
 		if (m_Context.CurrentState != GameContext::State::Playing)
 			return;
@@ -165,10 +128,6 @@ namespace Dingo
 
 	void DungeonControllerScript::OnDestroy()
 	{
-		// The controller owns the treasures' glow material + shader (created in OnStart).
-		DestroyAndDelete(m_GlowMaterial);
-		DestroyAndDelete(m_GlowShader);
-
 		// The controller owns the character part models (loaded in OnStart).
 		for (Model*& model : m_PartModels)
 			DestroyAndDelete(model);
@@ -224,41 +183,50 @@ namespace Dingo
 		for (int row = 0; row < m_GridRows; ++row)
 			for (int col = 0; col < m_GridCols; ++col)
 				if (dungeon.Map[row][col] == '#')
-					SpawnWall(CellToWorld(col, row, WALL_HEIGHT * 0.5f), { TILE, WALL_HEIGHT, TILE }, WallColor(col, row));
+					SpawnWall(CellToWorld(col, row, WALL_HEIGHT * 0.5f), WallColor(col, row));
 
 		m_Context.Player = SpawnPlayer(CellToWorld(dungeon.PlayerSpawn.x, dungeon.PlayerSpawn.y, PLAYER_RADIUS + 0.05f));
 
 		for (const glm::ivec2& cell : dungeon.EnemySpawns)
 			SpawnEnemy(CellToWorld(cell.x, cell.y, PLAYER_RADIUS + 0.05f));
 
-		float phase = 0.0f;
 		for (const glm::ivec2& cell : dungeon.TreasureSpawns)
 		{
-			SpawnTreasure(CellToWorld(cell.x, cell.y, TREASURE_Y), phase);
-			phase += 1.0f;
+			SpawnTreasure(CellToWorld(cell.x, cell.y, TREASURE_Y));
 			m_Context.TotalTreasure++;
 		}
 	}
 
+	Entity DungeonControllerScript::Spawn(const Prefab& prefab, std::optional<glm::vec3> position)
+	{
+		PrefabPlacement placement;
+		placement.Position = position;
+		return GetScene().Instantiate(prefab, m_Resources->GetSceneResources(), placement);
+	}
+
 	Entity DungeonControllerScript::SpawnFloor(float worldWidth, float worldDepth)
 	{
-		Entity entity = GetScene().CreateEntity("Floor");
-		auto& transform = entity.AddComponent<Transform3DComponent>();
-		transform.Position = { 0.0f, -FLOOR_THICKNESS * 0.5f, 0.0f };
-		transform.Scale = { worldWidth, FLOOR_THICKNESS, worldDepth };
+		Entity entity = Spawn(*m_Resources->GetPrefabs().Floor);
+		if (!entity.IsValid() || !entity.HasComponent<Transform3DComponent>())
+		{
+			DE_WARN("DungeonCrawler3D: the floor prefab did not instantiate; skipping the floor.");
+			return entity;
+		}
 
-		entity.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Context.BoxMesh, COLOR_FLOOR));
-		entity.AddComponent<RigidBody3DComponent>(RigidBody3DComponent(BodyType3D::Static));
-		entity.AddComponent<BoxCollider3DComponent>();
+		auto& transform = entity.GetComponent<Transform3DComponent>();
+		transform.Scale.x = worldWidth;
+		transform.Scale.z = worldDepth;
 		return entity;
 	}
 
-	Entity DungeonControllerScript::SpawnWall(const glm::vec3& position, const glm::vec3& scale, const glm::vec4& color)
+	// Built directly: Scene::Instantiate costs about 9x this for the ~300 walls of a dungeon.
+	// wall.dprefab stays the reference for the same entity and is checked by --check.
+	Entity DungeonControllerScript::SpawnWall(const glm::vec3& position, const glm::vec4& color)
 	{
 		Entity entity = GetScene().CreateEntity("Wall");
 		auto& transform = entity.AddComponent<Transform3DComponent>();
 		transform.Position = position;
-		transform.Scale = scale;
+		transform.Scale = { TILE, WALL_HEIGHT, TILE };
 
 		entity.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Context.BoxMesh, color));
 		entity.AddComponent<RigidBody3DComponent>(RigidBody3DComponent(BodyType3D::Static));
@@ -268,89 +236,54 @@ namespace Dingo
 
 	Entity DungeonControllerScript::SpawnPlayer(const glm::vec3& position)
 	{
-		Entity entity = GetScene().CreateEntity("Player");
-		auto& transform = entity.AddComponent<Transform3DComponent>();
-		transform.Position = position;
-		transform.Scale = glm::vec3(1.0f);
-
-		// No MeshRenderer: the rigid body is an invisible sphere; PlayerScript spawns and
-		// drives a Character rig as the visible hero (its feet track this body).
-		entity.AddComponent<RigidBody3DComponent>(RigidBody3DComponent(BodyType3D::Dynamic));
-
-		SphereCollider3DComponent collider;
-		collider.Radius = 0.5f;
-		collider.Friction = 0.4f;
-		collider.Restitution = 0.0f;
-		entity.AddComponent<SphereCollider3DComponent>(collider);
-
-		entity.AddScript<PlayerScript>(&m_Context);
-		return entity;
+		return Spawn(*m_Resources->GetPrefabs().Player, position);
 	}
 
 	Entity DungeonControllerScript::SpawnEnemy(const glm::vec3& position)
 	{
-		Entity entity = GetScene().CreateEntity("Skeleton");
-		auto& transform = entity.AddComponent<Transform3DComponent>();
-		transform.Position = position;
-		transform.Scale = glm::vec3(1.0f);
-
-		// No MeshRenderer: the invisible sphere body is the collider; EnemyScript drives a
-		// Character rig (the skeleton) that tracks it.
-		entity.AddComponent<RigidBody3DComponent>(RigidBody3DComponent(BodyType3D::Dynamic));
-
-		SphereCollider3DComponent collider;
-		collider.Radius = 0.5f;
-		collider.Friction = 0.3f;
-		collider.Restitution = 0.1f;
-		entity.AddComponent<SphereCollider3DComponent>(collider);
-
-		entity.AddScript<EnemyScript>(&m_Context);
-		return entity;
+		return Spawn(*m_Resources->GetPrefabs().Skeleton, position);
 	}
 
-	Entity DungeonControllerScript::SpawnTreasure(const glm::vec3& position, float phase)
+	Entity DungeonControllerScript::SpawnTreasure(const glm::vec3& position)
 	{
-		// No rigid body: the player passes through and collects it by proximity.
-		Entity entity = GetScene().CreateEntity("Treasure");
-		auto& transform = entity.AddComponent<Transform3DComponent>();
-		transform.Position = position;
-		transform.Scale = glm::vec3(0.6f);
+		Entity entity = Spawn(*m_Resources->GetPrefabs().Treasure, position);
+		if (!entity.IsValid())
+		{
+			DE_WARN("DungeonCrawler3D: the treasure prefab did not instantiate; skipping a treasure.");
+			return entity;
+		}
 
-		entity.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Context.BoxMesh, COLOR_TREASURE)).Material = m_GlowMaterial;
 		if (m_Night)
 			entity.AddComponent<PointLightComponent>(PointLightComponent(glm::vec3(COLOR_TREASURE), TREASURE_LIGHT_INTENSITY, TREASURE_LIGHT_RANGE));
-		entity.AddScript<TreasureScript>(&m_Context, phase);
 		return entity;
 	}
 
-	void DungeonControllerScript::SetupCameraAndLight()
+	void DungeonControllerScript::FindCameraAndLight()
 	{
-		m_CameraEntity = GetScene().CreateEntity("Camera");
-		auto& camera = m_CameraEntity.AddComponent<CameraComponent>();
-		camera.Type = CameraComponent::ProjectionType::Perspective;
-		camera.FOV = 50.0f;
-		camera.PerspNear = 0.1f;
-		camera.PerspFar = 500.0f;
-		camera.Primary = true;
-		m_CameraEntity.AddComponent<Transform3DComponent>();
+		m_CameraEntity = FindByName(GetScene(), "Camera");
+	}
 
-		Entity sunEntity = GetScene().CreateEntity("Sun");
-		DirectionalLightComponent& sun = sunEntity.AddComponent<DirectionalLightComponent>();
-		sun.Intensity = 1.0f - DAY_AMBIENT;
-		float ambient = DAY_AMBIENT;
-		if (m_Night)
+	void DungeonControllerScript::ApplyNight()
+	{
+		Entity sunEntity = FindByName(GetScene(), "Sun");
+		if (sunEntity.IsValid())
 		{
-			sun.Color = NIGHT_MOON_COLOR;
-			sun.Intensity = NIGHT_MOON_INTENSITY * (1.0f - NIGHT_AMBIENT);
-			ambient = NIGHT_AMBIENT;
+			if (sunEntity.HasComponent<DirectionalLightComponent>())
+			{
+				DirectionalLightComponent& sun = sunEntity.GetComponent<DirectionalLightComponent>();
+				sun.Color = NIGHT_MOON_COLOR;
+				sun.Intensity = NIGHT_MOON_INTENSITY * (1.0f - NIGHT_AMBIENT);
+			}
 
-			// Its own entity, moved above the hero each frame: a light at the body's centre would
-			// sit inside the hero's mesh and leave it unlit.
-			m_Lantern = GetScene().CreateEntity("Lantern");
-			m_Lantern.AddComponent<Transform3DComponent>();
-			m_Lantern.AddComponent<PointLightComponent>(PointLightComponent(LANTERN_COLOR, LANTERN_INTENSITY, LANTERN_RANGE));
+			if (sunEntity.HasComponent<AmbientLightComponent>())
+				sunEntity.GetComponent<AmbientLightComponent>().Intensity = NIGHT_AMBIENT;
 		}
-		sunEntity.AddComponent<AmbientLightComponent>(AmbientLightComponent(glm::vec3(1.0f), ambient));
+
+		// Its own entity, moved above the hero each frame: a light at the body's centre would
+		// sit inside the hero's mesh and leave it unlit.
+		m_Lantern = GetScene().CreateEntity("Lantern");
+		m_Lantern.AddComponent<Transform3DComponent>();
+		m_Lantern.AddComponent<PointLightComponent>(PointLightComponent(LANTERN_COLOR, LANTERN_INTENSITY, LANTERN_RANGE));
 	}
 
 	void DungeonControllerScript::UpdateCamera()
@@ -376,13 +309,25 @@ namespace Dingo
 		transform.Rotation = glm::quat_cast(glm::inverse(glm::lookAt(eye, target, glm::vec3(0.0f, 1.0f, 0.0f))));
 	}
 
+	GameContext& GameScript::Context()
+	{
+		if (!m_ContextPtr)
+		{
+			static GameContext s_Detached;
+			std::vector<DungeonControllerScript*> controllers;
+			GetScene().GetScriptsOfType(controllers);
+			m_ContextPtr = controllers.empty() ? &s_Detached : &controllers.front()->GetContext();
+		}
+		return *m_ContextPtr;
+	}
+
 	// ======================================================================
 	// PlayerScript — movement, melee, contact damage
 	// ======================================================================
 
 	void PlayerScript::OnStart()
 	{
-		m_Character.Create(GetScene(), m_Context->CharParts, COLOR_PLAYER, /*withSword*/ true);
+		m_Character.Create(GetScene(), Context().CharParts, COLOR_PLAYER, /*withSword*/ true);
 	}
 
 	void PlayerScript::OnDestroy()
@@ -410,7 +355,7 @@ namespace Dingo
 		if (!GetEntity().IsValid())
 			return;
 
-		if (m_Context->CurrentState != GameContext::State::Playing)
+		if (Context().CurrentState != GameContext::State::Playing)
 		{
 			GetScene().SetLinearVelocity(GetEntity(), glm::vec3(0.0f)); // freeze when won/lost
 			UpdateRig(deltaTime, 0.0f);
@@ -455,7 +400,7 @@ namespace Dingo
 				const glm::vec3 enemyPos = enemy->GetEntity().GetComponent<Transform3DComponent>().Position;
 				if (DistanceXZ(playerPos, enemyPos) < CONTACT_RADIUS)
 				{
-					m_Context->PlayerHealth -= ENEMY_CONTACT_DAMAGE;
+					Context().PlayerHealth -= ENEMY_CONTACT_DAMAGE;
 					m_Invuln = PLAYER_INVULN;
 					m_Character.TriggerHit(); // flinch when taking contact damage
 					break;
@@ -486,7 +431,7 @@ namespace Dingo
 		auto& transform = m_AttackFx.AddComponent<Transform3DComponent>();
 		transform.Position = { playerPos.x, 0.15f, playerPos.z };
 		transform.Scale = { 1.2f, 0.2f, 1.2f };
-		m_AttackFx.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Context->SphereMesh, COLOR_ATTACK));
+		m_AttackFx.AddComponent<MeshRendererComponent>(MeshRendererComponent(Context().SphereMesh, COLOR_ATTACK));
 		m_AttackFxTime = ATTACK_FX_TIME;
 	}
 
@@ -529,14 +474,14 @@ namespace Dingo
 		m_Character.TriggerHit(); // recoil/stagger on being struck
 		if (m_Health <= 0.0f)
 		{
-			m_Context->EnemiesSlain++;
+			Context().EnemiesSlain++;
 			GetEntity().Destroy(); // deferred to the end of the update pass
 		}
 	}
 
 	void EnemyScript::OnStart()
 	{
-		m_Character.Create(GetScene(), m_Context->CharParts, COLOR_ENEMY, /*withSword*/ false);
+		m_Character.Create(GetScene(), Context().CharParts, COLOR_ENEMY, /*withSword*/ false);
 	}
 
 	void EnemyScript::OnDestroy()
@@ -561,14 +506,14 @@ namespace Dingo
 			m_Character.Update(feet, m_Facing, walkSpeed01, deltaTime);
 		};
 
-		if (m_Context->CurrentState != GameContext::State::Playing || !m_Context->Player.IsValid())
+		if (Context().CurrentState != GameContext::State::Playing || !Context().Player.IsValid())
 		{
 			GetScene().SetLinearVelocity(GetEntity(), glm::vec3(0.0f));
 			driveRig(0.0f);
 			return;
 		}
 
-		const glm::vec3 playerPos = m_Context->Player.GetComponent<Transform3DComponent>().Position;
+		const glm::vec3 playerPos = Context().Player.GetComponent<Transform3DComponent>().Position;
 		glm::vec3 toPlayer = playerPos - enemyPos;
 		toPlayer.y = 0.0f;
 		const float dist = glm::length(toPlayer);
@@ -595,21 +540,26 @@ namespace Dingo
 	// TreasureScript — spin, bob, collect
 	// ======================================================================
 
+	void TreasureScript::OnStart()
+	{
+		m_Phase = PhaseFromPosition(GetComponent<Transform3DComponent>().Position);
+	}
+
 	void TreasureScript::OnUpdate(float)
 	{
-		if (m_Context->CurrentState != GameContext::State::Playing)
+		if (Context().CurrentState != GameContext::State::Playing)
 			return;
 
 		auto& transform = GetComponent<Transform3DComponent>();
-		transform.SetRotationEuler({ 0.0f, m_Context->ElapsedTime * TREASURE_SPIN_DEG, 0.0f });
-		transform.Position.y = TREASURE_Y + std::sin(m_Context->ElapsedTime * 2.5f + m_Phase) * 0.12f;
+		transform.SetRotationEuler({ 0.0f, Context().ElapsedTime * TREASURE_SPIN_DEG, 0.0f });
+		transform.Position.y = TREASURE_Y + std::sin(Context().ElapsedTime * 2.5f + m_Phase) * 0.12f;
 
-		if (m_Context->Player.IsValid())
+		if (Context().Player.IsValid())
 		{
-			const glm::vec3 playerPos = m_Context->Player.GetComponent<Transform3DComponent>().Position;
+			const glm::vec3 playerPos = Context().Player.GetComponent<Transform3DComponent>().Position;
 			if (DistanceXZ(playerPos, transform.Position) < COLLECT_RADIUS)
 			{
-				m_Context->Collected++;
+				Context().Collected++;
 				GetEntity().Destroy();
 			}
 		}
@@ -673,7 +623,7 @@ namespace Dingo
 		const float barH = 0.45f;
 		const float barLeft = -halfW + pad;
 		const float barCenterY = halfH - 0.55f;
-		const float frac = glm::clamp(m_Context->PlayerHealth / PLAYER_MAX_HEALTH, 0.0f, 1.0f);
+		const float frac = glm::clamp(Context().PlayerHealth / PLAYER_MAX_HEALTH, 0.0f, 1.0f);
 
 		m_BarBackground.GetComponent<TransformComponent>().Position = { barLeft + barW * 0.5f, barCenterY, 0.0f };
 		m_BarBackground.GetComponent<TransformComponent>().Size = { barW, barH };
@@ -686,11 +636,11 @@ namespace Dingo
 		m_BarFill.GetComponent<SpriteRendererComponent>().Color = (frac < 0.33f) ? COLOR_HP_LOW : COLOR_HP;
 
 		m_HealthText.GetComponent<TransformComponent>().Position = { barLeft, barCenterY - 0.95f, 0.0f };
-		m_HealthText.GetComponent<TextComponent>().Text = std::format("HP {}", static_cast<int>(std::ceil(m_Context->PlayerHealth)));
+		m_HealthText.GetComponent<TextComponent>().Text = std::format("HP {}", static_cast<int>(std::ceil(Context().PlayerHealth)));
 
 		// Treasure counter (top-right): right-aligned by measuring the string width.
 		{
-			const std::string text = std::format("TREASURE  {}/{}", m_Context->Collected, m_Context->TotalTreasure);
+			const std::string text = std::format("TREASURE  {}/{}", Context().Collected, Context().TotalTreasure);
 			const float width = m_Font->GetStringWidth(text, 0.6f);
 			m_TreasureText.GetComponent<TransformComponent>().Position = { halfW - pad - width, halfH - 0.95f, 0.0f };
 			m_TreasureText.GetComponent<TextComponent>().Text = text;
@@ -699,12 +649,12 @@ namespace Dingo
 		// Controls (centered) + procedural seed (bottom-left, dim).
 		m_ControlsText.GetComponent<TransformComponent>().Position = { 0.0f, -halfH + 0.45f, 0.0f };
 		m_SeedText.GetComponent<TransformComponent>().Position = { barLeft, -halfH + 0.45f, 0.0f };
-		m_SeedText.GetComponent<TextComponent>().Text = std::format("SEED {}", m_Context->Seed);
+		m_SeedText.GetComponent<TextComponent>().Text = std::format("SEED {}", Context().Seed);
 
 		// Win / loss banner (centered).
 		auto& banner = m_Banner.GetComponent<TextComponent>();
 		m_Banner.GetComponent<TransformComponent>().Position = { 0.0f, 0.6f, 0.0f };
-		switch (m_Context->CurrentState)
+		switch (Context().CurrentState)
 		{
 			case GameContext::State::Won:
 				banner.Text = "DUNGEON CLEARED!";

@@ -56,6 +56,7 @@ namespace Dingo
 		void CheckPackaging();
 		void CheckEncryption();
 		void CheckMountedBase();
+		void CheckSceneFiles();
 		void CheckPatchAndClose();
 		void CheckDamagedPackages();
 		void FinishChecks();

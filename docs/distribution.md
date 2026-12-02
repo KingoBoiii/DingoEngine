@@ -97,7 +97,8 @@ files you are editing (the log says so: "loose files under ... are not read").
 
 Files you don't want packed go in the source root's `.dpakignore` (one glob per line, `#`
 comments; `*` stays within a folder, `**` crosses folders, a pattern without `/` matches a
-file name anywhere, a trailing `/` matches a folder) or `--exclude`. The release scripts copy
+file name anywhere, a trailing `/` matches a folder) or `--exclude`. `*.bak` and `*.tmp`
+files (the leftovers of a save) are always excluded. The release scripts copy
 licence files at the root of an example's assets beside the package as well, so they stay
 readable.
 

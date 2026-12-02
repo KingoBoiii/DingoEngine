@@ -248,6 +248,8 @@ namespace Dingo
 		uint32_t ShadowCasterGroups = 0xFFFFFFFFu;
 		/// See DirectionalLight::VolumetricIntensity.
 		float VolumetricIntensity = 1.0f;
+		/// See DirectionalLight::ShadowCascadeUpdateInterval; 0 takes the renderer's setting.
+		uint32_t ShadowCascadeUpdateInterval = 0;
 
 		// The special members touch Ambient; only a game's own use of it should warn.
 		DE_SUPPRESS_DEPRECATED_BEGIN

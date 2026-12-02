@@ -62,6 +62,10 @@ namespace Dingo
 			std::vector<entt::entity> PendingDestroy;
 			bool FlushingDestroys = false;
 
+			// True once Scene::OnStart has played the PlayOnStart sources, so an Instantiate from
+			// a script's OnStart (the scene is running by then) doesn't play them a second time.
+			bool PlayOnStartDone = false;
+
 			// Scene::AddFixedSystem, in the order they run. A removed one is emptied in place while the
 			// systems run and erased after.
 			struct FixedSystem
