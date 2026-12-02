@@ -30,6 +30,7 @@ namespace Dingo
 	// the next 600; time it with the test app's --no-vsync. --frame=N holds the camera where frame N puts it.
 	// --instancing=off turns Renderer3D's instancing off while the test runs. --static sets
 	// MeshRendererComponent::Static on every mesh, so the scene draws from its baked static geometry.
+	// --cascade-interval=N sets the shadow mode's sun ShadowCascadeUpdateInterval.
 	//
 	// The first frame draws its view with the props' depth test Less and LessEqual and checks that no visible
 	// fragments tie in depth: a tie a GPU breaks either way would make the exact comparisons flake.
@@ -120,6 +121,7 @@ namespace Dingo
 		bool     m_Instancing = true;     // --instancing=off batches every mesh on the CPU, the forced-CPU baseline
 		bool     m_WasInstancing = true;
 		bool     m_Static = false;         // --static
+		uint32_t m_CascadeInterval = 0;    // --cascade-interval=N: the shadow mode's sun updates its far cascades every N frames
 		bool     m_FoxRow = false;         // --fox-row: skinned, the camera among the foxes looking along a row
 		AnimatorCullingMode m_AnimatorCulling = AnimatorCullingMode::AlwaysAnimate; // --animator-culling=always|pause|reduce
 		bool     m_ArgsRead = false;

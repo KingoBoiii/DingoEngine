@@ -178,10 +178,28 @@ runtime:
 | `DepthBias`, `SlopeBias` | 4, 2 | Push the stored depth away from the light, in depth steps and times the triangle's slope. |
 | `NormalBias` | 1.5 | Moves the point a lit surface looks up along its normal, in the cascade's (or the light tile's) texels. |
 | `LocalShadowResolution` | 1024 | The tile of the two highest-ranked shadowed spot lights; see [Point and spot lights](#point-and-spot-lights). A power of two from 128 to `AtlasSize / 2`. |
+| `CascadeUpdateInterval` | 1 | 1 to 4. 1 redraws every cascade whose key changed, as before; N redraws the first cascade every scene and each other one every Nth, in turn, see [Cascade update interval](#cascade-update-interval). |
 | `DebugCascades` | false | Tints the scene red, green, blue and yellow by cascade (also a checkbox in F4). |
 
 **Acne** (a lit surface striped with its own shadow) means too little bias: raise `NormalBias` first,
 then `SlopeBias`. **Peter-panning** (a shadow detached from the foot of its caster) means too much.
+
+### Cascade update interval
+
+A moving camera moves the cascades past the first one only a little each frame, but its tile is
+still redrawn each time. With `CascadeUpdateInterval` above 1 the cascades past the first one wait
+between turns: cascade `c` is redrawn when `(Renderer::GetFrameIndex() + c) % N == 0` and on the
+other frames keeps the tile it drew and the view it drew it with, while the cascade's split distance
+still follows the camera. Their casters and
+the sun can therefore lag by up to N - 1 frames, so moving objects can leave a shadow behind them
+in the far cascades. To let the camera move inside a kept tile, those cascades are fitted 15% wider
+(a little less resolution), and a kept tile is dropped and redrawn early when the camera has left
+it, the sun has turned, the cascade's split or resolution has changed, or a caster has moved nearer
+the sun than the tile reaches. The first cascade is always current and the cascade ends are the
+same at any interval. The default of 1 changes nothing: no tile is kept and no cascade is fitted
+wider. A directional light can override the setting for itself with
+`DirectionalLight::ShadowCascadeUpdateInterval` (`DirectionalLightComponent`'s field, 0 takes the
+renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
 
 ## How it works
 
@@ -196,12 +214,22 @@ then `SlopeBias`. **Peter-panning** (a shadow detached from the foot of its cast
   draws from the same skin arena once more, pushing its base again.
   The clip distances need Vulkan's `shaderClipDistance`; on a GPU without it
   (`GraphicsContext::SupportsClipDistance()` false) no shadows are drawn and Renderer3D warns once.
+- **Kept tiles.** Each tile is keyed on everything that decides its pixels: its view, the casters that
+  reach it (mesh, material, transform, pose and caster groups) and the shadow settings. A tile whose
+  key matches what the atlas already holds is neither cleared nor drawn, so a still scene redraws
+  nothing and a moving light or caster redraws only the tiles it touches; the dirty tiles are cleared
+  with one quad each. Changing `SetShadowSettings` (other than `NormalBias`, `DebugCascades` and `CascadeUpdateInterval`) or a
+  shadow shader reload redraws everything. `Statistics::ShadowViewsDrawn` and `ShadowTilesCached`
+  count the tiles redrawn and kept, and F4's Renderer tab has a "Keep unchanged tiles" checkbox to
+  compare. Anything else that writes to the atlas (`GetShadowAtlas`) must call
+  `Renderer3D::InvalidateShadowCache` afterwards.
 - **Filtering.** The lit shader reads each cascade through a comparison sampler: 3 x 3 taps of the
   hardware's 2 x 2 comparison, 16 texels in all, kept inside the tile.
 - **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
   caster only enters it when its bounds reach a cascade or a casting light's view (and the light's
   caster groups), and the bounds of every caster still set each cascade's depth range, culled or
-  not; `Statistics::CulledCasters` counts what was left out. Its GPU time shows as `Shadows` in the F8 Profiler tab. F4's Renderer tab shows the
+  not; `Statistics::CulledCasters` counts what was left out (a scene whose tiles are all kept draws
+  none of them). Its GPU time shows as `Shadows` in the F8 Profiler tab. F4's Renderer tab shows the
   cascades, where each ends, the casters and the atlas itself.
 
 ## Custom shaders
@@ -242,6 +270,11 @@ cube faces, while the open floor, across the faces' seams and below the light, i
 eight of twelve casting lights get a shadow and the other four light unshadowed; that the same
 still scene draws the same picture in two consecutive frames; and that the budget fade visibly dims
 the last light inside the budget and lightens the shadow at the shadow slots' edge.
+After the probe checks it runs twenty-one frames of the sun scene with a moving sphere and checks
+that at an interval of 1 every cascade the sphere reaches is redrawn each frame, that at 4 the first
+cascade and at most one other are, that the cascade ends are the same, that a scene that has stopped
+moving redraws nothing and draws the same picture four frames apart, that its shadows still darken
+the floor, and that moving the camera 40 m redraws every cascade.
 Over the next frames it checks that probes read 0 behind the sun's box, the spot light's box, a
 point light's pillar and (through `Scene::GetLightVisibility`) a `ShadowsOnly` box, 1 in the open
 and at once for a light without a shadow, and in between at the sun's PCF edge.
@@ -273,3 +306,9 @@ in a medium take one comparison tap of their shadow slot per sample, and
   camera, so a point off screen answers 1.
 - A light's caster groups don't spare its slot or its tiles, and an excluded mesh still widens the
   cascades' depth range.
+- With `CascadeUpdateInterval` above 1 a moving caster's shadow in a far cascade lags by up to N - 1
+  frames, and the cascades are a little coarser.
+- A moving or turning camera moves the sun's cascades, so at the default interval of 1 their tiles
+  are redrawn every frame the camera moves; kept tiles pay off for local lights and a still view.
+  `CascadeUpdateInterval` above 1 spreads that cost: the cascades past the first one redraw on their
+  turns, and in between the camera can move a little inside the tile each one kept.

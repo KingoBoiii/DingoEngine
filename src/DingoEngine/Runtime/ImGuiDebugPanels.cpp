@@ -390,7 +390,7 @@ namespace Dingo::Internal
 			ImGui::TextDisabled("None cast: no light with CastShadows, or nothing that casts.");
 		else
 		{
-			ImGui::Text("Tiles      : %u rendered into the atlas", stats3D.ShadowViews);
+			ImGui::Text("Tiles      : %u in the atlas, %u redrawn, %u kept from an earlier scene", stats3D.ShadowViews, stats3D.ShadowViewsDrawn, stats3D.ShadowTilesCached);
 			ImGui::Text("Cascades   : %u   ends at %.1f / %.1f / %.1f / %.1f along the view", stats3D.ShadowCascades,
 				stats3D.ShadowCascadeEnds[0], stats3D.ShadowCascadeEnds[1], stats3D.ShadowCascadeEnds[2], stats3D.ShadowCascadeEnds[3]);
 			BudgetBar("Shadowed", stats3D.ShadowedLights, std::min(caps3D.MaxShadowedLocalLights, Renderer3D::k_MaxShadowedLocalLights));
@@ -406,6 +406,17 @@ namespace Dingo::Internal
 		Renderer3DShadowSettings shadowSettings = mutableRenderer3D.GetShadowSettings();
 		if (ImGui::Checkbox("Tint by cascade", &shadowSettings.DebugCascades))
 			mutableRenderer3D.SetShadowSettings(shadowSettings);
+		int cascadeInterval = static_cast<int>(shadowSettings.CascadeUpdateInterval);
+		if (ImGui::SliderInt("Cascade update interval", &cascadeInterval, 1, static_cast<int>(Renderer3D::k_MaxCascadeUpdateInterval)))
+		{
+			shadowSettings.CascadeUpdateInterval = static_cast<uint32_t>(cascadeInterval);
+			mutableRenderer3D.SetShadowSettings(shadowSettings);
+		}
+		if (stats3D.ShadowCascades > 0 && Internal::Renderer3DAccess::CascadeInterval(mutableRenderer3D) != shadowSettings.CascadeUpdateInterval)
+			ImGui::TextDisabled("The sun's own interval (%u) overrides this", Internal::Renderer3DAccess::CascadeInterval(mutableRenderer3D));
+		bool shadowCache = Internal::Renderer3DAccess::ShadowCacheEnabled(mutableRenderer3D);
+		if (ImGui::Checkbox("Keep unchanged tiles", &shadowCache))
+			Internal::Renderer3DAccess::SetShadowCacheEnabled(mutableRenderer3D, shadowCache);
 
 		if (Framebuffer* atlas = mutableRenderer3D.GetShadowAtlas())
 		{
