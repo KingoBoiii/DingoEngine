@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Scene/Systems/PhysicsSync.h"
 
+#include "DingoEngine/Core/Profiler.h"
 #include "DingoEngine/Scene/Components.h"
 #include "DingoEngine/Scene/Systems/HierarchySystem.h"
 #include "DingoEngine/Scene/Systems/RuntimeComponents.h"
@@ -187,26 +188,35 @@ namespace Dingo
 
 			m_ChildWriteBacks.clear();
 
-			auto view = registry.view<RigidBody3DRuntime, Transform3DComponent>();
-			for (entt::entity handle : view)
 			{
-				// Static bodies never move — skip the read-back so we don't churn over
-				// them or revert a runtime edit to a static entity's Transform3D.
-				const BodyType3D type = view.get<RigidBody3DRuntime>(handle).Type;
-				if (type == BodyType3D::Static)
-					continue;
-
-				const PhysicsBodyId3D body = view.get<RigidBody3DRuntime>(handle).Body;
-				if (HierarchySystem::GetParent(registry, handle) != entt::null)
+				DE_PROFILE_SCOPE("PhysicsSync::WriteBack3D");
+				auto view = registry.view<RigidBody3DRuntime, Transform3DComponent>();
+				for (entt::entity handle : view)
 				{
-					if (type != BodyType3D::Kinematic)
-						m_ChildWriteBacks.push_back({ handle, 0, m_Physics3D->GetPosition(body), m_Physics3D->GetRotation(body) });
-					continue;
-				}
+					// Static bodies never move — skip the read-back so we don't churn over
+					// them or revert a runtime edit to a static entity's Transform3D.
+					const BodyType3D type = view.get<RigidBody3DRuntime>(handle).Type;
+					if (type == BodyType3D::Static)
+						continue;
 
-				Transform3DComponent& transform = view.get<Transform3DComponent>(handle);
-				transform.Position = m_Physics3D->GetPosition(body);
-				transform.Rotation = m_Physics3D->GetRotation(body);
+					const PhysicsBodyId3D body = view.get<RigidBody3DRuntime>(handle).Body;
+					const bool parented = HierarchySystem::GetParent(registry, handle) != entt::null;
+
+					glm::vec3 position;
+					glm::quat rotation;
+					m_Physics3D->GetPositionAndRotation(body, position, rotation);
+
+					if (parented)
+					{
+						if (type != BodyType3D::Kinematic)
+							m_ChildWriteBacks.push_back({ handle, 0, position, rotation });
+						continue;
+					}
+
+					Transform3DComponent& transform = view.get<Transform3DComponent>(handle);
+					transform.Position = position;
+					transform.Rotation = rotation;
+				}
 			}
 
 			// Character controllers: update each (scripts set its velocity in their

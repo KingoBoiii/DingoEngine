@@ -711,7 +711,9 @@ namespace Dingo
 		m_Data->LastCollisionSteps = (std::max)(collisionSteps, 1);
 		for (auto& [id, record] : m_Data->Constraints)
 			record.SolvedLastStep = record.Constraint->IsActive();
+		m_Data->Stepping = true;
 		m_Data->PhysicsSystem.Update(deltaTime, collisionSteps, &m_Data->TempAllocator, &m_Data->JobSystem);
+		m_Data->Stepping = false;
 
 		Internal::JoltPhysics3DData& data = *m_Data;
 		if (data.Breakable.empty())
@@ -775,6 +777,21 @@ namespace Dingo
 
 		const JPH::Quat q = m_Data->PhysicsSystem.GetBodyInterface().GetRotation(ToBodyId(body));
 		return glm::quat(q.GetW(), q.GetX(), q.GetY(), q.GetZ()); // glm::quat is (w, x, y, z)
+	}
+
+	void JoltPhysics3D::GetPositionAndRotation(PhysicsBodyId3D body, glm::vec3& outPosition, glm::quat& outRotation) const
+	{
+		outPosition = glm::vec3(0.0f);
+		outRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		if (!m_Data || body == k_InvalidBody3D)
+			return;
+
+		DE_ASSERT(!m_Data->Stepping, "GetPositionAndRotation is not valid while Step is running");
+		JPH::RVec3 p;
+		JPH::Quat q;
+		m_Data->PhysicsSystem.GetBodyInterfaceNoLock().GetPositionAndRotation(ToBodyId(body), p, q);
+		outPosition = { (float)p.GetX(), (float)p.GetY(), (float)p.GetZ() };
+		outRotation = glm::quat(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
 	}
 
 	glm::mat4 JoltPhysics3D::GetTransform(PhysicsBodyId3D body) const

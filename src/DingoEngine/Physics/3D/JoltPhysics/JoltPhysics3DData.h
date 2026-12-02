@@ -222,6 +222,8 @@ namespace Dingo::Internal
 		JPH::TempAllocatorImpl TempAllocator;
 		JPH::JobSystemThreadPool JobSystem;
 		JPH::PhysicsSystem PhysicsSystem;
+		// Only catches same-thread misuse in Debug asserts; it is not a synchronisation primitive.
+		bool Stepping = false;
 
 		// Shapes are immutable once built and reference-counted, which is exactly what
 		// JPH::ShapeRefC is for: a baked dungeon with thousands of identical wall colliders
