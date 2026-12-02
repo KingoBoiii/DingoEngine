@@ -44,6 +44,39 @@ float DE_ShLambertOverPi(int l)
 	return 0.25f;
 }
 
+struct DE_ShCoefficients
+{
+	vec3 c[9];
+};
+
+// Coefficients of f(DE_RotateY(n, cosTheta, sinTheta)): evaluating the result at n equals evaluating s at the turned normal.
+DE_ShCoefficients DE_ShRotateY(DE_ShCoefficients s, float cosTheta, float sinTheta)
+{
+	float cc = cosTheta * cosTheta;
+	float ss = sinTheta * sinTheta;
+	float sc = sinTheta * cosTheta;
+	DE_ShCoefficients r;
+	r.c[0] = s.c[0];
+	r.c[1] = s.c[1];
+	r.c[2] = cosTheta * s.c[2] + sinTheta * s.c[3];
+	r.c[3] = cosTheta * s.c[3] - sinTheta * s.c[2];
+	r.c[4] = cosTheta * s.c[4] - sinTheta * s.c[5];
+	r.c[5] = cosTheta * s.c[5] + sinTheta * s.c[4];
+	r.c[6] = (cc - 0.5f * ss) * s.c[6] + (1.7320508f * sc) * s.c[7] + (0.8660254f * ss) * s.c[8];
+	r.c[7] = (-1.7320508f * sc) * s.c[6] + (cc - ss) * s.c[7] + sc * s.c[8];
+	r.c[8] = (0.8660254f * ss) * s.c[6] - sc * s.c[7] + (0.5f * (cc + 1.0f)) * s.c[8];
+	return r;
+}
+
+vec3 DE_ShIrradiance(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5, vec3 c6, vec3 c7, vec3 c8, vec3 n)
+{
+	return c0 * 0.282095f
+		+ (c1 * n.y + c2 * n.z + c3 * n.x) * 0.488603f
+		+ (c4 * (n.x * n.y) + c5 * (n.y * n.z) + c7 * (n.x * n.z)) * 1.092548f
+		+ c6 * (0.315392f * (3.0f * n.z * n.z - 1.0f))
+		+ c8 * (0.546274f * (n.x * n.x - n.y * n.y));
+}
+
 // Exact solid angle of the texel of a size x size cube face centred on uv in [0, 1]^2.
 float DE_CubeTexelSolidAngle(vec2 uv, float size)
 {

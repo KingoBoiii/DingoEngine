@@ -155,8 +155,8 @@ untouched, and `SceneEnvironment::Lighting` / `SkyboxComponent::Lighting` (defau
   (as `Renderer3D_Pbr.glsl` does); one or two of them bind nothing. Declare all four or none.
 
 `Renderer3D::Statistics::EnvironmentLighting` says whether the last scene lit PBR materials from the
-environment, and `EnvironmentLightingCopies` how many times it copied the lighting in (1 whenever the
-environment or its bake changed, else 0).
+environment, and `EnvironmentLightingCopies` how many times it copied the specular cube in (1 whenever the
+environment or its bake changed, else 0; a rotation-only change does not count).
 
 ## Procedural sky
 
