@@ -19,11 +19,15 @@ namespace Dingo
 		virtual void Destroy() override;
 		virtual void Upload(const void* data, uint64_t size, uint64_t offset = 0ul) override;
 		virtual void ReadBack(std::function<void(const std::vector<uint8_t>&)> done, uint64_t offset = 0, uint64_t size = 0) override;
-		// Records the write into commandList; every upload of the buffer goes through it.
+		// Records the write into a list of its own and puts the buffer back into its initial state at once.
+		// A frame's list goes through NvrhiCommandList::WriteBuffer, which batches that barrier.
 		void Write(nvrhi::ICommandList* commandList, const void* data, uint64_t size, uint64_t offset);
 
 	private:
-		static void Write(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, bool padsWrites, const void* data, uint64_t size, uint64_t offset);
+		static void Write(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, bool padsWrites, const void* data, uint64_t size, uint64_t offset, std::vector<uint8_t>& scratch);
+		// Pads (into scratch) and records the write; true when the buffer must go back to its initial state after it (#145).
+		static bool RecordWrite(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, bool padsWrites, const void* data, uint64_t size, uint64_t offset, std::vector<uint8_t>& scratch);
+		uint64_t ResolveWriteOffset(uint64_t offset) const;
 		void UploadStorage(const void* data, uint64_t size, uint64_t offset);
 
 		virtual const uint32_t GetIndexCount() const override

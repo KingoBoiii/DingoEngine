@@ -3,8 +3,12 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <vector>
+
 namespace Dingo
 {
+
+	class NvrhiGraphicsBuffer;
 
 	class NvrhiCommandList : public Internal::CommandList
 	{
@@ -50,7 +54,15 @@ namespace Dingo
 		virtual bool Dispatch(ComputePass* pass, uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1) override;
 
 	public:
-		nvrhi::ICommandList* GetNvrhiHandle() const { return m_CommandListHandle; }
+		nvrhi::ICommandList* GetNvrhiHandle() { FlushBufferBarriers(); return m_CommandListHandle; }
+
+		// Records the write and queues the buffer's way back to its initial state (#145) without
+		// committing it; see FlushBufferBarriers.
+		void WriteBuffer(NvrhiGraphicsBuffer* buffer, const void* data, uint64_t size, uint64_t offset);
+		// Commits the queued buffer barriers. Called before anything that could require another state of
+		// a written buffer, since NVRHI ORs it into the pending barrier and D3D12 rejects a write state
+		// combined with a read state.
+		void FlushBufferBarriers();
 
 		// The storage items of a binding set: raw buffers and storage textures.
 		static bool IsStorageItem(const nvrhi::BindingSetItem& item);
@@ -83,6 +95,9 @@ namespace Dingo
 
 		nvrhi::IFramebuffer* m_LastDrawFramebuffer = nullptr;
 		bool m_UploadedSinceDraw = false;
+
+		std::vector<uint8_t> m_WriteScratch;
+		std::vector<nvrhi::IBuffer*> m_PendingBufferBarriers;
 	};
 
 }

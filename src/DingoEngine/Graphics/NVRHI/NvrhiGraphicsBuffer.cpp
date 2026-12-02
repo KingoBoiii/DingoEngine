@@ -114,7 +114,7 @@ namespace Dingo
 		m_DataOffset = offset;
 	}
 
-	void NvrhiGraphicsBuffer::Write(nvrhi::ICommandList* commandList, const void* data, uint64_t size, uint64_t offset)
+	uint64_t NvrhiGraphicsBuffer::ResolveWriteOffset(uint64_t offset) const
 	{
 		// Vulkan and D3D12 give each volatile write a fresh version and drop the offset; D3D11 keeps it.
 		// Still written, at 0 everywhere: a volatile buffer bound unwritten in a frame removes the D3D12 device.
@@ -123,12 +123,18 @@ namespace Dingo
 			static std::atomic<bool> s_Reported = false;
 			if (!s_Reported.exchange(true))
 				DE_CORE_ERROR("GraphicsBuffer '{}': a volatile buffer is written whole from offset 0; a write at offset {} went to offset 0.", m_Params.DebugName, offset);
-			offset = 0;
+			return 0;
 		}
-		Write(commandList, m_BufferHandle, m_PadsWrites, data, size, offset);
+		return offset;
 	}
 
-	void NvrhiGraphicsBuffer::Write(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, bool padsWrites, const void* data, uint64_t size, uint64_t offset)
+	void NvrhiGraphicsBuffer::Write(nvrhi::ICommandList* commandList, const void* data, uint64_t size, uint64_t offset)
+	{
+		std::vector<uint8_t> scratch;
+		Write(commandList, m_BufferHandle, m_PadsWrites, data, size, ResolveWriteOffset(offset), scratch);
+	}
+
+	bool NvrhiGraphicsBuffer::RecordWrite(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, bool padsWrites, const void* data, uint64_t size, uint64_t offset, std::vector<uint8_t>& scratch)
 	{
 		if (!padsWrites || (size & 3) == 0)
 		{
@@ -137,19 +143,24 @@ namespace Dingo
 		else
 		{
 			// NVRHI copies the data while recording, so the padded copy needn't outlive the call.
-			std::vector<uint8_t> padded((size + 3) & ~uint64_t(3), 0);
-			std::memcpy(padded.data(), data, size);
-			commandList->writeBuffer(buffer, padded.data(), size, offset);
+			const uint64_t padded = (size + 3) & ~uint64_t(3);
+			scratch.resize(padded);
+			std::memcpy(scratch.data(), data, size);
+			std::memset(scratch.data() + size, 0, padded - size);
+			commandList->writeBuffer(buffer, scratch.data(), size, offset);
 		}
 
+		const nvrhi::BufferDesc& desc = buffer->getDesc();
+		return !desc.isVolatile && desc.initialState != nvrhi::ResourceStates::Unknown;
+	}
+
+	void NvrhiGraphicsBuffer::Write(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, bool padsWrites, const void* data, uint64_t size, uint64_t offset, std::vector<uint8_t>& scratch)
+	{
 		// NVRHI moves vertex and index buffers out of CopyDest only when the bound buffer changes, so a
 		// draw from the buffer that is still bound would read the write without a barrier (#145).
-		// Committed at once: NVRHI ORs a later state into a pending barrier, and D3D12 rejects a write
-		// state combined with this read state (a storage buffer a dispatch then writes).
-		const nvrhi::BufferDesc& desc = buffer->getDesc();
-		if (!desc.isVolatile && desc.initialState != nvrhi::ResourceStates::Unknown)
+		if (RecordWrite(commandList, buffer, padsWrites, data, size, offset, scratch))
 		{
-			commandList->setBufferState(buffer, desc.initialState);
+			commandList->setBufferState(buffer, buffer->getDesc().initialState);
 			commandList->commitBarriers();
 		}
 	}
@@ -161,7 +172,7 @@ namespace Dingo
 	{
 		if (Internal::CommandList* frameList = Internal::RendererBackend::TryGetRecordingCommandList())
 		{
-			Write(static_cast<NvrhiCommandList*>(frameList)->GetNvrhiHandle(), data, size, offset);
+			static_cast<NvrhiCommandList*>(frameList)->WriteBuffer(this, data, size, offset);
 			return;
 		}
 
@@ -170,7 +181,8 @@ namespace Dingo
 			nvrhi::IDevice* device = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle();
 			nvrhi::CommandListHandle commandList = device->createCommandList(nvrhi::CommandListParameters().setQueueType(nvrhi::CommandQueue::Graphics));
 			commandList->open();
-			Write(commandList, buffer, padsWrites, bytes, byteCount, at);
+			std::vector<uint8_t> scratch;
+			Write(commandList, buffer, padsWrites, bytes, byteCount, at, scratch);
 			commandList->close();
 			device->executeCommandList(commandList);
 		};
@@ -224,6 +236,7 @@ namespace Dingo
 		{
 			// As Texture::ReadPixels: a later use with the binding set already bound wouldn't move the
 			// buffer out of the copy source state, so put back the state it had.
+			static_cast<NvrhiCommandList*>(frameList)->FlushBufferBarriers();
 			nvrhi::ICommandList* list = static_cast<NvrhiCommandList*>(frameList)->GetNvrhiHandle();
 			const nvrhi::ResourceStates state = list->getBufferState(m_BufferHandle);
 			list->copyBuffer(staging, 0, m_BufferHandle, offset, size);

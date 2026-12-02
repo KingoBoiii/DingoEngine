@@ -40,10 +40,12 @@ namespace Dingo
 		m_HasBegun = true;
 		m_LastDrawFramebuffer = nullptr;
 		m_UploadedSinceDraw = false;
+		m_PendingBufferBarriers.clear();
 	}
 
 	void NvrhiCommandList::Close()
 	{
+		FlushBufferBarriers();
 		m_CommandListHandle->close();
 		m_HasBegun = false;
 	}
@@ -120,8 +122,29 @@ namespace Dingo
 		DE_CORE_ASSERT(m_HasBegun, "Command list must be begun before uploading buffer.");
 		DE_CORE_ASSERT(buffer, "Uniform buffer is null.");
 
-		static_cast<NvrhiGraphicsBuffer*>(buffer)->Write(m_CommandListHandle, data, size, offset);
+		WriteBuffer(static_cast<NvrhiGraphicsBuffer*>(buffer), data, size, offset);
 		m_UploadedSinceDraw = m_LastDrawFramebuffer != nullptr;
+	}
+
+	void NvrhiCommandList::WriteBuffer(NvrhiGraphicsBuffer* buffer, const void* data, uint64_t size, uint64_t offset)
+	{
+		nvrhi::IBuffer* handle = buffer->m_BufferHandle;
+		if (std::find(m_PendingBufferBarriers.begin(), m_PendingBufferBarriers.end(), handle) != m_PendingBufferBarriers.end())
+			FlushBufferBarriers();
+
+		if (NvrhiGraphicsBuffer::RecordWrite(m_CommandListHandle, handle, buffer->m_PadsWrites, data, size, buffer->ResolveWriteOffset(offset), m_WriteScratch))
+		{
+			m_CommandListHandle->setBufferState(handle, handle->getDesc().initialState);
+			m_PendingBufferBarriers.push_back(handle);
+		}
+	}
+
+	void NvrhiCommandList::FlushBufferBarriers()
+	{
+		if (m_PendingBufferBarriers.empty())
+			return;
+		m_CommandListHandle->commitBarriers();
+		m_PendingBufferBarriers.clear();
 	}
 
 	void NvrhiCommandList::UploadKeptData(GraphicsBuffer* buffer)
@@ -141,7 +164,7 @@ namespace Dingo
 
 		// NVRHI requires a binding set's states only when the bound sets change, so a draw that keeps
 		// the set bound before the upload would sample the texture as a copy destination. Committed at
-		// once, as NvrhiGraphicsBuffer::Write does, so the state is never ORed into a later one.
+		// once so the state is never ORed into a later one.
 		const nvrhi::TextureDesc& desc = handle->getDesc();
 		if (desc.initialState != nvrhi::ResourceStates::Unknown)
 		{
@@ -258,6 +281,7 @@ namespace Dingo
 			DE_CORE_ERROR("CopyBuffer: {} bytes do not fit both buffers ({} and {}).", size, dstHandle->getDesc().byteSize, srcHandle->getDesc().byteSize);
 			return;
 		}
+		FlushBufferBarriers();
 		m_CommandListHandle->copyBuffer(dstHandle, 0, srcHandle, 0, size);
 		m_UploadedSinceDraw = m_LastDrawFramebuffer != nullptr;
 
@@ -417,6 +441,7 @@ namespace Dingo
 
 	void NvrhiCommandList::BeginDraw()
 	{
+		FlushBufferBarriers();
 		if (m_RenderPassStorageItems)
 			RequireStorageStates(*m_RenderPassStorageItems);
 		m_CommandListHandle->setGraphicsState(m_GraphicsState);
@@ -478,6 +503,7 @@ namespace Dingo
 		nvrhi::ComputeState state = nvrhi::ComputeState().setPipeline(nvrhiPass->GetPipelineHandle());
 		if (nvrhiPass->GetBindingSetHandle())
 			state.addBindingSet(nvrhiPass->GetBindingSetHandle());
+		FlushBufferBarriers();
 		RequireStorageStates(nvrhiPass->GetStorageItems());
 		m_CommandListHandle->setComputeState(state);
 		const NvrhiShader* shader = static_cast<const NvrhiShader*>(pass->GetParams().Shader);
