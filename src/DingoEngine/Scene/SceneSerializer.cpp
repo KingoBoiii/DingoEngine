@@ -1445,7 +1445,7 @@ namespace Dingo
 		template<> struct BuiltinSerializer<DirectionalLightComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "DirectionalLight";
-			static_assert(sizeof(DirectionalLightComponent) == 48, "DirectionalLightComponent changed: add the new field to its list below");
+			static_assert(sizeof(DirectionalLightComponent) == 52, "DirectionalLightComponent changed: add the new field to its list below");
 
 			DE_SUPPRESS_DEPRECATED_BEGIN
 			static float GetAmbient(const DirectionalLightComponent& c) { return c.Ambient; }
@@ -1461,6 +1461,7 @@ namespace Dingo
 				io("ShadowStrength", c.ShadowStrength);
 				io("ShadowCasterGroups", c.ShadowCasterGroups);
 				io("VolumetricIntensity", c.VolumetricIntensity);
+				io("ShadowCascadeUpdateInterval", c.ShadowCascadeUpdateInterval);
 
 				float ambient = GetAmbient(c);
 				if constexpr (Io::Writing)

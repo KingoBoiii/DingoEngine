@@ -276,6 +276,7 @@ namespace
 		sun.ShadowStrength = 0.83f;
 		sun.ShadowCasterGroups = 0xFFFFFFF0u;
 		sun.VolumetricIntensity = 0.55f;
+		sun.ShadowCascadeUpdateInterval = 3;
 		s.Sun.AddComponent<DirectionalLightComponent>(sun);
 		AmbientLightComponent ambient;
 		ambient.Color = { 0.4f, 0.5f, 0.6f };
@@ -773,7 +774,8 @@ namespace Dingo
 			const bool sameAmbient = x.Ambient == y.Ambient;
 			DE_SUPPRESS_DEPRECATED_END
 			return sameAmbient && x.Direction == y.Direction && x.Color == y.Color && x.Intensity == y.Intensity && x.CastShadows == y.CastShadows
-				&& x.ShadowStrength == y.ShadowStrength && x.ShadowCasterGroups == y.ShadowCasterGroups && x.VolumetricIntensity == y.VolumetricIntensity;
+				&& x.ShadowStrength == y.ShadowStrength && x.ShadowCasterGroups == y.ShadowCasterGroups && x.VolumetricIntensity == y.VolumetricIntensity
+				&& x.ShadowCascadeUpdateInterval == y.ShadowCascadeUpdateInterval;
 		}), "fields: DirectionalLight with the deprecated Ambient");
 		Check(ComponentsMatch<AmbientLightComponent>(a.Sun, twinOf(a.Sun), [](const AmbientLightComponent& x, const AmbientLightComponent& y)
 		{ return x.Color == y.Color && x.Intensity == y.Intensity; }), "fields: AmbientLight");
