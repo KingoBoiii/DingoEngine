@@ -66,6 +66,9 @@ namespace Dingo
 			// detach itself (RemoveScript, AddScript, destroying its own entity).
 			void FreeDetached();
 
+			// True while any script callback is on the stack.
+			bool InCallback() const { return m_CallDepth > 0; }
+
 		private:
 			bool IsActive(entt::entity handle) const;
 

@@ -31,6 +31,8 @@
 #include "DingoEngine/Scene/Scene.h"
 #include "DingoEngine/Scene/SceneManager.h"
 #include "DingoEngine/Scene/SceneRenderer.h"
+#include "DingoEngine/Scene/SceneResources.h"
+#include "DingoEngine/Scene/SceneSerializer.h"
 
 // ----------------------------------------------------------------------
 // Physics (3D)
@@ -100,4 +102,5 @@
 #include "DingoEngine/Asset/AssetTypes.h"
 #include "DingoEngine/Asset/AssetMetadata.h"
 #include "DingoEngine/Asset/AssetManager.h"
+#include "DingoEngine/Asset/Prefab.h"
 

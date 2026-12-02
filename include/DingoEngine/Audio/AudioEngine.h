@@ -191,6 +191,9 @@ namespace Dingo
 		virtual void DestroyBus(AudioBusId bus) = 0;
 		/// k_InvalidBus when no live bus has that name. The master bus is "Master".
 		virtual AudioBusId FindBus(std::string_view name) const = 0;
+		/// The name the bus was created with ("Master" for k_MasterBus); empty for a stale id or an
+		/// engine that does not name its buses, which is the default.
+		virtual std::string GetBusName(AudioBusId bus) const { (void)bus; return {}; }
 		/// True while the bus exists; false once it is destroyed, or for k_InvalidBus.
 		virtual bool IsBusValid(AudioBusId bus) const = 0;
 		/// Live buses, not counting the master bus.

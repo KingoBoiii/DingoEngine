@@ -1,0 +1,44 @@
+{
+  "Entities": [
+    {
+      "Components": {
+        "RigidBody3D": {
+          "CollideWithinGroup": false,
+          "CollisionGroup": 0,
+          "ContinuousCollision": false,
+          "Interpolate": true,
+          "IsSensor": false,
+          "QueryLayers": 1,
+          "Type": "Dynamic"
+        },
+        "SphereCollider3D": {
+          "Friction": 0.4,
+          "Radius": 0.5,
+          "Restitution": 0.0
+        },
+        "Transform3D": {
+          "Position": [
+            0.0,
+            0.55,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "Name": "Player",
+      "Script": "Player",
+      "UUID": "6345447716167952888"
+    }
+  ],
+  "Version": 1
+}

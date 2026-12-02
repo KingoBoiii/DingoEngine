@@ -18,6 +18,8 @@
 #include "DingoEngine/Graphics/Environment.h"
 #include "DingoEngine/Graphics/EnvironmentAccess.h"
 #include "DingoEngine/Graphics/EnvironmentLayout.h"
+#include "DingoEngine/Asset/Prefab.h"
+#include "DingoEngine/Asset/PrefabAccess.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 
 #include <algorithm>
@@ -190,6 +192,31 @@ namespace Dingo
 		// At most 32: PollHotReload tracks which changed in a bit mask.
 		std::span<const CompanionFile> Companions;
 	};
+
+	// Through the VFS so a packed .dprefab loads like a loose one.
+	static Prefab* ParsePrefab(const Internal::AssetRecord& metadata)
+	{
+		const std::string name = Internal::PathToGenericUtf8(metadata.FilePath);
+		const std::optional<std::vector<uint8_t>> bytes = VirtualFileSystem::ReadBytes(metadata.AbsolutePath);
+		if (!bytes)
+		{
+			DE_CORE_ERROR("AssetManager: cannot read Prefab '{}'.", name);
+			return nullptr;
+		}
+
+		std::string error;
+		std::optional<SaveData> tree = SaveData::FromJson(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &error);
+		if (!tree)
+		{
+			DE_CORE_ERROR("AssetManager: Prefab '{}' is not valid JSON: {}", name, error);
+			return nullptr;
+		}
+
+		Prefab* prefab = Prefab::Create(std::move(*tree), name, &error);
+		if (!prefab)
+			DE_CORE_ERROR("AssetManager: Prefab '{}' is not a prefab file: {}", name, error);
+		return prefab;
+	}
 
 	static const AssetTypePolicy& PolicyFor(AssetType type)
 	{
@@ -421,6 +448,45 @@ namespace Dingo
 				},
 				.HotReloadWatched = true,
 				.NeedsGraphicsDevice = true
+			},
+			{
+				.Type = AssetType::Prefab,
+				.Load = [](AssetManagerData& data, const Internal::AssetRecord& metadata) -> bool
+				{
+					Prefab* prefab = ParsePrefab(metadata);
+					if (!prefab)
+						return false;
+
+					data.Prefabs[metadata.Handle] = prefab;
+					return true;
+				},
+				.ReloadInPlace = [](AssetManagerData& data, const Internal::AssetRecord& metadata) -> RefreshResult
+				{
+					auto it = data.Prefabs.find(metadata.Handle);
+					if (it == data.Prefabs.end())
+						return RefreshResult::NotLoaded;
+
+					Prefab* reloaded = ParsePrefab(metadata);
+					if (!reloaded)
+					{
+						DE_CORE_WARN("AssetManager: keeping the loaded version of Prefab '{}'.", Internal::PathToGenericUtf8(metadata.FilePath));
+						return RefreshResult::KeptPrevious;
+					}
+
+					Internal::PrefabAccess::Replace(*it->second, std::move(*reloaded));
+					delete reloaded;
+					return RefreshResult::Refreshed;
+				},
+				.Unload = [](AssetManagerData& data, AssetHandle handle)
+				{
+					auto it = data.Prefabs.find(handle);
+					if (it == data.Prefabs.end())
+						return;
+					delete it->second;
+					data.Prefabs.erase(it);
+				},
+				.IsLoaded = [](const AssetManagerData& data, AssetHandle handle) -> bool { return data.Prefabs.contains(handle); },
+				.HotReloadWatched = true
 			}
 		};
 
@@ -940,6 +1006,9 @@ namespace Dingo
 		for (auto& [handle, environment] : data.Environments)
 			delete environment;
 		data.Environments.clear();
+		for (auto& [handle, prefab] : data.Prefabs)
+			delete prefab;
+		data.Prefabs.clear();
 		data.AudioClips.clear();
 
 		data.Registry.clear();
@@ -1134,6 +1203,12 @@ namespace Dingo
 		return it != m_Data->Environments.end() ? it->second : nullptr;
 	}
 
+	Prefab* AssetManager::GetPrefab(AssetHandle handle) const
+	{
+		auto it = m_Data->Prefabs.find(handle);
+		return it != m_Data->Prefabs.end() ? it->second : nullptr;
+	}
+
 	std::shared_ptr<AudioClip> AssetManager::GetAudioClip(AssetHandle handle) const
 	{
 		auto it = m_Data->AudioClips.find(handle);
@@ -1156,6 +1231,56 @@ namespace Dingo
 	{
 		auto it = m_Data->PathLookup.find(NormalizePathKey(*m_Data, path));
 		return it != m_Data->PathLookup.end() ? it->second : k_InvalidAsset;
+	}
+
+	AssetHandle AssetManager::FindHandleByAddress(AssetType type, const void* object) const
+	{
+		if (!object)
+			return k_InvalidAsset;
+
+		const auto scan = [object](const auto& map) -> AssetHandle
+		{
+			for (const auto& [handle, loaded] : map)
+			{
+				if (static_cast<const void*>(std::to_address(loaded)) == object)
+					return handle;
+			}
+			return k_InvalidAsset;
+		};
+
+		switch (type)
+		{
+		case AssetType::Texture2D: return scan(m_Data->Textures);
+		case AssetType::Model: return scan(m_Data->Models);
+		case AssetType::Font: return scan(m_Data->Fonts);
+		case AssetType::Environment: return scan(m_Data->Environments);
+		case AssetType::AudioClip: return scan(m_Data->AudioClips);
+		default: return k_InvalidAsset;
+		}
+	}
+
+	AssetHandle AssetManager::FindModelOfMesh(const Mesh* mesh, uint32_t* subMeshIndex) const
+	{
+		if (!mesh)
+			return k_InvalidAsset;
+
+		for (const auto& [handle, model] : m_Data->Models)
+		{
+			if (!model)
+				continue;
+
+			const std::vector<SubMesh>& subMeshes = model->GetSubMeshes();
+			for (uint32_t i = 0; i < subMeshes.size(); i++)
+			{
+				if (subMeshes[i].Mesh == mesh)
+				{
+					if (subMeshIndex)
+						*subMeshIndex = i;
+					return handle;
+				}
+			}
+		}
+		return k_InvalidAsset;
 	}
 
 	const std::filesystem::path& AssetManager::GetRootDirectory() const
@@ -1219,7 +1344,7 @@ namespace Dingo
 	uint32_t AssetManager::GetLoadedCount() const
 	{
 		const AssetManagerData& data = *m_Data;
-		return static_cast<uint32_t>(data.Textures.size() + data.Shaders.size() + data.Models.size() + data.Fonts.size() + data.AudioClips.size() + data.Environments.size());
+		return static_cast<uint32_t>(data.Textures.size() + data.Shaders.size() + data.Models.size() + data.Fonts.size() + data.AudioClips.size() + data.Environments.size() + data.Prefabs.size());
 	}
 
 	uint32_t AssetManager::GetPendingCount() const
