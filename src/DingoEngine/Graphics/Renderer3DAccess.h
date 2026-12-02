@@ -54,6 +54,10 @@ namespace Dingo::Internal
 
 		// The cascade update interval the latest scene with cascades used, after a light's override.
 		static uint32_t CascadeInterval(const Renderer3D& renderer) { return renderer.m_CascadeInterval; }
+
+		// The transmittance below which a Raymarch volume's march stops; 0 marches every step, for tests that compare against it.
+		static void SetRaymarchEarlyOut(Renderer3D& renderer, float transmittance) { renderer.m_RaymarchEarlyOut = transmittance; }
+		static float RaymarchEarlyOut(const Renderer3D& renderer) { return renderer.m_RaymarchEarlyOut; }
 	};
 
 }

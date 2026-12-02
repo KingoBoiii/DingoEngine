@@ -95,6 +95,10 @@ namespace Dingo
 		virtual glm::vec3 GetPosition(PhysicsBodyId3D body) const = 0;
 		/// World rotation of the body; identity for an invalid handle.
 		virtual glm::quat GetRotation(PhysicsBodyId3D body) const = 0;
+		/// World position and rotation in one call, without taking the world's body lock: faster than
+		/// GetPosition plus GetRotation over many bodies. Call it only between Steps (never while one is
+		/// running); outputs are zero and identity for an invalid handle.
+		virtual void GetPositionAndRotation(PhysicsBodyId3D body, glm::vec3& outPosition, glm::quat& outRotation) const = 0;
 		/// World transform: translation * rotation (no scale); identity for an invalid handle.
 		virtual glm::mat4 GetTransform(PhysicsBodyId3D body) const = 0; // translation * rotation (no scale)
 

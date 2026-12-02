@@ -223,8 +223,8 @@ renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
   count the tiles redrawn and kept, and F4's Renderer tab has a "Keep unchanged tiles" checkbox to
   compare. Anything else that writes to the atlas (`GetShadowAtlas`) must call
   `Renderer3D::InvalidateShadowCache` afterwards.
-- **Filtering.** The lit shader reads each cascade through a comparison sampler: 3 x 3 taps of the
-  hardware's 2 x 2 comparison, 16 texels in all, kept inside the tile.
+- **Filtering.** The lit shader reads each cascade through a comparison sampler: 4 taps, one texel
+  either side, of the hardware's bilinear 2 x 2 comparison: four blocks that tile 4 x 4 texels, kept inside the tile.
 - **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
   caster only enters it when its bounds reach a cascade or a casting light's view (and the light's
   caster groups), and the bounds of every caster still set each cascade's depth range, culled or

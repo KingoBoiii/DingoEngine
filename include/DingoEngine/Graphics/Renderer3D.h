@@ -861,7 +861,7 @@ namespace Dingo
 			glm::vec4 CameraPosition{ 0.0f };
 			glm::vec4 Target{ 0.0f }; // xy = the low-resolution size, zw = the render target's size
 			glm::vec4 Params{ 0.0f }; // x = the first Raymarch record, y = their count, z = the resolution divisor, w = 1 when the froxel volume is active
-			glm::vec4 Reserved{ 0.0f };
+			glm::vec4 Reserved{ 0.0f }; // x = the transmittance below which a volume's march stops
 		};
 		static_assert(sizeof(RaymarchData) == 128 && offsetof(RaymarchData, Target) == 80 && offsetof(RaymarchData, Params) == 96, "RaymarchData must match the std140 block in VolumeRaymarch.glsl");
 		// std140, mirrored by RaymarchCompositeData in VolumeRaymarchComposite.glsl.
@@ -1029,6 +1029,7 @@ namespace Dingo
 		uint64_t m_RaymarchBoundDepthId = 0;
 		uint32_t m_RaymarchDivisor = 0;
 		RaymarchData m_RaymarchData;
+		float m_RaymarchEarlyOut = 0.0f;
 		RaymarchCompositeData m_RaymarchCompositeData;
 		bool m_RaymarchScene = false;     // this scene draws Raymarch volumes
 		bool m_FogVolumeUploaded = false; // m_FogVolumeBuffer already holds this scene's records
