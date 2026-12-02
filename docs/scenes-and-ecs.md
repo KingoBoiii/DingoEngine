@@ -995,8 +995,8 @@ scene.Each<Listener, Queue>([](Entity entity, Listener& listener, Queue& queue)
   struct holding a `std::vector<std::unique_ptr<Item>>`) opts out with
   `template<> struct Dingo::ComponentTraits<Inventory> { static constexpr bool Copyable = false; };`.
 - Views include inactive entities; filter with `entity.IsActiveInHierarchy()` when it matters.
-- Built-in components can't be viewed or sorted, and saving game components is the game's job: the
-  engine doesn't enumerate or serialise them.
+- Built-in components can't be viewed or sorted. Scene files save a game component only when the game
+  registers it (see [Scene files](#scene-files)); the engine otherwise never serialises one.
 
 ### Lifetime: what the engine handles for you
 
@@ -1016,6 +1016,10 @@ scene.Each<Listener, Queue>([](Entity entity, Listener& listener, Queue& queue)
   Entity b = GetScene().CreateEntity("Bullet");                        // may move `t`
   b.GetComponent<TransformComponent>().Position = muzzle;              // use the copy
   ```
+
+## Scene files
+
+`SceneSerializer` saves a `Scene` to a JSON file and builds one back, and a `.dprefab` file holds an entity tree that `Scene::Instantiate` spawns any number of times. Both, with game components and scripts, resource references, packing and hot reload, are in [Scene files and prefabs](scene-files.md).
 
 ## SceneManager: multiple scenes & lifecycle
 
@@ -1149,5 +1153,5 @@ in a real game.
 - A settings component is read when the object it describes is built; editing it on a live body
   changes nothing until the body is rebuilt.
 - 2D and 3D transforms don't convert into each other in a mixed hierarchy.
-- A view takes game components only, never a built-in one, and the engine neither enumerates nor
-  saves game components.
+- A view takes game components only, never a built-in one, and scene files save only the game
+  components the game registers.
