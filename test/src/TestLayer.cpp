@@ -35,6 +35,8 @@
 #include "Tests/Physics/RagdollTest.h"
 
 #include "Tests/Scene/HierarchyTest.h"
+#include "Tests/Scene/SceneFilesTest.h"
+#include "Tests/Scene/PrefabsTest.h"
 #include "Tests/Scene/AnimationTest.h"
 #include "Tests/Scene/RenderTargetTest.h"
 #include "Tests/Scene/ThroughputTest.h"
@@ -81,6 +83,8 @@ namespace Dingo
 		m_Tests.push_back({ "Constraint Test", []() { return new ConstraintTest(); } });
 		m_Tests.push_back({ "Ragdoll Test", []() { return new RagdollTest(); } });
 		m_Tests.push_back({ "Hierarchy Test", [&]() { return new HierarchyTest(m_Renderer2D); } });
+		m_Tests.push_back({ "Scene Files Test", []() { return new SceneFilesTest(); } });
+		m_Tests.push_back({ "Prefabs Test", []() { return new PrefabsTest(); } });
 		m_Tests.push_back({ "Animation Test", []() { return new AnimationTest(); } });
 		m_Tests.push_back({ "Background Test", [&]() { return new BackgroundTest(m_Renderer2D); } });
 		m_Tests.push_back({ "Render Target Test", [&]() { return new RenderTargetTest(m_Renderer2D); } });

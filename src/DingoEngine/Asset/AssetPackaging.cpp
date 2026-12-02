@@ -208,7 +208,8 @@ namespace Dingo
 			return result;
 		}
 
-		std::vector<std::string> patterns = params.Exclude;
+		std::vector<std::string> patterns = { "*.bak", "*.tmp" };
+		patterns.insert(patterns.end(), params.Exclude.begin(), params.Exclude.end());
 		const std::filesystem::path ignoreFile = source / ".dpakignore";
 		for (std::string& pattern : ReadIgnoreFile(ignoreFile))
 			patterns.push_back(std::move(pattern));

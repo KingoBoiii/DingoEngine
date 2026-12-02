@@ -31,6 +31,7 @@ namespace Dingo
 	class Font;
 	class AudioClip;
 	class Environment;
+	class Prefab;
 	class AudioEngine;
 
 	namespace Internal
@@ -121,6 +122,7 @@ namespace Dingo
 			std::unordered_map<AssetHandle, Font*> Fonts;
 			std::unordered_map<AssetHandle, std::shared_ptr<AudioClip>> AudioClips;
 			std::unordered_map<AssetHandle, Environment*> Environments;
+			std::unordered_map<AssetHandle, Prefab*> Prefabs;
 
 			std::thread Worker;
 			std::mutex JobMutex;

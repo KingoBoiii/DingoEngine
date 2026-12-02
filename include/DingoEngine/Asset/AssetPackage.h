@@ -48,7 +48,8 @@ namespace Dingo
 		PackageKey Key;	///< Encrypts the package; a null key writes it unencrypted.
 		/// Glob patterns, matched as the source root's .dpakignore lines are: "*" stays within one
 		/// path segment, "**" crosses them, "?" is one character; a pattern without a '/' matches a
-		/// file name in any directory, and a trailing '/' matches a directory.
+		/// file name in any directory, and a trailing '/' matches a directory. `*.bak` and `*.tmp`
+		/// files are always excluded, whatever this holds.
 		std::vector<std::string> Exclude;
 
 		/// Sets SourceDirectory and returns *this, for chaining.
