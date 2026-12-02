@@ -1,4 +1,4 @@
-**Status**: draft, revised after a Fable review (2026-12-02); awaiting owner decisions
+**Status**: ready — owner accepted O1–O7 as recommended (2026-12-02); next Phase 1, after the performance pass's shadow step (O7)
 
 # PCSS soft shadows: contact-hardening penumbrae for the sun, point and spot lights
 
@@ -6,7 +6,9 @@ Every surface shadow today uses one fixed filter: 3 x 3 taps of the hardware's 2
 
 Suggested branch `feat/pcss-soft-shadows`, one PR with a phases checklist. Renderer-internal shader work: the owner may want Opus for Phase 1. Ships in the next minor release after it merges (a public API addition), not a point release.
 
-## Open decisions for the owner
+## Owner decisions
+
+All seven accepted as recommended on 2026-12-02; the *Alternatives* stay for the record.
 
 - **O1. Opt-in or default.** *Recommend:* `Renderer3DShadowSettings::Filter = ShadowFilter::PCF` stays the default and PCSS is opt-in, so no shipped game changes look or cost. *Alternative:* PCSS by default from the next minor release (every game's shadows change).
 - **O2. Light size lives on the light.** *Recommend:* `DirectionalLight::SourceAngle` (degrees, default 1.5) and `PointLight::SourceRadius` / `SpotLight::SourceRadius` (world units, default 0.1), mirrored on the three ECS light components and on `DayNightCycleComponent` (`SunSourceAngle`, `MoonSourceAngle`). The default is an artistic value, not the real sun's 0.53°: at 0.53° the penumbra only beats the 1.5-texel floor past about 2 m of blocker distance in cascade 0 and about 40 m in the last, so PCSS would look like PCF. A light whose size is 0 keeps PCF even with PCSS on. *Alternative:* one global `LightSize` in the shadow settings (simpler, but a candle and the sun can't differ).
