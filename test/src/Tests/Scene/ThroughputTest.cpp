@@ -331,6 +331,8 @@ namespace Dingo
 		if (auto instancing = args.Get("instancing"))
 			m_Instancing = *instancing != "off";
 		m_Static = args.Get("static").has_value();
+		if (auto interval = args.Get("cascade-interval"))
+			m_CascadeInterval = static_cast<uint32_t>((std::max)(0l, std::strtol(std::string(*interval).c_str(), nullptr, 10)));
 		m_FoxRow = args.Get("fox-row").has_value();
 		if (auto culling = args.Get("animator-culling"))
 			m_AnimatorCulling = *culling == "pause" ? AnimatorCullingMode::PauseWhenCulled
@@ -455,6 +457,7 @@ namespace Dingo
 			DirectionalLightComponent& light = sun.AddComponent<DirectionalLightComponent>();
 			light.Intensity = 1.0f - 0.35f;
 			light.CastShadows = true;
+			light.ShadowCascadeUpdateInterval = m_CascadeInterval;
 			sun.AddComponent<AmbientLightComponent>(AmbientLightComponent(glm::vec3(1.0f), 0.35f));
 			const float radius = k_LapRadius * m_Extent;
 			for (uint32_t i = 0; i < k_ShadowLights; ++i)

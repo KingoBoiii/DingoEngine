@@ -10,6 +10,7 @@
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Graphics/LightMath.h"
 #include "DingoEngine/Graphics/ShadowAtlasAllocator.h"
+#include "DingoEngine/Graphics/ShadowTileCache.h"
 #include "DingoEngine/Graphics/ParticleRenderer.h"
 #include "DingoEngine/Graphics/PbrShaders.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
@@ -557,6 +558,12 @@ namespace Dingo
 		DestroyAndDelete(m_ShadowShader);
 		DestroyAndDelete(m_SkinnedShadowShader);
 		DestroyAndDelete(m_InstancedShadowShader);
+		DestroyAndDelete(m_ShadowClearMaterial);
+		Internal::UnwatchUnmanagedShader(m_ShadowClearShader);
+		DestroyAndDelete(m_ShadowClearShader);
+		InvalidateShadowCache();
+		m_ShadowTileCache.reset();
+		m_ShadowCasterRecords.clear();
 		DestroyAndDelete(m_ShadowAtlas);
 		DestroyAndDelete(m_PlaceholderShadowAtlas);
 		DestroyAndDelete(m_ShadowSampler);
@@ -738,6 +745,7 @@ namespace Dingo
 		{
 			DE_PROFILE_SCOPE("Renderer3D::UploadBatches");
 			m_ChunkDraws.clear();
+			m_ShadowCasterRecords.clear();
 			LayoutStaticSubmissions(shadows);
 			CullSkinnedSubmissions(shadows);
 			TransformStaticSubmissions();
@@ -1221,6 +1229,7 @@ namespace Dingo
 			if (submission.Slot == ~0u)
 				continue;
 			StaticSubmissionData& data = m_StaticSubmissionData[index];
+			const bool casts = shadows && submission.Shadows != ShadowCasting::Off;
 			if (grouped && submission.Group != ~0u)
 			{
 				InstanceGroup& group = m_InstanceGroups[submission.Group];
@@ -1228,6 +1237,8 @@ namespace Dingo
 				{
 					data.Record = group.FirstRecord + group.Placed++;
 					++m_Statistics.InstancedMeshes;
+					if (casts)
+						RecordStaticShadowCaster(index, true);
 					continue;
 				}
 				if (group.Dropped)
@@ -1237,6 +1248,8 @@ namespace Dingo
 					continue;
 				}
 			}
+			if (casts)
+				RecordStaticShadowCaster(index, false);
 			PlaceInSlot(submission.Slot, submission.Mesh->GetVertexCount(), submission.Mesh->GetIndexCount(), submission.Chunk, data.ChunkVertex, data.ChunkIndex);
 		}
 
@@ -1910,6 +1923,8 @@ namespace Dingo
 					}
 					uint32_t firstIndex = 0;
 					append(submission, firstIndex, false);
+					if (submission.Static >= 0)
+						RecordStaticShadowCaster(static_cast<uint32_t>(submission.Static), false);
 					run.ChunkEnd = chunksInUse;
 				}
 				if (run.ChunkEnd > 0)
@@ -2649,6 +2664,7 @@ namespace Dingo
 			{
 				m_ShadowLight = count;
 				m_ShadowStrength = shadowStrength;
+				m_ShadowCascadeInterval = light.ShadowCascadeUpdateInterval;
 				m_ShadowCasterGroups = light.ShadowCasterGroups;
 			}
 			else if (!m_SecondShadowLightWarned)
@@ -3358,6 +3374,7 @@ namespace Dingo
 		DE_CORE_ASSERT(m_StaticShared, "Renderer3D::CreateStaticBatch after Shutdown.");
 		auto data = std::make_unique<Internal::StaticBatchData>();
 		data->Shared = m_StaticShared;
+		data->Id = ++m_StaticShared->BatchCount;
 		data->CellSize = std::isfinite(params.CellSize) && params.CellSize > 0.0f ? params.CellSize : 32.0f;
 		return std::shared_ptr<StaticBatch>(new StaticBatch(std::move(data)));
 	}
@@ -3514,7 +3531,7 @@ namespace Dingo
 		cell.RecordCount = 0;
 		cell.Ranges.clear();
 		cell.Dirty = false;
-		++data.BakeCount;
+		cell.BakeSerial = ++data.BakeCount;
 		data.LastBaked.push_back(cell.Coord);
 		++m_Statistics.StaticCellsBaked;
 		if (cell.Members.empty())
@@ -3629,10 +3646,13 @@ namespace Dingo
 		const bool culling = m_CullingEnabled;
 		for (const std::shared_ptr<StaticBatch>& batch : m_SceneStaticBatches)
 		{
-			for (const Internal::StaticCell& cell : batch->m_Data->Cells)
+			const Internal::StaticBatchData& batchData = *batch->m_Data;
+			for (uint32_t cellIndex = 0; cellIndex < batchData.Cells.size(); ++cellIndex)
 			{
-				for (const Internal::StaticCellRange& range : cell.Ranges)
+				const Internal::StaticCell& cell = batchData.Cells[cellIndex];
+				for (uint32_t rangeIndex = 0; rangeIndex < cell.Ranges.size(); ++rangeIndex)
 				{
+					const Internal::StaticCellRange& range = cell.Ranges[rangeIndex];
 					// A shader reloaded into a skinned one redirects the key to the default material, leaving
 					// this key's slot from an earlier scene.
 					const BatchKey key{ range.Material, range.Shadows, range.ShadowGroups };
@@ -3644,10 +3664,19 @@ namespace Dingo
 					draw.VertexBuffer = cell.VertexBuffer;
 					draw.IndexBuffer = cell.IndexBuffer;
 					const bool casts = shadows && range.Shadows != ShadowCasting::Off;
+					auto recordCaster = [&]()
+					{
+						if (!m_ShadowCacheEnabled)
+							return;
+						uint64_t key = Internal::ShadowCombine(batchData.Id, (static_cast<uint64_t>(cellIndex) << 32) | rangeIndex);
+						key = Internal::ShadowCombine(key, cell.BakeSerial);
+						AddShadowCaster(range.Bounds, true, range.ShadowGroups, Internal::ShadowCombine(key, range.ShadowGroups));
+					};
 					auto castIfReached = [&]()
 					{
 						if (!culling || ReachesShadowView(range.Bounds, range.ShadowGroups))
 						{
+							recordCaster();
 							ChunkDraw caster = draw;
 							caster.Key = BatchKey{ nullptr, ShadowCasting::ShadowsOnly, range.ShadowGroups };
 							m_StaticShadowDraws.push_back(caster);
@@ -3668,6 +3697,8 @@ namespace Dingo
 					if (!culling || CameraSees(range.Bounds, range.Material))
 					{
 						m_DrawSlots[materialBatch.Slot].StaticDraws.push_back(draw);
+						if (casts)
+							recordCaster();
 						m_Statistics.ShadowCasters += casts ? range.Meshes : 0;
 						continue;
 					}
@@ -3691,14 +3722,31 @@ namespace Dingo
 		clamped.SlopeBias = std::max(FiniteOr(settings.SlopeBias, 2.0f), 0.0f);
 		clamped.NormalBias = std::max(FiniteOr(settings.NormalBias, 1.5f), 0.0f);
 		clamped.LocalShadowResolution = FloorPowerOfTwo(std::clamp(settings.LocalShadowResolution, 128u, clamped.AtlasSize / 2));
+		clamped.CascadeUpdateInterval = std::clamp(settings.CascadeUpdateInterval, 1u, k_MaxCascadeUpdateInterval);
 
 		// The biases are baked into the shadow pipelines.
 		const bool biasChanged = clamped.DepthBias != m_Params.Shadows.DepthBias || clamped.SlopeBias != m_Params.Shadows.SlopeBias;
+		const Renderer3DShadowSettings& old = m_Params.Shadows;
+		// Every setting but these three decides which tiles exist or what they hold; NormalBias and DebugCascades only reach
+		// the lit shader, and the update interval only decides which scenes redraw a cascade.
+		const bool tilesChanged = clamped.AtlasSize != old.AtlasSize || clamped.CascadeCount != old.CascadeCount ||
+			clamped.CascadeResolution != old.CascadeResolution || clamped.MaxDistance != old.MaxDistance || clamped.SplitLambda != old.SplitLambda ||
+			clamped.CascadeBlend != old.CascadeBlend || clamped.DepthBias != old.DepthBias || clamped.SlopeBias != old.SlopeBias ||
+			clamped.LocalShadowResolution != old.LocalShadowResolution;
 		m_Params.Shadows = clamped;
+		if (tilesChanged)
+			InvalidateShadowCache();
 		if (biasChanged)
 			DestroyShadowMaterials();
 		if (m_ShadowAtlas && m_ShadowAtlas->GetWidth() != clamped.AtlasSize)
 			m_ShadowAtlas->Resize(clamped.AtlasSize, clamped.AtlasSize);
+	}
+
+	void Renderer3D::InvalidateShadowCache()
+	{
+		++m_ShadowCacheEpoch;
+		if (m_ShadowTileCache)
+			m_ShadowTileCache->Reset();
 	}
 
 	void Renderer3D::EnsureShadowResources()
@@ -3710,6 +3758,8 @@ namespace Dingo
 				.SetWidth(static_cast<int32_t>(m_Params.Shadows.AtlasSize))
 				.SetHeight(static_cast<int32_t>(m_Params.Shadows.AtlasSize))
 				.SetDepthSampleable(true));
+			m_ShadowTileCache = std::make_unique<Internal::ShadowTileCache>();
+			++m_ShadowCacheEpoch;
 
 			m_ShadowViewsBuffer = GraphicsBuffer::Create(GraphicsBufferParams()
 				.SetDebugName("Renderer3D_ShadowViews")
@@ -3750,6 +3800,7 @@ namespace Dingo
 
 	void Renderer3D::DestroyShadowMaterials()
 	{
+		InvalidateShadowCache();
 		for (auto& [groups, material] : m_ShadowMaterials)
 			DestroyAndDelete(material);
 		for (auto& [groups, material] : m_SkinnedShadowMaterials)
@@ -3779,6 +3830,8 @@ namespace Dingo
 
 		const Renderer3DShadowSettings& settings = m_Params.Shadows;
 		Internal::ShadowAtlasAllocator allocator(settings.AtlasSize);
+		m_CascadeInterval = 1;
+		m_CascadeReused.fill(false);
 		const bool cascades = m_ShadowLight >= 0 && PrepareCascades(allocator);
 		PrepareLocalShadows(allocator);
 		if (m_ShadowViewCount == 0)
@@ -3802,6 +3855,7 @@ namespace Dingo
 			1.0f - (static_cast<float>(corner.y) + half) / atlasSize * 2.0f);
 
 		m_ShadowViews.Views[m_ShadowViewCount] = { viewProjection, glm::vec4(tileCenter, tileScale, tileScale), glm::uvec4(casterGroups, 0u, 0u, 0u) };
+		m_ShadowViewRects[m_ShadowViewCount] = { corner, size };
 		m_ShadowData.Tiles[m_ShadowViewCount] = { viewProjection,
 			glm::vec4(static_cast<float>(corner.x) / atlasSize, static_cast<float>(corner.y) / atlasSize, tileScale, tileScale), params };
 		++m_ShadowViewCount;
@@ -3845,6 +3899,18 @@ namespace Dingo
 		const uint32_t cascadeCount = perspective ? settings.CascadeCount : 1u;
 		const uint32_t resolution = settings.CascadeResolution;
 
+		const uint32_t interval = std::clamp(m_ShadowCascadeInterval != 0 ? m_ShadowCascadeInterval : settings.CascadeUpdateInterval, 1u, k_MaxCascadeUpdateInterval);
+		m_CascadeInterval = interval;
+		const uint64_t frame = Renderer::GetFrameIndex();
+		std::array<CascadeStore, k_MaxShadowCascades>* stores = nullptr;
+		if (interval > 1)
+		{
+			const size_t table = std::min<size_t>(m_SceneOfFrame, k_MaxScenesPerFrame - 1);
+			if (m_CascadeStores.size() <= table)
+				m_CascadeStores.resize(table + 1);
+			stores = &m_CascadeStores[table];
+		}
+
 		// A point along a corner ray at a depth along the view: depth is linear along every ray.
 		auto atDepth = [&](int corner, float depth)
 		{
@@ -3882,16 +3948,20 @@ namespace Dingo
 				radius = std::max(radius, glm::length(corner - center));
 			radius = std::ceil(radius * 16.0f) / 16.0f;
 
+			// A cascade that waits between turns is fitted wider, so the view can move inside the tile it keeps.
+			const bool waits = stores && cascade > 0;
+			const float fit = waits ? std::ceil(radius * 1.15f * 16.0f) / 16.0f : radius;
+
 			const glm::mat4 view = glm::lookAt(center, center + lightDirection, up);
 
 			// From the casters nearest the light to the far side of the slice.
-			float casterReach = -radius;
+			float casterReach = -fit;
 			for (int corner = 0; corner < 8; ++corner)
 			{
 				const glm::vec3 point((corner & 1) ? m_CasterMax.x : m_CasterMin.x, (corner & 2) ? m_CasterMax.y : m_CasterMin.y, (corner & 4) ? m_CasterMax.z : m_CasterMin.z);
 				casterReach = std::min(casterReach, glm::dot(point - center, lightDirection));
 			}
-			const glm::mat4 projection = glm::orthoRH_ZO(-radius, radius, -radius, radius, casterReach - 1.0f, radius + 1.0f);
+			const glm::mat4 projection = glm::orthoRH_ZO(-fit, fit, -fit, fit, casterReach - 1.0f, fit + 1.0f);
 			glm::mat4 viewProjection = projection * view;
 
 			const float halfResolution = static_cast<float>(resolution) * 0.5f;
@@ -3904,7 +3974,31 @@ namespace Dingo
 			if (!allocator.Allocate(resolution, corner))
 				break;
 
-			AddShadowTile(viewProjection, corner, resolution, glm::vec4(sliceEnd, 2.0f * radius / static_cast<float>(resolution), 0.0f, 0.0f), m_ShadowCasterGroups);
+			glm::vec4 tileParams(sliceEnd, 2.0f * fit / static_cast<float>(resolution), 0.0f, 0.0f);
+			if (waits)
+			{
+				CascadeStore& store = (*stores)[cascade];
+				if ((frame + cascade) % interval != 0 && CascadeStoreHolds(store, frame, interval, lightDirection, resolution, corner, center, radius))
+				{
+					viewProjection = store.ViewProjection;
+					tileParams = store.Params;
+					tileParams.x = sliceEnd;
+					m_CascadeReused[cascade] = true;
+				}
+				else
+				{
+					store = {};
+					store.ViewProjection = viewProjection;
+					store.Params = tileParams;
+					store.LightDirection = lightDirection;
+					store.FitRadius = fit;
+					store.Resolution = resolution;
+					store.Frame = frame;
+					store.Valid = true;
+				}
+			}
+
+			AddShadowTile(viewProjection, corner, resolution, tileParams, m_ShadowCasterGroups);
 			m_Statistics.ShadowCascadeEnds[cascade] = sliceEnd;
 			++made;
 			sliceStart = sliceEnd;
@@ -3920,6 +4014,37 @@ namespace Dingo
 		m_ShadowData.ShadowParams.x = m_ShadowStrength;
 		m_ShadowData.ShadowParams.w = farDepth;
 		m_Statistics.ShadowCascades = made;
+		return true;
+	}
+
+	bool Renderer3D::CascadeStoreHolds(const CascadeStore& store, uint64_t frame, uint32_t interval, const glm::vec3& lightDirection,
+		uint32_t resolution, const glm::uvec2& corner, const glm::vec3& center, float radius) const
+	{
+		if (!store.Valid || !store.KeyKnown || !m_ShadowCacheEnabled || !m_ShadowTileCache || frame < store.Frame || frame - store.Frame >= interval)
+			return false;
+		if (store.LightDirection != lightDirection || store.Resolution != resolution)
+			return false;
+		if (!m_ShadowTileCache->IsCached(corner, resolution, store.Key))
+			return false;
+
+		// The slice's sphere must sit inside the kept tile clear of its edge, where the lit pass's normal offset still samples it.
+		const float margin = (m_Params.Shadows.NormalBias + 2.0f) * 2.0f / static_cast<float>(resolution);
+		const glm::vec4 projected = store.ViewProjection * glm::vec4(center, 1.0f);
+		if (std::max(std::abs(projected.x), std::abs(projected.y)) + radius / store.FitRadius > 1.0f - margin)
+			return false;
+		if ((store.ViewProjection * glm::vec4(center + lightDirection * radius, 1.0f)).z > 1.0f)
+			return false;
+
+		// A caster that has moved nearer the light than the tile's near plane would be clipped out of it.
+		if (m_HasCasters)
+		{
+			for (int i = 0; i < 8; ++i)
+			{
+				const glm::vec3 point((i & 1) ? m_CasterMax.x : m_CasterMin.x, (i & 2) ? m_CasterMax.y : m_CasterMin.y, (i & 4) ? m_CasterMax.z : m_CasterMin.z);
+				if ((store.ViewProjection * glm::vec4(point, 1.0f)).z < 0.0f)
+					return false;
+			}
+		}
 		return true;
 	}
 
@@ -4074,12 +4199,30 @@ namespace Dingo
 	void Renderer3D::DrawShadowPass()
 	{
 		DE_PROFILE_SCOPE("Renderer3D::DrawShadowPass");
+		ResolveShadowCache();
 		Renderer::BeginGpuTimer("Shadows");
 
-		Internal::RenderTargetScope scope(m_ShadowAtlas);
-		Renderer::Clear(m_ShadowAtlas, glm::vec4(0.0f));
-		Renderer::Upload(m_ShadowViewsBuffer, &m_ShadowViews, sizeof(ShadowViews));
+		if (m_DrawViewCount == 0)
+		{
+			for (const SkinnedSubmission& submission : m_SkinnedSubmissions)
+				m_Statistics.ShadowCasters += SkinnedShadowDrawn(submission) ? 1 : 0;
+			Renderer::EndGpuTimer();
+			return;
+		}
 
+		Internal::RenderTargetScope scope(m_ShadowAtlas);
+		Renderer::Upload(m_ShadowViewsBuffer, &m_ShadowDrawViews, sizeof(ShadowViews));
+		if (m_DrawViewCount == m_ShadowViewCount)
+		{
+			Renderer::Clear(m_ShadowAtlas, glm::vec4(0.0f));
+			m_ShadowTileCache->Reset();
+		}
+		else
+		{
+			ClearShadowTiles();
+		}
+
+		bool drawn = m_ShadowClearMaterial == nullptr || m_ShadowClearMaterial->GetShader()->IsValid();
 		for (const ChunkDraw& draw : m_ChunkDraws)
 		{
 			if (draw.Key.Shadows == ShadowCasting::Off)
@@ -4095,29 +4238,25 @@ namespace Dingo
 				const InstanceGroup& group = m_InstanceGroups[draw.Group];
 				EnsureStaticBuffers(group.Mesh);
 				Material* shadowMaterial = GetShadowMaterial(ShadowVariant::Instanced, draw.Key.ShadowGroups);
-				SetInstanceDraw(shadowMaterial, group.FirstRecord, m_ShadowViewCount);
+				drawn = drawn && shadowMaterial->GetShader()->IsValid();
+				SetInstanceDraw(shadowMaterial, group.FirstRecord, m_DrawViewCount);
 				Renderer::DrawIndexed(shadowMaterial, m_MeshShadowLayout, group.Mesh->m_StaticVertexBuffer, group.Mesh->m_StaticIndexBuffer,
-					group.Mesh->GetIndexCount(), group.Count * m_ShadowViewCount);
+					group.Mesh->GetIndexCount(), group.Count * m_DrawViewCount);
 				++m_Statistics.ShadowDrawCalls;
 				++m_Statistics.InstancedShadowDraws;
 				continue;
 			}
 
-			Renderer::DrawIndexed(GetShadowMaterial(ShadowVariant::Static, draw.Key.ShadowGroups), m_Layout, draw.VertexBuffer ? draw.VertexBuffer : m_ArenaVertexBuffer,
-				draw.IndexBuffer ? draw.IndexBuffer : m_ArenaIndexBuffer, draw.IndexCount, m_ShadowViewCount, draw.FirstIndex);
+			Material* staticMaterial = GetShadowMaterial(ShadowVariant::Static, draw.Key.ShadowGroups);
+			drawn = drawn && staticMaterial->GetShader()->IsValid();
+			Renderer::DrawIndexed(staticMaterial, m_Layout, draw.VertexBuffer ? draw.VertexBuffer : m_ArenaVertexBuffer,
+				draw.IndexBuffer ? draw.IndexBuffer : m_ArenaIndexBuffer, draw.IndexCount, m_DrawViewCount, draw.FirstIndex);
 			++m_Statistics.ShadowDrawCalls;
 		}
 
-		// The lit pass's skip rule, so a mesh it doesn't draw leaves no shadow without a body.
-		auto skinnedShadowDrawn = [this](const SkinnedSubmission& submission)
-		{
-			const Material* material = submission.Material ? submission.Material : m_Material;
-			return submission.ShadowDrawn && !m_SkinnedInstanceDropped[submission.Instance] &&
-				!(IsLitShader(material->GetShader()) && BindsPastItsSlots(*material));
-		};
 		bool skinnedCasts = false;
 		for (const SkinnedSubmission& submission : m_SkinnedSubmissions)
-			skinnedCasts = skinnedCasts || skinnedShadowDrawn(submission);
+			skinnedCasts = skinnedCasts || SkinnedShadowDrawn(submission);
 
 		if (skinnedCasts)
 		{
@@ -4129,19 +4268,190 @@ namespace Dingo
 			}
 			for (const SkinnedSubmission& submission : m_SkinnedSubmissions)
 			{
-				if (!skinnedShadowDrawn(submission))
+				if (!SkinnedShadowDrawn(submission))
 					continue;
 
 				EnsureSkinBuffers(submission.Mesh);
 				Material* shadowMaterial = GetShadowMaterial(ShadowVariant::Skinned, submission.ShadowGroups);
+				drawn = drawn && shadowMaterial->GetShader()->IsValid();
 				Internal::MaterialAccess::SetDrawConstants(shadowMaterial, glm::uvec4(m_SkinnedInstances[submission.Instance].PaletteBase, 0u, 0u, 0u));
-				Renderer::DrawIndexed(shadowMaterial, m_SkinnedShadowLayout, submission.Mesh->m_SkinVertexBuffer, submission.Mesh->m_SkinIndexBuffer, submission.Mesh->GetIndexCount(), m_ShadowViewCount);
+				Renderer::DrawIndexed(shadowMaterial, m_SkinnedShadowLayout, submission.Mesh->m_SkinVertexBuffer, submission.Mesh->m_SkinIndexBuffer, submission.Mesh->GetIndexCount(), m_DrawViewCount);
 				++m_Statistics.ShadowDrawCalls;
 				++m_Statistics.ShadowCasters;
 			}
 		}
 
+		if (m_ShadowCacheEnabled)
+		{
+			if (!drawn)
+			{
+				m_ShadowTileCache->Reset();
+			}
+			else
+			{
+				for (uint32_t draw = 0; draw < m_DrawViewCount; ++draw)
+				{
+					const uint32_t view = m_ShadowDrawSource[draw];
+					m_ShadowTileCache->Commit(m_ShadowViewRects[view].Corner, m_ShadowViewRects[view].Size, m_ShadowViewKeys[view]);
+				}
+			}
+		}
+
 		Renderer::EndGpuTimer();
+	}
+
+	bool Renderer3D::SkinnedShadowDrawn(const SkinnedSubmission& submission) const
+	{
+		// The lit pass's skip rule, so a mesh it doesn't draw leaves no shadow without a body.
+		const Material* material = submission.Material ? submission.Material : m_Material;
+		return submission.ShadowDrawn && !m_SkinnedInstanceDropped[submission.Instance] &&
+			!(IsLitShader(material->GetShader()) && BindsPastItsSlots(*material));
+	}
+
+	void Renderer3D::AddShadowCaster(const AABB& bounds, bool bounded, uint32_t groups, uint64_t key)
+	{
+		m_ShadowCasterRecords.push_back({ bounds, groups, bounded, key });
+	}
+
+	void Renderer3D::RecordStaticShadowCaster(uint32_t index, bool instanced)
+	{
+		if (!m_ShadowCacheEnabled)
+			return;
+		const StaticSubmission& submission = m_StaticSubmissions[index];
+		const StaticSubmissionData& data = m_StaticSubmissionData[index];
+		uint64_t key = Internal::ShadowHashWords(&data.Transform, sizeof(glm::mat4), submission.Mesh->GetId());
+		key = Internal::ShadowCombine(key, data.Material ? data.Material->GetId() : 0);
+		key = Internal::ShadowCombine(key, (static_cast<uint64_t>(submission.ShadowGroups) << 8) | (static_cast<uint64_t>(submission.Shadows) << 1) | (instanced ? 1u : 0u));
+		AddShadowCaster(submission.Bounds, submission.Bounded, submission.ShadowGroups, key);
+	}
+
+	void Renderer3D::RecordSkinnedShadowCasters()
+	{
+		m_SkinnedPaletteKeys.assign(m_SkinnedInstances.size(), 0);
+		for (const SkinnedSubmission& submission : m_SkinnedSubmissions)
+		{
+			if (!SkinnedShadowDrawn(submission))
+				continue;
+
+			uint64_t& pose = m_SkinnedPaletteKeys[submission.Instance];
+			if (pose == 0)
+			{
+				const SkinnedInstance& instance = m_SkinnedInstances[submission.Instance];
+				const glm::vec4* rows = m_SkinPalette.data() + instance.PaletteBase;
+				pose = Internal::ShadowHashWords(rows, 4 * sizeof(glm::vec4), 1);
+				pose = Internal::ShadowHashWords(rows + k_SkinPaletteHeader, instance.JointCount * 4 * sizeof(glm::vec4), pose) | 1;
+			}
+			uint64_t key = Internal::ShadowCombine(pose, submission.Mesh->GetId());
+			key = Internal::ShadowCombine(key, submission.ShadowGroups);
+			// The draw isn't clipped to these bounds, so a pose that swings past the culling guess must still reach the tile's key.
+			const glm::vec3 margin = (submission.CullBounds.Max - submission.CullBounds.Min) * 0.5f;
+			AddShadowCaster(AABB(submission.CullBounds.Min - margin, submission.CullBounds.Max + margin), submission.Bounded, submission.ShadowGroups, key);
+		}
+	}
+
+	void Renderer3D::ResolveShadowCache()
+	{
+		DE_PROFILE_SCOPE("Renderer3D::ResolveShadowCache");
+		m_DrawViewCount = 0;
+		const uint32_t views = m_ShadowViewCount;
+
+		std::array<Internal::ShadowKeyBuilder, k_MaxShadowTiles> builders;
+		if (m_ShadowCacheEnabled)
+		{
+			RecordSkinnedShadowCasters();
+
+			uint64_t seed = Internal::ShadowCombine(m_ShadowCacheEpoch, m_ShadowShader ? m_ShadowShader->GetGeneration() : 0);
+			seed = Internal::ShadowCombine(seed, m_InstancedShadowShader ? m_InstancedShadowShader->GetGeneration() : 0);
+			seed = Internal::ShadowCombine(seed, m_SkinnedShadowShader ? m_SkinnedShadowShader->GetGeneration() : 0);
+			seed = Internal::ShadowCombine(seed, m_ShadowClearShader ? m_ShadowClearShader->GetGeneration() : 0);
+			for (uint32_t view = 0; view < views; ++view)
+			{
+				uint64_t tile = Internal::ShadowHashWords(&m_ShadowViews.Views[view], sizeof(ShadowViewData), seed);
+				tile = Internal::ShadowCombine(tile, (static_cast<uint64_t>(m_ShadowViewRects[view].Corner.x) << 40) ^ (static_cast<uint64_t>(m_ShadowViewRects[view].Corner.y) << 20) ^ m_ShadowViewRects[view].Size);
+				builders[view] = Internal::ShadowKeyBuilder(tile);
+			}
+
+			std::array<bool, k_MaxShadowTiles> covered{};
+			const bool culling = m_CullingEnabled;
+			for (const ShadowCasterRecord& record : m_ShadowCasterRecords)
+			{
+				const bool bounded = culling && record.Bounded;
+				for (const ShadowCullLight& light : m_ShadowCullLights)
+				{
+					if ((light.CasterGroups & record.Groups) == 0)
+						continue;
+					if (bounded && light.Reach > 0.0f && (glm::any(glm::greaterThan(record.Bounds.Min, light.Position + light.Reach)) || glm::any(glm::lessThan(record.Bounds.Max, light.Position - light.Reach))))
+						continue;
+					for (uint32_t view = light.FirstView; view < light.FirstView + light.ViewCount; ++view)
+					{
+						if (!bounded || !BoxOutsideSides(m_ShadowCullViews[view].GetPlanes(), record.Bounds))
+							builders[view].AddCaster(record.Key);
+					}
+				}
+			}
+			for (const ShadowCullLight& light : m_ShadowCullLights)
+			{
+				for (uint32_t view = light.FirstView; view < light.FirstView + light.ViewCount; ++view)
+					covered[view] = true;
+			}
+			for (uint32_t view = 0; view < views; ++view)
+			{
+				if (covered[view] || (view < k_MaxShadowCascades && m_CascadeReused[view]))
+					continue;
+				for (const ShadowCasterRecord& record : m_ShadowCasterRecords)
+					builders[view].AddCaster(record.Key);
+			}
+		}
+
+		for (uint32_t view = 0; view < views; ++view)
+		{
+			bool dirty = true;
+			if (m_ShadowCacheEnabled)
+			{
+				m_ShadowViewKeys[view] = builders[view].Finish();
+				if (m_CascadeInterval > 1 && view > 0 && view < static_cast<uint32_t>(m_ShadowData.ShadowCounts.x))
+				{
+					CascadeStore& store = m_CascadeStores[std::min<size_t>(m_SceneOfFrame, k_MaxScenesPerFrame - 1)][view];
+					if (m_CascadeReused[view])
+					{
+						m_ShadowViewKeys[view] = store.Key;
+					}
+					else
+					{
+						store.Key = m_ShadowViewKeys[view];
+						store.KeyKnown = true;
+					}
+				}
+				dirty = !m_ShadowTileCache->IsCached(m_ShadowViewRects[view].Corner, m_ShadowViewRects[view].Size, m_ShadowViewKeys[view]);
+			}
+			if (!dirty)
+				continue;
+			m_ShadowDrawViews.Views[m_DrawViewCount] = m_ShadowViews.Views[view];
+			m_ShadowDrawSource[m_DrawViewCount] = view;
+			++m_DrawViewCount;
+		}
+		m_Statistics.ShadowViewsDrawn = m_DrawViewCount;
+		m_Statistics.ShadowTilesCached = views - m_DrawViewCount;
+	}
+
+	void Renderer3D::ClearShadowTiles()
+	{
+		if (!m_ShadowClearShader)
+		{
+			m_ShadowClearShader = Internal::CreateEngineShader(ShaderParams().SetName("Renderer3DShadowClear").AddDefine("DE_SHADOW_CLEAR"), "Renderer3D_Shadow.glsl");
+			Internal::WatchUnmanagedShader(m_ShadowClearShader);
+		}
+		if (!m_ShadowClearMaterial)
+		{
+			m_ShadowClearMaterial = Material::Create(MaterialParams()
+				.SetDebugName("Renderer3D_ShadowClear")
+				.SetShader(m_ShadowClearShader)
+				.SetCullMode(CullMode::None)
+				.SetBlendMode(BlendMode::Opaque)
+				.SetDepthCompare(DepthCompare::Always));
+		}
+		Internal::MaterialAccess::SetSceneUniformBuffer(m_ShadowClearMaterial, m_ShadowViewsBuffer);
+		Renderer::Draw(m_ShadowClearMaterial, 6, m_DrawViewCount);
 	}
 
 	bool Renderer3D::AddShadowProbe(ShadowProbeLight light, const glm::vec3& point, uint64_t key, float clearance)
