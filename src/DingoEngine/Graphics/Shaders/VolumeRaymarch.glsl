@@ -29,7 +29,7 @@ layout(std140, binding = 1) uniform RaymarchData
 	vec4 RayOrigin;
 	vec4 RayTarget; // xy = the low-resolution size, zw = the scene target's size
 	vec4 RayParams; // x = the first Raymarch record, y = their count, z = the resolution divisor, w = 1 when the froxel volume is active
-	vec4 RayReserved;
+	vec4 RayReserved; // x = the transmittance below which a volume's march stops
 };
 
 layout(binding = 5) uniform texture2D u_SceneDepth;
@@ -129,6 +129,8 @@ void main()
 			if (sigmaT > 0.0)
 				scattered += transmittance * DE_RaymarchSource(volume, world, rayDirection, sigmaT, weight, ambient, fract(jitter + float(i) * 0.618034)) * DE_SliceInScatterFactor(sigmaT, stepLength, stepTransmittance);
 			transmittance *= stepTransmittance;
+			if (transmittance < RayReserved.x)
+				break;
 		}
 
 		scattered = DE_CapInScatter(scattered, Volumes[volume].VolumeLight.z);

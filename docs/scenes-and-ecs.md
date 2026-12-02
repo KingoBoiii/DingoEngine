@@ -833,6 +833,9 @@ bullet.AddComponent<SpriteRendererComponent>(SpriteRendererComponent{ yellow });
 bullet.AddScript<BulletScript>(glm::vec2{ 0.0f, 20.0f });
 ```
 
+Behaviours update in entity index order (ascending), the same rule lights use, on every run and platform.
+A new entity that reuses a destroyed entity's index takes that slot in the order. A script attached during an update first runs on the next frame.
+
 `Scene::OnUpdate(dt)` drives every behaviour's `OnFixedUpdate` and `OnUpdate`, then the animators
 (and their events' `OnAnimationEvent`), then physics. It caps
 `dt` at 4/60 s for all of them, so a stall (a cold shader compile, a breakpoint) runs the scene slow

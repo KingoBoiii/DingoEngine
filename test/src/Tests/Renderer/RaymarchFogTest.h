@@ -41,8 +41,11 @@ namespace Dingo
 	//      sizes in one frame each keep their own textures from frame to frame and match the model;
 	//  17. half <-> quarter at run time keeps the textures and still matches the model;
 	//  18. the shadow-sample debug view paints shadowed rays red, lit ones green and a sun without shadows yellow,
-	//      and a requested froxel slice is a texture of the grid's x and y size.
+	//      and a requested froxel slice is a texture of the grid's x and y size;
+	//  19. a dense box where the march stops early (k_RaymarchEarlyOut) matches the same frame marched
+	//      to the end within 1/255, while a threshold of 0.5 visibly does not.
 	// The window shows the same effect: a wall behind a haze box, with sun shafts through a slatted roof.
+	// --perf times the dense box of 19 at 1920 x 1080 with the shipped threshold and with 0, as [PERF] GPU lines.
 	class RaymarchFogTest : public GraphicsTest
 	{
 	public:
@@ -115,6 +118,8 @@ namespace Dingo
 		void CheckTwoScenes();
 		void CheckTwoBegins();
 		void CheckDebugView();
+		void CheckEarlyOut();
+		void UpdatePerf();
 
 		Renderer3D::Statistics Draw(Renderer3D& renderer, const Frame& frame, Framebuffer* target, bool post = true);
 		void Submit(Renderer3D& renderer, const Frame& frame);
@@ -140,6 +145,13 @@ namespace Dingo
 		Material* m_Custom = nullptr;
 		std::shared_ptr<int> m_Alive;
 		float m_Time = 0.0f;
+		float m_EarlyOutWorst = -1.0f;
+		float m_EarlyOutControl = -1.0f;
+		float m_EarlyOutBrightest = -1.0f;
+		float m_PerfShipped = 0.0f;
+		bool m_Perf = false;
+		uint32_t m_PerfFrame = 0;
+		Framebuffer* m_PerfTarget = nullptr;
 	};
 
 }

@@ -32,6 +32,7 @@ namespace Dingo
 
 		glm::vec3 GetPosition(PhysicsBodyId3D body) const override;
 		glm::quat GetRotation(PhysicsBodyId3D body) const override;
+		void GetPositionAndRotation(PhysicsBodyId3D body, glm::vec3& outPosition, glm::quat& outRotation) const override;
 		glm::mat4 GetTransform(PhysicsBodyId3D body) const override;
 
 		void SetPosition(PhysicsBodyId3D body, const glm::vec3& position) override;
