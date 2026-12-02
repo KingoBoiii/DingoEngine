@@ -707,20 +707,20 @@ namespace Dingo
 		const bool foxLoaded = m_Fox != nullptr;
 		struct ModeCase
 		{
-			Mode Mode;
+			Mode SceneMode;
 			const char* Name;
 		};
 		for (const ModeCase& testCase : { ModeCase{ Mode::Sun, "sun" }, ModeCase{ Mode::Spot, "spot light" }, ModeCase{ Mode::Point, "point light" },
 			ModeCase{ Mode::Budget, "budget" }, ModeCase{ Mode::Skinned, "skinned Fox" } })
 		{
-			if (testCase.Mode == Mode::Skinned && !foxLoaded)
+			if (testCase.SceneMode == Mode::Skinned && !foxLoaded)
 				continue;
 			Framebuffer* off = makeTarget();
 			Framebuffer* first = makeTarget();
 			Framebuffer* again = makeTarget();
-			draw(testCase.Mode, off, false);
-			const Renderer3D::Statistics firstStats = draw(testCase.Mode, first, true);
-			const Renderer3D::Statistics againStats = draw(testCase.Mode, again, true);
+			draw(testCase.SceneMode, off, false);
+			const Renderer3D::Statistics firstStats = draw(testCase.SceneMode, first, true);
+			const Renderer3D::Statistics againStats = draw(testCase.SceneMode, again, true);
 			Check(firstStats.ShadowViews > 0 && firstStats.ShadowViewsDrawn == firstStats.ShadowViews && againStats.ShadowViewsDrawn == 0 && againStats.ShadowTilesCached == againStats.ShadowViews,
 				std::format("the {} scene redraws all {} tiles after a cache-off one ({} drawn) and keeps them all when drawn again ({} drawn, {} cached)",
 					testCase.Name, firstStats.ShadowViews, firstStats.ShadowViewsDrawn, againStats.ShadowViewsDrawn, againStats.ShadowTilesCached));
