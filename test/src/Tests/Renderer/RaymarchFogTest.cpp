@@ -201,6 +201,23 @@ void main()
 			return frame;
 		}
 
+		Frame Dense()
+		{
+			Frame frame = Basic(2.0f);
+			frame.Ambient = 1.5f;
+			frame.Volumes[0].Settings.RaymarchSteps = 64;
+			frame.Volumes[0].Settings.ShadowSoftness = 2.0f;
+			Sun sun;
+			sun.Direction = glm::vec3(0.0f, -1.0f, 0.0f);
+			sun.Casts = true;
+			frame.Suns.push_back(sun);
+			Solid roof;
+			roof.Center = glm::vec3(-15.0f, 12.0f, -6.0f);
+			roof.Half = glm::vec3(15.0f, 0.25f, 10.0f);
+			frame.Solids.push_back(roof);
+			return frame;
+		}
+
 		Frame Clean(Frame frame)
 		{
 			frame.Volumes.clear();
@@ -474,6 +491,8 @@ void main()
 		m_Steps.clear();
 		m_Step = 0;
 		m_Time = 0.0f;
+		m_Perf = Application::Get().GetCommandLineArgs().Get("perf").has_value();
+		m_PerfFrame = 0;
 		m_Alive = std::make_shared<int>(0);
 
 		Renderer3DParams on;
@@ -531,8 +550,42 @@ void main()
 				step();
 				m_ChecksDone = m_Step == m_Steps.size();
 			}
+			else if (m_Perf)
+				UpdatePerf();
 		}
 		DrawView();
+	}
+
+	void RaymarchFogTest::UpdatePerf()
+	{
+		constexpr uint32_t k_PhaseFrames = 170;
+		constexpr uint32_t k_PhaseCount = 6;
+		if (!m_PerfTarget)
+			m_PerfTarget = MakeTarget("RaymarchFogTest perf target", 1920, 1080);
+		if (!m_PerfTarget || m_PerfFrame >= k_PhaseFrames * k_PhaseCount)
+			return;
+
+		const uint32_t phase = m_PerfFrame / k_PhaseFrames;
+		if (m_PerfFrame % k_PhaseFrames == 0)
+		{
+			if (phase == 0)
+				m_PerfShipped = Access::RaymarchEarlyOut(*m_Renderer);
+			Access::SetRaymarchEarlyOut(*m_Renderer, phase % 2 == 0 ? m_PerfShipped : 0.0f);
+		}
+
+		Draw(*m_Renderer, Dense(), m_PerfTarget);
+		++m_PerfFrame;
+
+		if (m_PerfFrame % k_PhaseFrames == k_PhaseFrames - 1)
+		{
+			for (const GpuTimerStats& timer : Renderer::GetGpuTimers())
+			{
+				if (timer.Name && std::string_view(timer.Name) == "VolumeRaymarch")
+					DE_INFO("[PERF] GPU VolumeRaymarch, threshold {}: mean {:.4f} ms max {:.4f} ms over {} frames", Access::RaymarchEarlyOut(*m_Renderer), timer.MeanMs, timer.MaxMs, timer.Samples);
+			}
+		}
+		if (m_PerfFrame == k_PhaseFrames * k_PhaseCount)
+			Access::SetRaymarchEarlyOut(*m_Renderer, m_PerfShipped);
 	}
 
 	void RaymarchFogTest::BuildSteps()
@@ -561,6 +614,7 @@ void main()
 			[this] { CheckTwoScenes(); },
 			[this] { CheckTwoBegins(); },
 			[this] { CheckDebugView(); },
+			[this] { CheckEarlyOut(); },
 		};
 	}
 
@@ -922,6 +976,33 @@ void main()
 		Snap(set, 0, m_Target, m_Alive);
 		Draw(*m_Renderer, fine, m_Target);
 		Snap(set, 1, m_Target, m_Alive);
+	}
+
+	void RaymarchFogTest::CheckEarlyOut()
+	{
+		const Frame frame = Dense();
+		const float shipped = Access::RaymarchEarlyOut(*m_Renderer);
+
+		const std::shared_ptr<ReadSet> set = MakeSet(3, [this](const std::vector<Image>& images)
+		{
+			m_EarlyOutWorst = WorstDifference(images[0], images[1]);
+			m_EarlyOutControl = WorstDifference(images[0], images[2]);
+			m_EarlyOutBrightest = 0.0f;
+			for (const glm::vec3& pixel : images[1].Pixels)
+				m_EarlyOutBrightest = (std::max)(m_EarlyOutBrightest, (std::max)(pixel.x, (std::max)(pixel.y, pixel.z)));
+			Check(m_EarlyOutBrightest > 0.5f, std::format("Raymarch fog 19a: the dense box scatters light (brightest {:.3f})", m_EarlyOutBrightest));
+			Check(m_EarlyOutWorst <= 1.0f / 255.0f + 1e-4f, std::format("Raymarch fog 19b: stopping the march once the box is opaque matches marching to the end within 1/255 (worst {:.5f})", m_EarlyOutWorst));
+			Check(m_EarlyOutControl > 0.05f && m_EarlyOutControl > 10.0f * m_EarlyOutWorst, std::format("Raymarch fog 19c: a threshold of 0.5 differs far more than the shipped one, so the box reached low transmittance and the stop is live (control {:.5f}, shipped {:.5f})", m_EarlyOutControl, m_EarlyOutWorst));
+		});
+		Draw(*m_Renderer, frame, m_Target);
+		Snap(set, 0, m_Target, m_Alive);
+		Access::SetRaymarchEarlyOut(*m_Renderer, 0.0f);
+		Draw(*m_Renderer, frame, m_Target);
+		Snap(set, 1, m_Target, m_Alive);
+		Access::SetRaymarchEarlyOut(*m_Renderer, 0.5f);
+		Draw(*m_Renderer, frame, m_Target);
+		Snap(set, 2, m_Target, m_Alive);
+		Access::SetRaymarchEarlyOut(*m_Renderer, shipped);
 	}
 
 	void RaymarchFogTest::CheckFroxelMix()
@@ -1327,6 +1408,7 @@ void main()
 		DestroyAndDelete(m_Quad);
 		DestroyAndDelete(m_Target);
 		DestroyAndDelete(m_Large);
+		DestroyAndDelete(m_PerfTarget);
 		for (Renderer3D** renderer : { &m_Renderer, &m_Off, &m_View })
 		{
 			if (*renderer)
@@ -1348,6 +1430,19 @@ void main()
 	{
 		ImGui::TextWrapped("Raymarch fog volumes: the checks run on 64 x 36 off-screen targets; the window shows a haze box with sun shafts through a slatted roof.");
 		GraphicsTest::ImGuiRender();
+
+		if (ImGui::CollapsingHeader("Early-out (check 19)", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			ImGui::TextWrapped("Threshold: %.4f (shipped), 0 (reference), 0.5 (control)", m_Renderer ? Access::RaymarchEarlyOut(*m_Renderer) : 0.0f);
+			if (m_EarlyOutWorst < 0.0f)
+				ImGui::TextUnformatted("Not run yet");
+			else
+			{
+				ImGui::TextWrapped("Shipped vs reference, worst channel: %.5f (limit %.5f)", m_EarlyOutWorst, 1.0f / 255.0f);
+				ImGui::TextWrapped("Control vs reference, worst channel: %.5f", m_EarlyOutControl);
+				ImGui::TextWrapped("Brightest in-scatter: %.3f", m_EarlyOutBrightest);
+			}
+		}
 
 		ImGui::Separator();
 		for (const CheckResult& result : m_Checks)
