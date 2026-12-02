@@ -1,4 +1,4 @@
-**Status**: done — P1–P6 and P9 merged (#371–#376, #378); P7 in PR #377; P8 shelved
+**Status**: done — P1–P7 and P9 merged (#371–#378); P8 shelved
 
 # Performance pass: nine CPU and GPU wins
 
