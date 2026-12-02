@@ -249,3 +249,256 @@ TEST_CASE("Scene: a script's OnDestroy may destroy entities from an Each while a
 	CHECK(bystander.IsValid());
 	CHECK(scene.GetComponentCount<OwnedBy>() == 1);
 }
+
+namespace
+{
+
+	std::vector<std::string>* g_UpdateOrder = nullptr;
+
+	class OrderScript : public ScriptableEntity
+	{
+	public:
+		void OnUpdate(float) override { g_UpdateOrder->push_back(GetEntity().GetName()); }
+	};
+
+	class SpawnOnUpdate : public ScriptableEntity
+	{
+	public:
+		void OnUpdate(float) override
+		{
+			g_UpdateOrder->push_back(GetEntity().GetName());
+			if (!m_Spawned)
+			{
+				m_Spawned = true;
+				GetScene().CreateEntity("Late").AddScript<OrderScript>();
+			}
+		}
+
+	private:
+		bool m_Spawned = false;
+	};
+
+	class SelfDestroyOnUpdate : public ScriptableEntity
+	{
+	public:
+		void OnUpdate(float) override
+		{
+			g_UpdateOrder->push_back(GetEntity().GetName());
+			GetEntity().Destroy();
+		}
+	};
+
+	class KillOnUpdate : public ScriptableEntity
+	{
+	public:
+		explicit KillOnUpdate(Entity target) : m_Target(target) {}
+
+		void OnUpdate(float) override
+		{
+			g_UpdateOrder->push_back(GetEntity().GetName());
+			if (m_Target.IsValid())
+				m_Target.Destroy();
+		}
+
+	private:
+		Entity m_Target;
+	};
+
+	class DestroyThenCreate : public ScriptableEntity
+	{
+	public:
+		explicit DestroyThenCreate(Entity victim) : m_Victim(victim) {}
+
+		void OnUpdate(float) override
+		{
+			g_UpdateOrder->push_back(GetEntity().GetName());
+			if (m_Frame == 0 && m_Victim.IsValid())
+				m_Victim.Destroy();
+			else if (m_Frame == 1)
+				GetScene().CreateEntity("N").AddScript<OrderScript>();
+			++m_Frame;
+		}
+
+	private:
+		Entity m_Victim;
+		int m_Frame = 0;
+	};
+
+	class CountScripts : public ScriptableEntity
+	{
+	public:
+		void OnUpdate(float) override
+		{
+			g_UpdateOrder->push_back(GetEntity().GetName());
+			g_Counted = GetScene().CountScriptsOfType<OrderScript>();
+		}
+
+		static inline size_t g_Counted = 0;
+	};
+
+	class ReattachOnDestroy : public ScriptableEntity
+	{
+	public:
+		void OnDestroy() override { GetEntity().AddScript<OrderScript>(); }
+	};
+
+	class StartSpawner : public OrderScript
+	{
+	public:
+		void OnStart() override { GetScene().CreateEntity("Child").AddScript<OrderScript>(); }
+	};
+
+	int g_Destroyed = 0;
+
+	class KillNeighbourOnDestroy : public ScriptableEntity
+	{
+	public:
+		explicit KillNeighbourOnDestroy(Entity neighbour) : m_Neighbour(neighbour) {}
+
+		void OnDestroy() override
+		{
+			++g_Destroyed;
+			if (m_Neighbour.IsValid())
+				m_Neighbour.Destroy();
+		}
+
+	private:
+		Entity m_Neighbour;
+	};
+
+	std::vector<std::string> RunOneUpdate(Scene& scene)
+	{
+		std::vector<std::string> order;
+		g_UpdateOrder = &order;
+		scene.OnUpdate(1.0f / 60.0f);
+		g_UpdateOrder = nullptr;
+		return order;
+	}
+
+}
+
+TEST_CASE("Scene: scripts update in entity index order, not hash order")
+{
+	using Names = std::vector<std::string>;
+
+	Scene scene("ScriptOrder");
+	Entity a = scene.CreateEntity("A");
+	Entity b = scene.CreateEntity("B");
+	Entity c = scene.CreateEntity("C");
+	a.AddScript<OrderScript>();
+	b.AddScript<OrderScript>();
+	c.AddScript<OrderScript>();
+	scene.OnStart();
+
+	CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C" });
+
+	SUBCASE("a destroyed script drops out and its entity index is reused in place")
+	{
+		b.Destroy();
+		Entity d = scene.CreateEntity("D");
+		d.AddScript<OrderScript>();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "D", "C" });
+		CHECK(RunOneUpdate(scene) == Names{ "A", "D", "C" });
+	}
+
+	SUBCASE("a script added after the last index runs last")
+	{
+		c.Destroy();
+		Entity d = scene.CreateEntity("D");
+		d.AddScript<OrderScript>();
+		Entity e = scene.CreateEntity("E");
+		e.AddScript<OrderScript>();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "D", "E" });
+	}
+
+	SUBCASE("removing a script keeps the rest in order")
+	{
+		b.RemoveScript();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "C" });
+	}
+
+	SUBCASE("a script spawned during an update runs from the next frame")
+	{
+		Entity spawner = scene.CreateEntity("S");
+		spawner.AddScript<SpawnOnUpdate>();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C", "S" });
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C", "S", "Late" });
+	}
+
+	SUBCASE("a script destroying its own entity runs once and drops out")
+	{
+		Entity s = scene.CreateEntity("S");
+		s.AddScript<SelfDestroyOnUpdate>();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C", "S" });
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C" });
+	}
+
+	SUBCASE("a script destroying another entity lets the rest of the pass finish")
+	{
+		a.RemoveScript();
+		a.AddScript<KillOnUpdate>(c);
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C" });
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B" });
+	}
+
+	SUBCASE("an entity created into a recycled index mid-update takes its slot next frame")
+	{
+		Entity s = scene.CreateEntity("S");
+		s.AddScript<DestroyThenCreate>(b);
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C", "S" });
+		CHECK(RunOneUpdate(scene) == Names{ "A", "C", "S" });
+		CHECK(RunOneUpdate(scene) == Names{ "A", "N", "C", "S" });
+	}
+
+	SUBCASE("ForEach nested in OnUpdate visits every script")
+	{
+		a.RemoveScript();
+		a.AddScript<CountScripts>();
+		CountScripts::g_Counted = 0;
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C" });
+		CHECK(CountScripts::g_Counted == 2);
+	}
+
+	SUBCASE("a script attached in OnDestroy of the one it replaces ends up alone")
+	{
+		a.RemoveScript();
+		a.AddScript<ReattachOnDestroy>();
+		a.AddScript<OrderScript>();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C" });
+		CHECK(scene.CountScriptsOfType<OrderScript>() == 3);
+	}
+
+	SUBCASE("the order survives stopping and restarting the scene")
+	{
+		scene.OnStop();
+		scene.OnStart();
+		CHECK(RunOneUpdate(scene) == Names{ "A", "B", "C" });
+	}
+}
+
+TEST_CASE("Scene: a script attached from OnStart runs from the next update")
+{
+	Scene scene("StartAttach");
+	scene.CreateEntity("P").AddScript<StartSpawner>();
+	scene.OnStart();
+	CHECK(RunOneUpdate(scene) == std::vector<std::string>{ "P", "Child" });
+	CHECK(RunOneUpdate(scene) == std::vector<std::string>{ "P", "Child" });
+}
+
+TEST_CASE("Scene: Clear detaches every script once while OnDestroy destroys neighbours")
+{
+	Scene scene("ClearKill");
+	Entity a = scene.CreateEntity("A");
+	Entity b = scene.CreateEntity("B");
+	Entity c = scene.CreateEntity("C");
+	a.AddScript<KillNeighbourOnDestroy>(b);
+	b.AddScript<KillNeighbourOnDestroy>(c);
+	c.AddScript<KillNeighbourOnDestroy>(a);
+	scene.OnStart();
+
+	g_Destroyed = 0;
+	scene.Clear();
+	CHECK(g_Destroyed == 3);
+	CHECK_FALSE(a.IsValid());
+	CHECK(RunOneUpdate(scene).empty());
+}
