@@ -1,0 +1,99 @@
+{
+  "Entities": [
+    {
+      "Components": {
+        "Camera": {
+          "FOV": 50.0,
+          "OrthoFar": 1.0,
+          "OrthoNear": -1.0,
+          "OrthographicSize": 10.0,
+          "PerspFar": 500.0,
+          "PerspNear": 0.1,
+          "Primary": true,
+          "Type": "Perspective"
+        },
+        "Transform3D": {
+          "Position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "Name": "Camera",
+      "UUID": "1439502628825699850"
+    },
+    {
+      "Components": {
+        "AmbientLight": {
+          "Color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Intensity": 0.35
+        },
+        "DirectionalLight": {
+          "CastShadows": false,
+          "Color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Direction": [
+            -0.4,
+            -1.0,
+            -0.35
+          ],
+          "Intensity": 0.65,
+          "ShadowCasterGroups": 4294967295,
+          "ShadowStrength": 1.0,
+          "VolumetricIntensity": 1.0
+        }
+      },
+      "Name": "Sun",
+      "UUID": "7404829502295606330"
+    },
+    {
+      "Components": {},
+      "Name": "GameController",
+      "Script": "DungeonController",
+      "UUID": "1062026457067566397"
+    },
+    {
+      "Components": {},
+      "Name": "Hud",
+      "Script": "Hud",
+      "UUID": "9801906520343338595"
+    }
+  ],
+  "Scene": {
+    "ClearColor": [
+      0.05,
+      0.06,
+      0.09,
+      1.0
+    ],
+    "Gravity2D": [
+      0.0,
+      -9.81
+    ],
+    "Gravity3D": [
+      0.0,
+      -18.0,
+      0.0
+    ]
+  },
+  "Version": 1
+}

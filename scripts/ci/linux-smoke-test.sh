@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Usage: scripts/ci/linux-smoke-test.sh <Debug|Debug-ASan|Release|Distribution>
 #
-# Runs the unit tests, then every Dingo-TestFramework case, every example, the --check of Marionette
-# and of Hearthvale (headless, then windowed) from an existing build, each from its own source
+# Runs the unit tests, then every Dingo-TestFramework case, every example, the --check of Marionette,
+# DungeonCrawler3D and Hearthvale (headless, then windowed) from an existing build, each from its own source
 # directory, then the test app headless with DISPLAY unset (--graphics=headless), then the test
 # app's deliberate crashes (--crash=), which must leave their report in the log, then Marionette's
-# --check and Candlewick packed (a copy of the executable beside its .dpak, started from
+# --check, Candlewick and DungeonCrawler3D --check packed (a copy of the executable beside its .dpak, started from
 # elsewhere). A hung app's frame index (twice, 5 s apart), whether it and GLFW saw the close,
 # its per-thread CPU use, the X server's CPU use and wait channel, both ends of the
 # app's sockets' queues and its thread stacks are recorded before it is killed. Apps that don't
@@ -243,6 +243,7 @@ for dir in "$ROOT"/examples/*/; do
 done
 
 run "marionette-check" "$ROOT/examples/Marionette" "$BIN/Marionette/Marionette" --check
+EXPECT_LOG='DUNGEON CHECK: [1-9][0-9]* passed, 0 failed' run "dungeon3d-check" "$ROOT/examples/DungeonCrawler3D" "$BIN/DungeonCrawler3D/DungeonCrawler3D" --check
 run "hearthvale-check-headless" "$ROOT/examples/Hearthvale" "$BIN/Hearthvale/Hearthvale" --check --graphics=headless
 RUN_SECONDS=${SMOKE_CHECK_SECONDS:-150} EXPECT_LOG='\[Checks\] [0-9]+ passed, 0 failed' \
 	run "hearthvale-check" "$ROOT/examples/Hearthvale" "$BIN/Hearthvale/Hearthvale" --check
@@ -306,13 +307,14 @@ fi
 packed=$(mktemp -d)
 trap 'rm -rf "$packed"' EXIT
 mkdir -p "$packed/cwd"
-for example in Marionette Candlewick; do
+for example in Marionette Candlewick DungeonCrawler3D; do
 	mkdir -p "$packed/$example"
 	cp "$BIN/$example/$example" "$packed/$example/"
 	"$ROOT/scripts/pack-assets.sh" "$example" "$packed/$example/$example.dpak" "$CONFIG" > /dev/null
 done
 EXPECT_LOG="mounted package 'Marionette\\.dpak'" run "packed-marionette-check" "$packed/cwd" "$packed/Marionette/Marionette" --check
 EXPECT_LOG="mounted package 'Candlewick\\.dpak'" run "packed-candlewick" "$packed/cwd" "$packed/Candlewick/Candlewick"
+EXPECT_LOG='DUNGEON CHECK: [1-9][0-9]* passed, 0 failed' run "packed-dungeon3d-check" "$packed/cwd" "$packed/DungeonCrawler3D/DungeonCrawler3D" --check
 
-echo "Unit tests, ${#tests[@]} test cases, $(ls -d "$ROOT"/examples/*/ | wc -l) examples, Marionette and Hearthvale --check, the headless check, the crash reports, packed Marionette --check and Candlewick: $failures failed"
+echo "Unit tests, ${#tests[@]} test cases, $(ls -d "$ROOT"/examples/*/ | wc -l) examples, Marionette, DungeonCrawler3D and Hearthvale --check, the headless check, the crash reports, packed Marionette and DungeonCrawler3D --check and Candlewick: $failures failed"
 exit $((failures > 0))

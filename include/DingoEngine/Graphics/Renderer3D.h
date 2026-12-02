@@ -36,6 +36,7 @@ namespace Dingo
 		class ParticleRenderer;
 		struct Renderer3DAccess;
 		class ShadowAtlasAllocator;
+		class ShadowTileCache;
 		class SkinnedVisibility;
 		class TextureReadback;
 		struct StaticBatchShared;
@@ -193,6 +194,13 @@ namespace Dingo
 		uint32_t LocalShadowResolution = 1024;
 		/// Tints the scene red, green, blue and yellow by cascade.
 		bool DebugCascades = false;
+		/// How often the cascades past the first re-render, 1 to 4 (clamped): 1 renders every cascade
+		/// every scene, as before; N draws the first every scene and each other one every Nth, in turn.
+		/// A cascade between turns keeps the tile it drew, so its casters and the sun can lag by up to
+		/// N - 1 frames, and it is redrawn early when the view leaves it or the sun turns. Above 1 the
+		/// cascades past the first are fitted 15% wider so the view can move inside them. A light's
+		/// DirectionalLight::ShadowCascadeUpdateInterval overrides this for its own shadows.
+		uint32_t CascadeUpdateInterval = 1;
 	};
 
 	/// Settings for Renderer3D::Create.
@@ -416,6 +424,8 @@ namespace Dingo
 
 		/// Upper limit of Renderer3DShadowSettings::CascadeCount.
 		static constexpr uint32_t k_MaxShadowCascades = 4;
+		/// Upper limit of Renderer3DShadowSettings::CascadeUpdateInterval.
+		static constexpr uint32_t k_MaxCascadeUpdateInterval = 4;
 		/// Upper limit of Renderer3DCapabilities::MaxShadowedLocalLights.
 		static constexpr uint32_t k_MaxShadowedLocalLights = 16;
 		/// Atlas tiles a scene can render: the cascades and six faces for every shadowed local
@@ -426,8 +436,12 @@ namespace Dingo
 		void SetShadowSettings(const Renderer3DShadowSettings& settings);
 		/// The settings as clamped by SetShadowSettings.
 		const Renderer3DShadowSettings& GetShadowSettings() const { return m_Params.Shadows; }
-		/// The depth atlas, for viewing it; null until a scene cast a shadow.
+		/// The depth atlas, for viewing it; null until a scene cast a shadow. The shadow pass keeps
+		/// tiles between scenes, so anything else that writes to the atlas must call
+		/// InvalidateShadowCache afterwards.
 		Framebuffer* GetShadowAtlas() const { return m_ShadowAtlas; }
+		/// Forgets which tiles the atlas holds, so the next scene that casts redraws all of them.
+		void InvalidateShadowCache();
 
 		/// Directional lights a scene can use; further ones are dropped.
 		static constexpr uint32_t k_MaxDirectionalLights = 4;
@@ -672,6 +686,11 @@ namespace Dingo
 			/// Atlas tiles rendered (cascades and local light faces), 0 for a scene that casts
 			/// nothing.
 			uint32_t ShadowViews = 0;
+			/// Of those, the tiles re-rendered this scene: the rest kept what an earlier scene drew,
+			/// because their view and every caster reaching them are unchanged, or because a cascade
+			/// between its turns (Renderer3DShadowSettings::CascadeUpdateInterval) reuses its tile.
+			uint32_t ShadowViewsDrawn = 0;
+			uint32_t ShadowTilesCached = 0; ///< the tiles that were kept (ShadowViews - ShadowViewsDrawn), cascades between their turns included
 			uint32_t ShadowCascades = 0; ///< of which cascades
 			uint32_t ShadowedLights = 0; ///< point and spot lights drawn with a shadow
 			/// Casting point and spot lights drawn without one: past MaxShadowedLocalLights, or no
@@ -842,7 +861,7 @@ namespace Dingo
 			glm::vec4 CameraPosition{ 0.0f };
 			glm::vec4 Target{ 0.0f }; // xy = the low-resolution size, zw = the render target's size
 			glm::vec4 Params{ 0.0f }; // x = the first Raymarch record, y = their count, z = the resolution divisor, w = 1 when the froxel volume is active
-			glm::vec4 Reserved{ 0.0f };
+			glm::vec4 Reserved{ 0.0f }; // x = the transmittance below which a volume's march stops
 		};
 		static_assert(sizeof(RaymarchData) == 128 && offsetof(RaymarchData, Target) == 80 && offsetof(RaymarchData, Params) == 96, "RaymarchData must match the std140 block in VolumeRaymarch.glsl");
 		// std140, mirrored by RaymarchCompositeData in VolumeRaymarchComposite.glsl.
@@ -1010,6 +1029,7 @@ namespace Dingo
 		uint64_t m_RaymarchBoundDepthId = 0;
 		uint32_t m_RaymarchDivisor = 0;
 		RaymarchData m_RaymarchData;
+		float m_RaymarchEarlyOut = 0.0f;
 		RaymarchCompositeData m_RaymarchCompositeData;
 		bool m_RaymarchScene = false;     // this scene draws Raymarch volumes
 		bool m_FogVolumeUploaded = false; // m_FogVolumeBuffer already holds this scene's records
@@ -1657,14 +1677,65 @@ namespace Dingo
 
 		bool PrepareCascades(Internal::ShadowAtlasAllocator& allocator);
 		void PrepareLocalShadows(Internal::ShadowAtlasAllocator& allocator);
-		// Fills tile m_ShadowViewCount from a view-projection and the atlas square it renders into.
 		void AddShadowTile(const glm::mat4& viewProjection, const glm::uvec2& corner, uint32_t size, const glm::vec4& params, uint32_t casterGroups);
+
+		struct ShadowCasterRecord
+		{
+			AABB Bounds;
+			uint32_t Groups = 1;
+			bool Bounded = false;
+			uint64_t Key = 0;
+		};
+		void RecordStaticShadowCaster(uint32_t index, bool instanced);
+		void RecordSkinnedShadowCasters();
+		void AddShadowCaster(const AABB& bounds, bool bounded, uint32_t groups, uint64_t key);
+		bool SkinnedShadowDrawn(const SkinnedSubmission& submission) const;
+		void ResolveShadowCache();
+		void ClearShadowTiles();
 
 		ShadowData m_ShadowData;
 		ShadowViews m_ShadowViews;
 		uint32_t m_ShadowViewCount = 0;
+		struct ShadowViewRect
+		{
+			glm::uvec2 Corner{ 0 };
+			uint32_t Size = 0;
+		};
+		std::array<ShadowViewRect, k_MaxShadowTiles> m_ShadowViewRects{};
+		std::array<uint64_t, k_MaxShadowTiles> m_ShadowViewKeys{};
+		ShadowViews m_ShadowDrawViews;
+		std::array<uint32_t, k_MaxShadowTiles> m_ShadowDrawSource{};
+		uint32_t m_DrawViewCount = 0;
+		std::vector<ShadowCasterRecord> m_ShadowCasterRecords;
+		std::vector<uint64_t> m_SkinnedPaletteKeys;
+		std::unique_ptr<Internal::ShadowTileCache> m_ShadowTileCache;
+		// Folded into every tile's key: bumped by anything that changes what the same view and casters draw.
+		uint64_t m_ShadowCacheEpoch = 1;
+		bool m_ShadowCacheEnabled = true;
+		Shader* m_ShadowClearShader = nullptr;
+		Material* m_ShadowClearMaterial = nullptr;
+		// What a cascade past the first last drew with, per scene of the frame: a cascade between its turns
+		// reuses the view and tile it drew, while those still cover the view and the atlas still holds them.
+		struct CascadeStore
+		{
+			glm::mat4 ViewProjection{ 1.0f };
+			glm::vec4 Params{ 0.0f };
+			glm::vec3 LightDirection{ 0.0f };
+			float FitRadius = 0.0f;
+			uint32_t Resolution = 0;
+			uint64_t Frame = 0;
+			uint64_t Key = 0;
+			bool Valid = false;
+			bool KeyKnown = false;
+		};
+		bool CascadeStoreHolds(const CascadeStore& store, uint64_t frame, uint32_t interval, const glm::vec3& lightDirection,
+			uint32_t resolution, const glm::uvec2& corner, const glm::vec3& center, float radius) const;
+		std::vector<std::array<CascadeStore, k_MaxShadowCascades>> m_CascadeStores;
+		std::array<bool, k_MaxShadowCascades> m_CascadeReused{};
+		uint32_t m_CascadeInterval = 1;
 		int32_t m_ShadowLight = -1; // the directional light (submission index) that casts this scene
 		float m_ShadowStrength = 1.0f;
+		uint32_t m_ShadowCascadeInterval = 0;
 		uint32_t m_ShadowCasterGroups = 0xFFFFFFFFu;
 		bool m_SecondShadowLightWarned = false;
 

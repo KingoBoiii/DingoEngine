@@ -4,3 +4,4 @@
 include/DingoEngine/Core/Application.h -> include/DingoEngine/Runtime/Application.h # forwarding header (D4), removed in 2.0
 include/DingoEngine/Core/Settings.h -> include/DingoEngine/Runtime/Settings.h # forwarding header (D4), removed in 2.0
 
+src/DingoEngine/Scene/SceneSerializer.cpp -> src/DingoEngine/Asset/PrefabAccess.h # Instantiate reaches the prefab's warning memo

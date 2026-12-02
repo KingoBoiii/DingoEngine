@@ -723,6 +723,12 @@ namespace Dingo
 		return k_InvalidBus;
 	}
 
+	std::string MiniAudioEngine::GetBusName(AudioBusId bus) const
+	{
+		const std::optional<std::uint32_t> index = ResolveBus(bus);
+		return index ? std::string(m_Data->Buses[*index].Name) : std::string();
+	}
+
 	bool MiniAudioEngine::IsBusValid(AudioBusId bus) const
 	{
 		return ResolveBus(bus).has_value();

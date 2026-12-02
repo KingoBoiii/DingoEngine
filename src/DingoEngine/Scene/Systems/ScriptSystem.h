@@ -6,9 +6,9 @@
 
 #include <entt/entt.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
-#include <unordered_map>
 #include <vector>
 
 namespace Dingo
@@ -66,25 +66,41 @@ namespace Dingo
 			// detach itself (RemoveScript, AddScript, destroying its own entity).
 			void FreeDetached();
 
+			// True while any script callback is on the stack.
+			bool InCallback() const { return m_CallDepth > 0; }
+
 		private:
 			bool IsActive(entt::entity handle) const;
 
+			struct Slot
+			{
+				entt::entity Handle;
+				std::unique_ptr<ScriptableEntity> Script;
+			};
+
+			struct IterScope;
+
+			Slot* FindSlot(entt::entity handle) const;
+			void Compact() const;
+
 			const entt::registry& m_Registry;
-			std::unordered_map<entt::entity, std::unique_ptr<ScriptableEntity>> m_Scripts;
+
+			// Ordered by entity index, which is the update order. The first m_SortedCount
+			// entries are the prefix; during an iteration a script attached by a callback is
+			// inserted into a second sorted run after it (so the prefix indices stay valid and
+			// it first runs next frame) and merged in when the outermost iteration ends.
+			// Detach leaves a null Script as a tombstone, removed by Compact.
+			mutable std::vector<Slot> m_Scripts;
+			mutable size_t m_SortedCount = 0;
+			mutable bool m_Dirty = false;
+			mutable uint32_t m_IterDepth = 0;
 			std::vector<std::unique_ptr<ScriptableEntity>> m_Detached;
 			mutable uint32_t m_CallDepth = 0;
 
-			// Set by Attach (the only thing that adds to m_Scripts) and cleared by
+			// Set by Attach (the only thing that adds a script) and cleared by
 			// StartPending, so the per-frame OnStart pass can skip the walk entirely once
 			// everything has started.
 			bool m_HasUnstarted = false;
-
-			// Reused handle snapshots. Separate buffers because StartPending runs inside
-			// Update. ForEach deliberately uses a local vector instead: it is reachable
-			// from a script's OnUpdate, so sharing a member buffer would clobber the
-			// snapshot Update is iterating.
-			std::vector<entt::entity> m_StartBuffer;
-			std::vector<entt::entity> m_UpdateBuffer;
 		};
 
 	}

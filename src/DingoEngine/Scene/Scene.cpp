@@ -323,6 +323,7 @@ namespace Dingo
 		// mark the scene stopped — otherwise a later OnStart() would early-return on a
 		// stale running flag and never rebuild physics.
 		m_IsRunning = false;
+		m_Data->PlayOnStartDone = false;
 		StopPhysics();
 
 		Internal::AudioSync::StopAllSources(m_Data->Registry);
@@ -1061,6 +1062,7 @@ namespace Dingo
 			if (source.PlayOnStart && source.Clip)
 				Internal::AudioSync::PlaySource(m_Data->Registry, handle);
 		}
+		m_Data->PlayOnStartDone = true;
 	}
 
 	void Scene::OnStop()
@@ -1069,6 +1071,7 @@ namespace Dingo
 			return;
 
 		m_IsRunning = false;
+		m_Data->PlayOnStartDone = false;
 		StopPhysics();
 
 		// Stop every source's live sound so the scene never leaks playing audio past

@@ -46,6 +46,18 @@ namespace Dingo::Internal
 		static Texture* RaymarchScatter(const Renderer3D& renderer) { return renderer.m_RaymarchScatter; }
 		static Texture* RaymarchDepth(const Renderer3D& renderer) { return renderer.m_RaymarchDepth; }
 		static Material* RaymarchComposite(const Renderer3D& renderer) { return renderer.m_RaymarchComposite; }
+
+		// Whether the shadow pass keeps the tiles whose view and casters are unchanged (on by default). Off
+		// clears and redraws the whole atlas every scene, for A/B captures and the F4 panel.
+		static bool ShadowCacheEnabled(const Renderer3D& renderer) { return renderer.m_ShadowCacheEnabled; }
+		static void SetShadowCacheEnabled(Renderer3D& renderer, bool enabled) { renderer.m_ShadowCacheEnabled = enabled; }
+
+		// The cascade update interval the latest scene with cascades used, after a light's override.
+		static uint32_t CascadeInterval(const Renderer3D& renderer) { return renderer.m_CascadeInterval; }
+
+		// The transmittance below which a Raymarch volume's march stops; 0 marches every step, for tests that compare against it.
+		static void SetRaymarchEarlyOut(Renderer3D& renderer, float transmittance) { renderer.m_RaymarchEarlyOut = transmittance; }
+		static float RaymarchEarlyOut(const Renderer3D& renderer) { return renderer.m_RaymarchEarlyOut; }
 	};
 
 }

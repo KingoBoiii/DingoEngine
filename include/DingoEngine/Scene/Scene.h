@@ -9,6 +9,7 @@
 #include "DingoEngine/Scene/Entity.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -33,8 +34,31 @@ namespace Dingo
 	class Renderer2D;
 	class Renderer3D;
 	class ScriptableEntity;
+	class Prefab;
+	class SceneResources;
 
 	namespace Internal { struct SceneData; class ScriptSystem; }
+
+	/// Where Scene::Instantiate puts a prefab instance. Every field is optional: what you leave
+	/// out keeps the file's value (a position or rotation left unset is the one the prefab was
+	/// saved with, not zero or identity). Scale and size always come from the file.
+	struct PrefabPlacement
+	{
+		/// The root's parent in the scene (it is placed with SetParent, keepWorldTransform false). An
+		/// empty Entity leaves the root a root. An entity that is not valid in the scene refuses the
+		/// instantiation.
+		Entity Parent;
+		/// The parent's model joint to attach the root to, as Entity::SetParent takes it; ignored
+		/// without a Parent.
+		std::string_view Joint;
+		/// The root's position, local to Parent: written to its Transform3DComponent when it has one,
+		/// else to its TransformComponent.
+		std::optional<glm::vec3> Position;
+		/// The root's rotation in 3D (Transform3DComponent only; ignored for a 2D root).
+		std::optional<glm::quat> Rotation;
+		/// The root's rotation in degrees in 2D (TransformComponent only; ignored for a 3D root).
+		std::optional<float> Rotation2D;
+	};
 
 	/// The entities of a Scene that hold every one of the game component types Ts, from
 	/// Scene::View. Built-in components can't be viewed. Cheap to copy; it stays usable while the
@@ -134,6 +158,32 @@ namespace Dingo
 		/// gets its own body. Attached scripts are NOT cloned. Returns an invalid Entity if
 		/// `source` is invalid.
 		Entity DuplicateEntity(Entity source);
+
+		/// Spawns a copy of the prefab's entities (its root and descendants) into this scene and
+		/// returns the root, placed as `placement` says. Every entity gets a fresh UUID; a
+		/// ParticleEvent emitter, a Constraint3D `Other`, a registered game component's
+		/// SceneReadContext::MapEntity reference and the parent links that point inside the prefab
+		/// point at the new copies, while a reference to an entity outside the prefab is kept as
+		/// written (it names whatever entity of this scene has that UUID, or nothing). It adds
+		/// entities like CreateEntity does, so it may be called from a script callback, between
+		/// updates or while the scene is stopped; it never clears the scene. From an OnDestroy
+		/// that runs during Clear or the scene's teardown the entities are dropped. When physics is
+		/// running the copies get their bodies at once (constraints and ragdolls build in the next
+		/// update, as for DuplicateEntity), and an active PlayOnStart AudioSource with a clip starts
+		/// playing (DuplicateEntity does not do that). Scripts registered with
+		/// SceneSerializer::RegisterScript are attached last, parent first: OnCreate runs now (in
+		/// that parent-first order) and OnStart in Scene::OnStart when the scene is stopped, or in
+		/// the next update when it is running. OnStart order among the instance's scripts is not
+		/// parent-first. Without a SceneResources every resource reference in the
+		/// file reads as null with a warning. Returns an invalid Entity, with an error logged, when the prefab's
+		/// version is newer than this build reads or `placement.Parent` is not valid here. A prefab
+		/// is read as one tree: a second root in the file is parented to the first with a
+		/// warning, and the root's Parent and Joint in the file are ignored. A warning is logged once
+		/// per Prefab::GetId however many instances are spawned. Main thread only.
+		Entity Instantiate(const Prefab& prefab, const PrefabPlacement& placement = {});
+		/// As Instantiate(prefab, placement), resolving the file's `res:`, `box:`, `sphere:` and
+		/// `asset:` references through `resources` as SceneSerializer::FromSaveData does.
+		Entity Instantiate(const Prefab& prefab, SceneResources& resources, const PrefabPlacement& placement = {});
 
 		/// Destroys every entity (and its scripts) in the scene; the Scene stays usable.
 		void Clear();
@@ -575,6 +625,8 @@ namespace Dingo
 		Entity Wrap(std::uint32_t handle);
 		// Re-derives the active state of `root`'s subtree and starts or stops what changed with it.
 		void RefreshActive(std::uint32_t root);
+		// Defined in SceneSerializer.cpp beside the reader it shares.
+		Entity InstantiateImpl(const Prefab& prefab, SceneResources* resources, const PrefabPlacement& placement);
 
 		template<typename T>
 		Internal::CustomComponentPool<T>& GetCustomPool()
@@ -620,6 +672,7 @@ namespace Dingo
 		friend class ComponentView;
 		friend class SceneManager;
 		friend class SceneRenderer;
+		friend class SceneSerializer;
 	};
 
 	template<typename T>

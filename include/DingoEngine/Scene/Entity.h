@@ -233,6 +233,7 @@ namespace Dingo
 		Scene* m_Scene = nullptr;
 
 		friend class Scene;
+		friend class SceneSerializer;
 		template<typename... Ts>
 		friend class ComponentView;
 	};

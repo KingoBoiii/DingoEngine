@@ -140,6 +140,7 @@ namespace Dingo
 		CheckPackaging();
 		CheckEncryption();
 		CheckMountedBase();
+		CheckSceneFiles();
 	}
 
 	void PackTest::CheckPackaging()
@@ -323,6 +324,37 @@ namespace Dingo
 		for (const std::string& name : m_Files)
 			readWhileDecoding += VirtualFileSystem::ReadBytes(FileSystem::PathFromUtf8(name)).has_value();
 		Check(readWhileDecoding == m_Files.size(), "the main thread reads the package while the loader thread decodes from it");
+	}
+
+	void PackTest::CheckSceneFiles()
+	{
+		AssetManager& assets = Application::Get().GetAssetManager();
+		const std::filesystem::path source = m_WorkDirectory / "scene-source";
+
+		Scene scene("Packed Scene");
+		Entity crate = scene.CreateEntity("Crate");
+		const bool written = SceneSerializer::Save(scene, source / "a.dscene") && SceneSerializer::SavePrefab(crate, source / "p.dprefab")
+			&& WriteDiskFile(source / "x.dscene.bak", "old") && WriteDiskFile(source / "sub/y.tmp", "old");
+		Check(written, "a scene, a prefab, a .bak and a nested .tmp are written for packing");
+
+		const PackageResult result = AssetManager::Package(PackageParams().SetSourceDirectory(source).SetOutputPath(m_WorkDirectory / "scene.dpak"));
+		Check(result.Success && result.FileCount == 2, std::format("Package leaves out *.bak and *.tmp by default, nested or not ({} files)", result.FileCount));
+
+		const PackageHandle package = assets.Unpackage(m_WorkDirectory / "scene.dpak", PackageKey());
+		Check(package != k_InvalidPackage, "the scene package mounts");
+
+		Scene loaded("Loaded");
+		std::string error;
+		size_t loadedCount = 0;
+		const bool loadedOk = SceneSerializer::Load(loaded, "a.dscene", &error);
+		loaded.ForEachEntity([&](Entity) { ++loadedCount; });
+		Check(loadedOk && loadedCount == 1, "SceneSerializer::Load reads a scene from the mounted package");
+		Check(!VirtualFileSystem::Exists("x.dscene.bak"), "the .bak is not in the package");
+
+		const AssetHandle prefab = assets.FindByPath("p.dprefab");
+		Check(IsValidAssetHandle(prefab) && assets.GetAssetSource(prefab) == "scene.dpak", "the packaged prefab reports the package as its source");
+
+		assets.ClosePackage(package);
 	}
 
 	void PackTest::CheckPatchAndClose()
