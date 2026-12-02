@@ -265,7 +265,7 @@ namespace
 		return glm::dot(offset, offset) <= radius * radius;
 	}
 
-	// A tile wider than its cone by two texels on each side, so the 3 x 3 PCF kernel near the cone's
+	// A tile wider than its cone by two texels on each side, so the 4 x 4 texel PCF kernel near the cone's
 	// edge (or a cube face's) reads depth that was rendered.
 	float TileHalfAngleTangent(float coneTangent, uint32_t size)
 	{

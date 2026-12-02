@@ -50,8 +50,8 @@ layout(std140, binding = DE_SHADOW_DATA_BINDING) uniform ShadowData
 layout(binding = DE_SHADOW_ATLAS_BINDING) uniform texture2D u_ShadowAtlas;
 layout(binding = DE_SHADOW_SAMPLER_BINDING) uniform samplerShadow u_ShadowSampler;
 
-// 3 x 3 taps of the hardware's 2 x 2 comparison, 16 texels in all, kept inside the tile so a kernel at
-// its edge never reads a neighbour's.
+// 4 taps one texel either side of the point, each a hardware bilinear 2 x 2 comparison: four blocks that
+// tile 4 x 4 texels, kept inside the tile so a kernel at its edge never reads a neighbour's.
 float SampleShadowTile(int tile, vec3 worldPosition)
 {
 	vec4 clip = Tiles[tile].ViewProjection * vec4(worldPosition, 1.0);
@@ -68,16 +68,13 @@ float SampleShadowTile(int tile, vec3 worldPosition)
 	vec2 lowest = rect.xy + vec2(1.5 * texel);
 	vec2 highest = rect.xy + rect.zw - vec2(1.5 * texel);
 
+	float h = texel;
 	float lit = 0.0;
-	for (int y = -1; y <= 1; ++y)
-	{
-		for (int x = -1; x <= 1; ++x)
-		{
-			vec2 tap = clamp(atlasUV + vec2(x, y) * texel, lowest, highest);
-			lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(tap, ndc.z), 0.0);
-		}
-	}
-	return lit / 9.0;
+	lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(clamp(atlasUV + vec2(-h, -h), lowest, highest), ndc.z), 0.0);
+	lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(clamp(atlasUV + vec2(h, -h), lowest, highest), ndc.z), 0.0);
+	lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(clamp(atlasUV + vec2(-h, h), lowest, highest), ndc.z), 0.0);
+	lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(clamp(atlasUV + vec2(h, h), lowest, highest), ndc.z), 0.0);
+	return lit * 0.25;
 }
 
 float ShadowDepth(vec3 worldPosition)
