@@ -559,8 +559,12 @@ namespace Dingo
 		DestroyAndDelete(m_ShadowSampler);
 		DestroyAndDelete(m_IblSpecular);
 		DestroyAndDelete(m_IblIrradiance);
+		DestroyAndDelete(m_IblShRotate);
 		m_IblSourceId = 0;
 		m_IblSourceGeneration = 0;
+		m_IblRotation = 0.0f;
+		m_IblShRotateSourceId = 0;
+		m_IblShRotateSourceGeneration = 0;
 		DestroyAndDelete(m_ShadowDataBuffer);
 		DestroyAndDelete(m_ShadowViewsBuffer);
 		DestroyRaymarchResources();
@@ -2929,7 +2933,8 @@ namespace Dingo
 
 		const Environment* source = environment.Environment;
 		const uint64_t generation = Internal::EnvironmentAccess::GetBakeGeneration(source);
-		if (m_IblSourceId == source->GetId() && m_IblSourceGeneration == generation)
+		const float rotation = source->IsProcedural() ? 0.0f : environment.Rotation;
+		if (m_IblSourceId == source->GetId() && m_IblSourceGeneration == generation && m_IblRotation == rotation)
 			return true;
 
 		Texture* specular = Internal::EnvironmentAccess::GetSpecular(source);
@@ -2938,11 +2943,39 @@ namespace Dingo
 		if (!specular || !irradiance || !list || Renderer::IsFrameSkipped())
 			return false;
 
-		list->CopyTexture(m_IblSpecular, specular);
-		list->CopyBuffer(m_IblIrradiance, irradiance, Internal::k_IblIrradianceBytes);
+		const bool specularChanged = m_IblSourceId != source->GetId() || m_IblSourceGeneration != generation;
+		if (rotation == 0.0f)
+			list->CopyBuffer(m_IblIrradiance, irradiance, Internal::k_IblIrradianceBytes);
+		else
+		{
+			Shader* shader = Internal::GetEnvironmentShader(Internal::EnvironmentShaderVariant::ShRotate);
+			if (!shader)
+				return false;
+			if (!m_IblShRotate)
+			{
+				m_IblShRotate = ComputePass::Create(ComputePassParams().SetDebugName("Renderer3D IBL SH rotate").SetShader(shader));
+				m_IblShRotate->SetStorageBuffer(2, m_IblIrradiance);
+			}
+			if (m_IblShRotateSourceId != source->GetId() || m_IblShRotateSourceGeneration != generation)
+			{
+				m_IblShRotate->SetStorageBuffer(1, irradiance);
+				m_IblShRotateSourceId = source->GetId();
+				m_IblShRotateSourceGeneration = generation;
+			}
+			const float radians = glm::radians(-rotation);
+			const float push[4] = { std::cos(radians), std::sin(radians), 0.0f, 0.0f };
+			m_IblShRotate->SetPushConstants(push, sizeof(push));
+			if (!Renderer::Dispatch(m_IblShRotate, 1, 1, 1))
+				return false;
+		}
+		if (specularChanged)
+		{
+			list->CopyTexture(m_IblSpecular, specular);
+			++m_Statistics.EnvironmentLightingCopies;
+		}
 		m_IblSourceId = source->GetId();
 		m_IblSourceGeneration = generation;
-		++m_Statistics.EnvironmentLightingCopies;
+		m_IblRotation = rotation;
 		return true;
 	}
 

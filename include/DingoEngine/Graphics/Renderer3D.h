@@ -724,7 +724,7 @@ namespace Dingo
 			bool Skybox = false; ///< the scene drew a sky: SetEnvironment with DrawSkybox, a ready Environment and a perspective camera
 			uint32_t EnvironmentBakes = 0; ///< Environments this scene baked (1 the first time one is used)
 			bool EnvironmentLighting = false; ///< PBR materials were lit by the environment instead of the flat ambient: a ready Environment with Lighting on
-			uint32_t EnvironmentLightingCopies = 0; ///< Times this scene copied an environment's lighting into the renderer (1 whenever the environment or its bake changed)
+			uint32_t EnvironmentLightingCopies = 0; ///< Times this scene copied an environment's specular cube into the renderer (1 whenever the environment or its bake changed, not for a rotation-only change)
 			bool Volumetrics = false; ///< the scene was drawn with volumetric fog or a froxel FogVolume: Capabilities.Volumetrics, SetVolumetricFog or SubmitFogVolume, and a perspective camera
 			bool VolumetricTemporal = false; ///< the scene's volumetric fog blended with the previous frame
 			uint32_t VolumetricDispatches = 0; ///< compute dispatches the scene spent on the volume
@@ -1740,6 +1740,10 @@ namespace Dingo
 		GraphicsBuffer* m_IblIrradiance = nullptr;
 		uint64_t m_IblSourceId = 0;
 		uint64_t m_IblSourceGeneration = 0;
+		float m_IblRotation = 0.0f;
+		ComputePass* m_IblShRotate = nullptr; // turns the source's SH by the scene's rotation into m_IblIrradiance
+		uint64_t m_IblShRotateSourceId = 0;
+		uint64_t m_IblShRotateSourceGeneration = 0;
 
 		// Froxel volumetric fog. The integrated texture is 1x1x1 (0,0,0,1) until a scene uses the volume,
 		// then it is the grid, reinitialized in place so materials that bound it keep a valid binding. The
