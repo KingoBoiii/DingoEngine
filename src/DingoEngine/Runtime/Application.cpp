@@ -14,6 +14,7 @@
 #include "DingoEngine/Core/Platform.h"
 #include "DingoEngine/Core/SaveDirectory.h"
 #include "DingoEngine/Core/PathText.h"
+#include "DingoEngine/Core/Jobs.h"
 #include "DingoEngine/Core/LaunchFlags.h"
 #include "DingoEngine/Runtime/Layers/EmptyLayer.h"
 #include "DingoEngine/Core/Input.h"
@@ -324,6 +325,7 @@ namespace Dingo
 		}
 
 		Internal::ClearSceneServices();
+		Internal::Jobs::Shutdown();
 
 		// Tear down audio after the layers (so their destructors can still stop sounds)
 		// but independently of the graphics stack.

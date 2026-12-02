@@ -21,6 +21,7 @@ namespace Dingo::Internal
 		ShProject,
 		SpecularPrefilter,
 		BrdfLut,
+		ShRotate,
 		SkyTransmittance,
 		SkyMultiScatter,
 		SkyView,

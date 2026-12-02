@@ -1,5 +1,7 @@
 #include "ShadowTest.h"
 
+#include "DingoEngine/Graphics/Renderer3DAccess.h"
+
 #include <glm/gtc/color_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -8,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <limits>
 
 namespace Dingo
@@ -111,6 +114,26 @@ namespace Dingo
 			const glm::vec4 clip = viewProjection * glm::vec4(point, 1.0f);
 			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
 			return { static_cast<int>((ndc.x * 0.5f + 0.5f) * width), static_cast<int>((0.5f - ndc.y * 0.5f) * height) };
+		}
+
+		constexpr int k_IntervalSteps = 29;
+		constexpr int k_IntervalPicture = 16; // a still scene's picture, and the one three frames on
+		constexpr int k_IntervalTeleport = 20;
+		constexpr int k_IntervalPanFirst = 21;
+		constexpr float k_IntervalPanStep = 0.03f;
+		constexpr double k_IntervalPanTolerance = 0.01; // the share of bytes that may differ from a cache-off frame
+
+		struct IntervalStep
+		{
+			uint32_t Interval = 1;
+			float SphereShift = 0.0f;
+			float CameraShift = 0.0f;
+		};
+
+		// 0-2 at an interval of 1, 3 switches to 4, 4-11 move the sphere, 12-19 hold it still, 20 moves the camera 40 m, 21-28 pan it.
+		IntervalStep StepAt(int step)
+		{
+			return { step < 3 ? 1u : 4u, 0.05f * static_cast<float>((std::min)(step, 11)), step < k_IntervalTeleport ? 0.0f : 40.0f + k_IntervalPanStep * static_cast<float>(step - k_IntervalTeleport) };
 		}
 
 		glm::vec4 PixelAt(const TexturePixels& pixels, const glm::ivec2& pixel)
@@ -277,6 +300,7 @@ namespace Dingo
 		box.AddComponent<Transform3DComponent>(Transform3DComponent({ 0.0f, 1.0f, 0.0f }, k_BoxSize));
 		MeshRendererComponent& boxRenderer = box.AddComponent<MeshRendererComponent>(MeshRendererComponent(renderer.GetBoxMesh(), { 1.0f, 0.0f, 0.0f, 1.0f }));
 		boxRenderer.Shadows = ShadowCasting::ShadowsOnly;
+		m_EntityBox = box;
 	}
 
 	PerspectiveCamera ShadowTest::CameraFor(Mode mode, float aspect) const
@@ -333,7 +357,7 @@ namespace Dingo
 				spot.CastShadows = shadows;
 				renderer.SubmitLight(spot);
 				const ShadowProbeLight spotLight = renderer.GetLastSubmittedLight();
-				renderer.SubmitMesh(box, Box({ 0.0f, 0.5f, 0.0f }, glm::vec3(1.0f)), { 0.8f, 0.4f, 0.3f, 1.0f });
+				renderer.SubmitMesh(m_Variant.SpotCaster == 2 ? renderer.GetSphereMesh() : box, Box({ 0.0f, 0.5f, 0.0f }, glm::vec3(1.0f)), { 0.8f, 0.4f, 0.3f, 1.0f }, nullptr, m_Variant.SpotCaster == 0 ? ShadowCasting::On : ShadowCasting::ShadowsOnly);
 				if (probes)
 				{
 					renderer.AddShadowProbe(spotLight, k_SpotBehind, k_SpotBehindKey);
@@ -360,7 +384,7 @@ namespace Dingo
 			else if (mode == Mode::Point)
 			{
 				PointLight point;
-				point.Position = k_PointPosition;
+				point.Position = k_PointPosition + (m_Variant.PointNudged ? glm::vec3(0.15f, 0.0f, 0.0f) : glm::vec3(0.0f));
 				point.Intensity = 1.5f;
 				point.Range = 12.0f;
 				point.CastShadows = shadows;
@@ -378,7 +402,7 @@ namespace Dingo
 					const float x = -11.0f + 2.0f * static_cast<float>(i);
 					SpotLight spot;
 					spot.Position = { x, 3.0f, -1.5f };
-					spot.Direction = { 0.0f, -1.0f, 0.6f };
+					spot.Direction = { i == m_Variant.BudgetTurned ? 0.35f : 0.0f, -1.0f, 0.6f };
 					spot.Intensity = 0.8f;
 					spot.Range = 8.0f;
 					spot.OuterConeAngle = 35.0f;
@@ -440,7 +464,7 @@ namespace Dingo
 				renderer.SubmitMesh(box, Box({ 0.0f, 1.0f, 0.0f }, k_BoxSize), { 0.8f, 0.4f, 0.3f, 1.0f });
 				renderer.SubmitMesh(box, Box(k_NearPillar, k_PillarSize), { 0.4f, 0.5f, 0.8f, 1.0f });
 				renderer.SubmitMesh(box, Box(k_FarPillar, k_PillarSize), { 0.4f, 0.8f, 0.5f, 1.0f });
-				renderer.SubmitMesh(renderer.GetSphereMesh(), Box({ 2.5f, 0.6f, -1.0f }, glm::vec3(1.2f)), { 0.9f, 0.9f, 0.4f, 1.0f });
+				renderer.SubmitMesh(renderer.GetSphereMesh(), Box({ 2.5f + m_Variant.SphereShift, 0.6f, -1.0f }, glm::vec3(1.2f)), { 0.9f, 0.9f, 0.4f, 1.0f });
 				break;
 		}
 	}
@@ -618,6 +642,210 @@ namespace Dingo
 		}
 
 		RunLocalChecks();
+		RunCacheChecks();
+	}
+
+	void ShadowTest::RunCacheChecks()
+	{
+		using Access = Internal::Renderer3DAccess;
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
+		const std::weak_ptr<int> alive = m_Alive;
+
+		auto makeTarget = [this]()
+		{
+			m_CacheTargets.push_back(MakeTarget("ShadowTest cache"));
+			return m_CacheTargets.back();
+		};
+		auto draw = [&](Mode mode, Framebuffer* target, bool cache)
+		{
+			Access::SetShadowCacheEnabled(renderer, cache);
+			DrawInto(target, mode, true, CameraFor(mode, aspect));
+			return renderer.GetStatistics();
+		};
+		auto drawEntities = [&](Framebuffer* target, bool cache)
+		{
+			Access::SetShadowCacheEnabled(renderer, cache);
+			Application::Get().GetSceneRenderer().Render(*m_EntityScene, target);
+			return renderer.GetStatistics();
+		};
+		// Reads each target once, and calls done with their bytes when the last one is in.
+		auto readAll = [alive](std::vector<Framebuffer*> targets, std::function<void(const std::vector<std::vector<uint8_t>>&)> done)
+		{
+			struct Pending
+			{
+				std::vector<std::vector<uint8_t>> Pixels;
+				size_t Left = 0;
+				std::function<void(const std::vector<std::vector<uint8_t>>&)> Done;
+			};
+			auto pending = std::make_shared<Pending>();
+			pending->Pixels.resize(targets.size());
+			pending->Left = targets.size();
+			pending->Done = std::move(done);
+			for (size_t i = 0; i < targets.size(); ++i)
+			{
+				targets[i]->GetAttachment(0)->ReadPixels([alive, pending, i](const TexturePixels& pixels)
+				{
+					if (alive.expired())
+						return;
+					pending->Pixels[i] = pixels.Data;
+					if (--pending->Left == 0)
+						pending->Done(pending->Pixels);
+				});
+			}
+		};
+		auto differing = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+		{
+			if (a.size() != b.size())
+				return (std::max)(a.size(), b.size());
+			size_t count = 0;
+			for (size_t i = 0; i < a.size(); ++i)
+				count += a[i] != b[i] ? 1 : 0;
+			return count;
+		};
+
+		const bool foxLoaded = m_Fox != nullptr;
+		struct ModeCase
+		{
+			Mode SceneMode;
+			const char* Name;
+		};
+		for (const ModeCase& testCase : { ModeCase{ Mode::Sun, "sun" }, ModeCase{ Mode::Spot, "spot light" }, ModeCase{ Mode::Point, "point light" },
+			ModeCase{ Mode::Budget, "budget" }, ModeCase{ Mode::Skinned, "skinned Fox" } })
+		{
+			if (testCase.SceneMode == Mode::Skinned && !foxLoaded)
+				continue;
+			Framebuffer* off = makeTarget();
+			Framebuffer* first = makeTarget();
+			Framebuffer* again = makeTarget();
+			draw(testCase.SceneMode, off, false);
+			const Renderer3D::Statistics firstStats = draw(testCase.SceneMode, first, true);
+			const Renderer3D::Statistics againStats = draw(testCase.SceneMode, again, true);
+			Check(firstStats.ShadowViews > 0 && firstStats.ShadowViewsDrawn == firstStats.ShadowViews && againStats.ShadowViewsDrawn == 0 && againStats.ShadowTilesCached == againStats.ShadowViews,
+				std::format("the {} scene redraws all {} tiles after a cache-off one ({} drawn) and keeps them all when drawn again ({} drawn, {} cached)",
+					testCase.Name, firstStats.ShadowViews, firstStats.ShadowViewsDrawn, againStats.ShadowViewsDrawn, againStats.ShadowTilesCached));
+			const std::string name = testCase.Name;
+			readAll({ off, first, again }, [this, name, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t first = differing(pixels[0], pixels[1]);
+				const size_t again = differing(pixels[0], pixels[2]);
+				Check(!pixels[0].empty() && first == 0 && again == 0,
+					std::format("the {} scene is the same picture to the byte with the tile cache off, on and on again ({} and {} bytes differ)", name, first, again));
+			});
+		}
+
+		{
+			Framebuffer* reference = makeTarget();
+			Framebuffer* turned = makeTarget();
+			draw(Mode::Budget, makeTarget(), true);
+			m_Variant.BudgetTurned = 6;
+			const Renderer3D::Statistics stats = draw(Mode::Budget, turned, true);
+			draw(Mode::Budget, reference, false);
+			m_Variant.BudgetTurned = -1;
+			Check(stats.ShadowViewsDrawn == 1 && stats.ShadowTilesCached + 1 == stats.ShadowViews,
+				std::format("turning one of the budget's twelve spot lights redraws one of its {} tiles ({} drawn, {} cached)", stats.ShadowViews, stats.ShadowViewsDrawn, stats.ShadowTilesCached));
+			readAll({ reference, turned }, [this, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t count = differing(pixels[0], pixels[1]);
+				Check(!pixels[0].empty() && count == 0, std::format("and the picture matches the cache-off one to the byte ({} bytes differ)", count));
+			});
+		}
+
+		{
+			Framebuffer* reference = makeTarget();
+			Framebuffer* nudged = makeTarget();
+			draw(Mode::Point, makeTarget(), true);
+			m_Variant.PointNudged = true;
+			const Renderer3D::Statistics stats = draw(Mode::Point, nudged, true);
+			draw(Mode::Point, reference, false);
+			m_Variant.PointNudged = false;
+			Check(stats.ShadowViews == 6 && stats.ShadowViewsDrawn == 6,
+				std::format("nudging a point light redraws its six faces ({} of {} drawn)", stats.ShadowViewsDrawn, stats.ShadowViews));
+			readAll({ reference, nudged }, [this, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t count = differing(pixels[0], pixels[1]);
+				Check(!pixels[0].empty() && count == 0, std::format("and the picture matches the cache-off one to the byte ({} bytes differ)", count));
+			});
+		}
+
+		{
+			Framebuffer* boxShadow = makeTarget();
+			Framebuffer* sphereShadow = makeTarget();
+			Framebuffer* reference = makeTarget();
+			m_Variant.SpotCaster = 1;
+			draw(Mode::Spot, boxShadow, true);
+			m_Variant.SpotCaster = 2;
+			const Renderer3D::Statistics stats = draw(Mode::Spot, sphereShadow, true);
+			draw(Mode::Spot, reference, false);
+			m_Variant.SpotCaster = 0;
+			Check(stats.ShadowViews == 1 && stats.ShadowViewsDrawn == 1,
+				std::format("swapping the box a spot light shadows for a sphere, at the same transform, redraws its tile ({} of {} drawn)", stats.ShadowViewsDrawn, stats.ShadowViews));
+			readAll({ boxShadow, sphereShadow, reference }, [this, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t stale = differing(pixels[2], pixels[1]);
+				const size_t changed = differing(pixels[0], pixels[1]);
+				Check(!pixels[0].empty() && stale == 0 && changed > 0,
+					std::format("and the shadow changes ({} bytes) and matches the cache-off one to the byte ({} bytes differ)", changed, stale));
+			});
+		}
+
+		if (foxLoaded)
+		{
+			Framebuffer* before = makeTarget();
+			Framebuffer* after = makeTarget();
+			Framebuffer* reference = makeTarget();
+			draw(Mode::Skinned, before, true);
+			const std::vector<glm::mat4> savedPalette = m_FoxPalette;
+			m_FoxAnimator.Update(0.4f);
+			const std::span<const glm::mat4> posed = m_FoxAnimator.GetSkinningPalette();
+			if (!posed.empty())
+				m_FoxPalette.assign(posed.begin(), posed.end());
+			const bool posesDiffer = m_FoxPalette != savedPalette;
+			const Renderer3D::Statistics stats = draw(Mode::Skinned, after, true);
+			draw(Mode::Skinned, reference, false);
+			m_FoxPalette = savedPalette;
+			Check(posesDiffer && stats.ShadowViewsDrawn > 0,
+				std::format("a new pose of the skinned Fox redraws the tiles it reaches ({} of {} drawn, poses {})", stats.ShadowViewsDrawn, stats.ShadowViews, posesDiffer ? "differ" : "match"));
+			readAll({ before, after, reference }, [this, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t stale = differing(pixels[2], pixels[1]);
+				const size_t changed = differing(pixels[0], pixels[1]);
+				Check(!pixels[0].empty() && stale == 0 && changed > 0,
+					std::format("and the Fox's shadow changes ({} bytes) and matches the cache-off one to the byte ({} bytes differ)", changed, stale));
+			});
+		}
+
+		if (m_EntityBox.IsValid())
+		{
+			MeshRendererComponent& boxRenderer = m_EntityBox.GetComponent<MeshRendererComponent>();
+			Mesh* const original = boxRenderer.Mesh;
+			Framebuffer* boxShadow = makeTarget();
+			Framebuffer* sphereShadow = makeTarget();
+			Framebuffer* reference = makeTarget();
+			boxRenderer.Static = true;
+			drawEntities(makeTarget(), true);
+			drawEntities(boxShadow, true);
+			boxRenderer.Mesh = renderer.GetSphereMesh();
+			const Renderer3D::Statistics stats = drawEntities(sphereShadow, true);
+			drawEntities(reference, false);
+			boxRenderer.Mesh = original;
+			boxRenderer.Static = false;
+			Check(stats.ShadowViews == 4 && stats.ShadowViewsDrawn == 3,
+				std::format("swapping the mesh of a static ShadowsOnly entity redraws the 3 cascades it touches and keeps the fourth ({} of {} drawn)", stats.ShadowViewsDrawn, stats.ShadowViews));
+			readAll({ boxShadow, sphereShadow, reference }, [this, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t stale = differing(pixels[2], pixels[1]);
+				const size_t changed = differing(pixels[0], pixels[1]);
+				Check(!pixels[0].empty() && stale == 0 && changed > 0,
+					std::format("and the entity's shadow changes ({} bytes) and matches the cache-off one to the byte ({} bytes differ)", changed, stale));
+			});
+		}
+		else
+		{
+			Check(false, "the entity scene's box exists for the static mesh swap check");
+		}
+
+		Access::SetShadowCacheEnabled(renderer, true);
 	}
 
 	void ShadowTest::RunLocalChecks()
@@ -914,12 +1142,157 @@ namespace Dingo
 
 		Check(entityVisibility >= 0.0f && entityVisibility < 0.05f,
 			std::format("Scene::GetLightVisibility of the sun behind a ShadowsOnly box reads 0 ({:.3f})", entityVisibility));
+
+		m_IntervalStep = 0;
+		m_IntervalDrawn.assign(k_IntervalSteps, 0);
+		m_IntervalEnds.assign(k_IntervalSteps, {});
+		m_IntervalRead = 0;
+		m_IntervalPanRead = 0;
+		for (Framebuffer*& target : m_IntervalTargets)
+		{
+			m_CacheTargets.push_back(MakeTarget("ShadowTest interval"));
+			target = m_CacheTargets.back();
+		}
+	}
+
+	void ShadowTest::UpdateIntervalChecks()
+	{
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
+		const int step = m_IntervalStep;
+		const IntervalStep plan = StepAt(step);
+
+		Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+		settings.CascadeUpdateInterval = plan.Interval;
+		renderer.SetShadowSettings(settings);
+		m_Variant.SphereShift = plan.SphereShift;
+
+		PerspectiveCamera camera = CameraFor(Mode::Sun, aspect);
+		camera.SetPosition(camera.GetPosition() + glm::vec3(plan.CameraShift, 0.0f, 0.0f));
+		camera.SetTarget(glm::vec3(2.0f + plan.CameraShift, 0.0f, 3.0f));
+
+		const bool picture = step == k_IntervalPicture || step == k_IntervalPicture + 3;
+		const bool lastPan = step == k_IntervalSteps - 1;
+		Framebuffer* target = picture ? m_IntervalTargets[step == k_IntervalPicture ? 0 : 1] : lastPan ? m_IntervalTargets[3] : m_IntervalTargets[2];
+		DrawInto(target, Mode::Sun, true, camera);
+		const Renderer3D::Statistics stats = renderer.GetStatistics();
+		m_IntervalDrawn[step] = stats.ShadowViewsDrawn;
+		for (size_t i = 0; i < 4; ++i)
+			m_IntervalEnds[step][i] = stats.ShadowCascadeEnds[i];
+
+		if (lastPan)
+		{
+			using Access = Internal::Renderer3DAccess;
+			Access::SetShadowCacheEnabled(renderer, false);
+			DrawInto(m_IntervalTargets[4], Mode::Sun, true, camera);
+			Access::SetShadowCacheEnabled(renderer, true);
+			const std::weak_ptr<int> panAlive = m_Alive;
+			for (int slot = 0; slot < 2; ++slot)
+			{
+				m_IntervalTargets[3 + slot]->GetAttachment(0)->ReadPixels([this, panAlive, slot](const TexturePixels& pixels)
+				{
+					if (panAlive.expired())
+						return;
+					m_IntervalPixels[2 + slot] = pixels.Data;
+					if (++m_IntervalPanRead < 2)
+						return;
+
+					const std::vector<uint8_t>& on = m_IntervalPixels[2];
+					const std::vector<uint8_t>& off = m_IntervalPixels[3];
+					size_t differing = on.size() == off.size() ? 0 : (std::max)(on.size(), off.size());
+					for (size_t i = 0; i < (std::min)(on.size(), off.size()); ++i)
+						differing += on[i] != off[i] ? 1 : 0;
+					const double share = on.empty() ? 1.0 : static_cast<double>(differing) / static_cast<double>(on.size());
+					Check(!on.empty() && share <= k_IntervalPanTolerance,
+						std::format("a panning camera at an interval of 4 draws the picture a cache-off frame draws, within {:.0f}% of the bytes ({} of {} differ, {:.3f}%)",
+							100.0 * k_IntervalPanTolerance, differing, on.size(), 100.0 * share));
+				});
+			}
+		}
+
+		const std::weak_ptr<int> alive = m_Alive;
+		if (picture)
+		{
+			const int slot = step == k_IntervalPicture ? 0 : 1;
+			target->GetAttachment(0)->ReadPixels([this, alive, slot](const TexturePixels& pixels)
+			{
+				if (alive.expired())
+					return;
+				m_IntervalPixels[slot] = pixels.Data;
+				if (++m_IntervalRead < 2)
+					return;
+
+				const std::vector<uint8_t>& a = m_IntervalPixels[0];
+				const std::vector<uint8_t>& b = m_IntervalPixels[1];
+				size_t differing = a.size() == b.size() ? 0 : (std::max)(a.size(), b.size());
+				for (size_t i = 0; i < (std::min)(a.size(), b.size()); ++i)
+					differing += a[i] != b[i] ? 1 : 0;
+				Check(!a.empty() && differing == 0,
+					std::format("a scene that has stopped moving draws the same picture four frames apart at an interval of 4 ({} bytes differ)", differing));
+
+				const PerspectiveCamera still = CameraFor(Mode::Sun, static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight));
+				const glm::mat4 viewProjection = still.GetViewProjectionMatrix();
+				const glm::ivec2 behindBox = ToPixel(viewProjection, ShadowOnFloor({ 0.0f, 0.0f, 0.0f }, 0.8f * k_BoxSize.y, k_SunDirection), k_CheckWidth, k_CheckHeight);
+				const glm::ivec2 behindFarPillar = ToPixel(viewProjection, ShadowOnFloor({ k_FarPillar.x, 0.0f, k_FarPillar.z }, 0.8f * k_PillarSize.y, k_SunDirection), k_CheckWidth, k_CheckHeight);
+				const glm::vec4 boxOn = PixelAt(b, k_CheckWidth, behindBox);
+				const glm::vec4 boxOff = PixelAt(m_SunPair.OffPixels, k_CheckWidth, behindBox);
+				const glm::vec4 farOn = PixelAt(b, k_CheckWidth, behindFarPillar);
+				const glm::vec4 farOff = PixelAt(m_SunPair.OffPixels, k_CheckWidth, behindFarPillar);
+				Check(boxOn.g < 0.75f * boxOff.g && farOn.g < 0.75f * farOff.g,
+					std::format("the floor behind the box and behind the far pillar is still dark at an interval of 4 ({:.3f} against {:.3f}, {:.3f} against {:.3f})", boxOn.g, boxOff.g, farOn.g, farOff.g));
+			});
+		}
+
+		if (step < k_IntervalSteps - 1)
+		{
+			++m_IntervalStep;
+			return;
+		}
+
+		const uint32_t cascades = stats.ShadowCascades;
+		const uint32_t perFrame = m_IntervalDrawn[1];
+		Check(cascades > 1 && perFrame > 1 && m_IntervalDrawn[2] == perFrame,
+			std::format("at an interval of 1 a moving caster redraws the {} cascades it reaches each frame ({}, {})", perFrame, m_IntervalDrawn[1], m_IntervalDrawn[2]));
+
+		uint32_t total = 0;
+		bool inRange = true;
+		for (int i = 4; i <= 11; ++i)
+		{
+			total += m_IntervalDrawn[i];
+			inRange = inRange && m_IntervalDrawn[i] <= 2;
+		}
+		Check(inRange && total > 0 && total < 8 * perFrame, std::format("at 4 it redraws the first cascade and at most one other each frame: {} views in eight frames against {}", total, 8 * perFrame));
+		Check(m_IntervalEnds[2] == m_IntervalEnds[11], "the cascade ends are the same at an interval of 1 and 4");
+
+		uint32_t still = 0;
+		for (int i = k_IntervalPicture; i <= k_IntervalPicture + 3; ++i)
+			still += m_IntervalDrawn[i];
+		Check(still == 0, std::format("a scene that has stopped moving redraws nothing ({} views in four frames)", still));
+		Check(m_IntervalDrawn[k_IntervalTeleport] == cascades,
+			std::format("moving the camera 40 m redraws every cascade ({} of {})", m_IntervalDrawn[k_IntervalTeleport], cascades));
+
+		uint32_t panMost = 0;
+		uint32_t panTotal = 0;
+		for (int i = k_IntervalPanFirst; i < k_IntervalSteps; ++i)
+		{
+			panMost = (std::max)(panMost, m_IntervalDrawn[i]);
+			panTotal += m_IntervalDrawn[i];
+		}
+		const uint32_t panFrames = static_cast<uint32_t>(k_IntervalSteps - k_IntervalPanFirst);
+		Check(panMost <= 2 && panTotal < panFrames * perFrame,
+			std::format("a camera panning 3 cm a frame at an interval of 4 redraws at most two cascades a frame ({} at most, {} views in {} frames against {})",
+				panMost, panTotal, panFrames, panFrames * perFrame));
+
+		renderer.SetShadowSettings(m_DefaultSettings);
+		m_Variant.SphereShift = 0.0f;
+		m_IntervalStep = -1;
 	}
 
 
 	void ShadowTest::Update(float deltaTime)
 	{
 		m_Time += deltaTime;
+		bool intervalFrame = false;
 
 		if (!m_ChecksDone && !Renderer::IsFrameSkipped())
 		{
@@ -933,6 +1306,11 @@ namespace Dingo
 			if (m_FadePixelsPending && !m_FadeHardPixels.empty() && !m_FadeBandPixels.empty())
 				CheckFadePixels();
 			UpdateProbeChecks();
+		}
+		else if (m_IntervalStep >= 0 && !Renderer::IsFrameSkipped())
+		{
+			UpdateIntervalChecks();
+			intervalFrame = true;
 		}
 
 		if (m_Fox && m_Mode == Mode::Skinned)
@@ -950,13 +1328,19 @@ namespace Dingo
 			camera.SetPosition(camera.GetPosition() + drift);
 		}
 		m_Camera = camera;
-		DrawInto(nullptr, m_Mode, m_Shadows, m_Camera);
+		if (!intervalFrame)
+			DrawInto(nullptr, m_Mode, m_Shadows, m_Camera);
 	}
 
 	void ShadowTest::Cleanup()
 	{
 		m_Alive.reset();
 		Application::Get().GetRenderer3D().SetShadowSettings(m_DefaultSettings);
+		Internal::Renderer3DAccess::SetShadowCacheEnabled(Application::Get().GetRenderer3D(), true);
+		m_Variant = {};
+		for (Framebuffer* target : m_CacheTargets)
+			DestroyAndDelete(target);
+		m_CacheTargets.clear();
 
 		for (Material*& material : m_TileMaterials)
 		{
@@ -974,6 +1358,7 @@ namespace Dingo
 			DestroyAndDelete(target);
 		m_ProbeFramesLeft = 0;
 		m_EntitySun = {};
+		m_EntityBox = {};
 
 		delete m_EntityScene;
 		m_EntityScene = nullptr;

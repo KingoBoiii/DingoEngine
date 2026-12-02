@@ -19,6 +19,7 @@ namespace Dingo
 			case AssetType::Font:      return "Font";
 			case AssetType::AudioClip: return "AudioClip";
 			case AssetType::Environment: return "Environment";
+			case AssetType::Prefab:    return "Prefab";
 		}
 		return "Unknown";
 	}
@@ -54,6 +55,8 @@ namespace Dingo
 			return AssetType::AudioClip;
 		if (ext == ".hdr")
 			return AssetType::Environment;
+		if (ext == ".dprefab")
+			return AssetType::Prefab;
 
 		return AssetType::None;
 	}

@@ -86,6 +86,14 @@ handles instead of tracking raw pointers.
 - Paths are matched by their normalized spelling, so an absolute path under the
   asset root, its relative form, and (on Windows, where the filesystem ignores
   case) `Sprites/Player.png` all name the same registration.
+- To go from a loaded object back to its handle, `FindHandle(ptr)` takes a
+  `Texture*`, `Model*`, `Font*`, `Environment*` or `AudioClip*` (pass `clip.get()`)
+  and returns `k_InvalidAsset` when no registered asset holds that object. It
+  compares addresses and never dereferences, so a stale pointer is just a miss.
+  `FindModelOfMesh(mesh, &index)` finds the loaded model that owns a `Mesh*` and
+  its submesh index. Both are linear scans for the main thread, for saving and
+  tools, not for every frame; scene files use them to write `asset:<path>`
+  ([Resource references](scene-files.md#resource-references)).
 
 ## Loading
 
@@ -109,6 +117,7 @@ Asset types are inferred from the file extension:
 | `Font` | `.ttf` `.otf` |
 | `AudioClip` | `.wav` `.ogg` `.mp3` |
 | `Environment` | `.hdr` (v1.3: a panorama baked to a cube map, see [Environment](environment.md); packs like any file) |
+| `Prefab` | `.dprefab` (an entity tree saved by `SceneSerializer::SavePrefab` and spawned with `Scene::Instantiate`, see [Scene files and prefabs](scene-files.md#prefabs); packs like any file) |
 
 A submesh's `DiffuseTexture` is its material's first diffuse image, from a file
 beside the model or embedded in it (a GLB's images, an FBX's embedded files);
@@ -194,10 +203,10 @@ float progress = 1.0f - (float)assets.GetPendingCount() / (float)totalQueued;
   `Unloaded -> Queued/Loading -> Ready | Failed`, plus `Ready -> Reloading ->
   Ready` for an in-place reload (see below).
 
-## Hot-reload (shaders, textures & models)
+## Hot-reload (shaders, textures, models & prefabs)
 
 With `EnableHotReload` on, the manager polls the source files of every loaded
-**texture**, **shader** and **model** and reloads them in place when they change on disk:
+**texture**, **shader**, **model** and **prefab** and reloads them in place when they change on disk:
 
 - **Textures** re-decode on the loader thread and swap their contents inside
   the *same* `Texture` object — every `Texture*` held by game code (and every
@@ -210,6 +219,9 @@ With `EnableHotReload` on, the manager polls the source files of every loaded
   error is logged; fix the file and save again.
 - **Models** (v0.8) reload into the *same* `Model`, and so does a save of the
   model's `.events` or `.ragdoll` file. See [Model hot-reload](#model-hot-reload-v08).
+- **Prefabs** (`.dprefab`) reload on the main thread into the *same* `Prefab`: the pointer
+  stays, `GetId()` changes, and entities already instantiated are left unchanged. A file that
+  is no longer valid logs a warning and keeps the previous tree and id.
 
 While a texture re-decodes, its state is `Reloading` rather than `Loading`: the
 previously loaded object keeps serving, so `IsReady(handle)` stays **true** and
@@ -231,7 +243,7 @@ Hot-reload is a development feature: it costs a timestamp poll every
 builds.
 
 `AssetManager::Reload(handle)` applies the same in-place refresh for textures,
-shaders and models, so you can force a reload from your own code (or the debug
+shaders, models, environments and prefabs, so you can force a reload from your own code (or the debug
 panel below) without invalidating anything. Fonts and audio clips are destroyed
 and recreated by `Reload`, which *does* invalidate borrowed pointers. It is a
 no-op while a load or hot-reload of that asset is already in flight — cancelling
@@ -275,6 +287,11 @@ instead of a loose `assets/` folder; the manager mounts it at start-up with the 
 `AssetManagerParams::PackageKey` and stops reading the loose root, and every `Load` and raw
 factory call reads from it unchanged. [Shipping a Game](distribution.md) covers the
 workflow (the key, `embedPackKey()`, the DingoPack tool), the options and the threat model.
+`Package` always leaves out `*.bak` and `*.tmp` files (what `SaveData::WriteFile` leaves
+beside a scene or prefab), at any depth, before `Exclude` and `.dpakignore` apply. A `.dscene`
+packs like any file, and `SceneSerializer::Load` reads through the same virtual file system,
+so a mounted package shadows a loose scene of the same path. A loose scene is read with
+`SaveData::ReadFile`, so its `.tmp` / `.bak` recovery still applies.
 
 ```cpp
 PackageResult result = AssetManager::Package(PackageParams()
@@ -312,12 +329,13 @@ frees the object while game code may still hold the pointer it was handed.
 | `Import(path)` | Register only (no load). `k_InvalidAsset` for unknown extensions. |
 | `Load(path)` | Register + load now (unless a background load is already in flight). |
 | `LoadAsync(path)` | Register + load in the background. |
-| `Reload(handle)` | Synchronous reload. Textures, shaders, models and environments refresh **in place** (pointers stay valid); fonts and audio clips are recreated. No-op while a load is in flight. |
+| `Reload(handle)` | Synchronous reload. Textures, shaders, models, environments and prefabs refresh **in place** (pointers stay valid); fonts and audio clips are recreated. No-op while a load is in flight. |
 | `Unload(handle)` | Free the object, keep the registration. Invalidates borrowed pointers. |
 | `Remove(handle)` | Free + forget. |
-| `GetTexture/GetShader/GetModel/GetFont/GetEnvironment/GetAudioClip(handle)` | Typed access; `nullptr`/empty until the asset has a loaded object. An in-place reload keeps serving the live pointer. |
+| `GetTexture/GetShader/GetModel/GetFont/GetEnvironment/GetPrefab/GetAudioClip(handle)` | Typed access; `nullptr`/empty until the asset has a loaded object. An in-place reload keeps serving the live pointer. |
 | `Get<T>(handle)` | Template form of the above (not for `AudioClip`). |
 | `IsReady/GetState/GetMetadata(handle)`, `FindByPath(path)` | Queries. `IsReady` stays true across an in-place reload. |
+| `FindHandle<T>(ptr)`, `FindModelOfMesh(mesh, &submesh)` | Reverse lookups from a loaded object (Texture, Model, Font, Environment, AudioClip) or a model's mesh to its handle. Linear; not per frame. |
 | `GetRegisteredCount/GetLoadedCount/GetPendingCount/GetReloadingCount()` | Stats (debug/loading UI). |
 | `AssetManager::Package(PackageParams)` | Static: pack a directory into a `.dpak` (`PackageResult`: `Success`, `Error`, `FileCount`, `RawBytes`, `PackedBytes`, `Warnings`). |
 | `Unpackage(path, key)` | Mount a package in memory on top of what is mounted; returns a `PackageHandle` (invalid on failure, logged). |
@@ -335,7 +353,7 @@ live shader + texture editing.
   textures and audio clips decode on the loader thread; shaders, models and fonts load on the main
   thread, one per frame when loaded asynchronously.
 - Hot-reload watches textures, shaders, environments (`.hdr`, reloaded in place and baked again at the next use) and models with their `.events` and `.ragdoll` files. Fonts and audio
-  clips are not watched, `Reload` recreates them (invalidating borrowed pointers), a glTF's `.bin`
+  clips are not watched, `Reload` recreates them (invalidating borrowed pointers), a `.dprefab` is watched like a texture (a scene file is not), a glTF's `.bin`
   is not watched, and a file read from a package never reloads.
 - Inline shaders (`Shader::CreateFromSource`) have no file to watch.
 - A package is read-only and in memory: DLC and patches are mounted on top with `Unpackage`, and

@@ -662,6 +662,7 @@ namespace Dingo
 					Add(section, "Cast shadows", Text(light->CastShadows));
 					Add(section, "Shadow strength", Text(light->ShadowStrength));
 					Add(section, "Caster groups", Hex(light->ShadowCasterGroups));
+					Add(section, "Cascade interval", light->ShadowCascadeUpdateInterval == 0 ? std::string("renderer default") : std::to_string(light->ShadowCascadeUpdateInterval));
 				}
 
 				if (const AmbientLightComponent* light = registry.try_get<AmbientLightComponent>(handle))

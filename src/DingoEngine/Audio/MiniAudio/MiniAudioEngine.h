@@ -33,6 +33,7 @@ namespace Dingo
 		AudioBusId CreateBus(std::string_view name, AudioBusId parent) override;
 		void DestroyBus(AudioBusId bus) override;
 		AudioBusId FindBus(std::string_view name) const override;
+		std::string GetBusName(AudioBusId bus) const override;
 		bool IsBusValid(AudioBusId bus) const override;
 		std::uint32_t GetBusCount() const override;
 

@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/Skeleton.h"
 #include "DingoEngine/Log.h"
+#include "DingoEngine/Core/Jobs.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -52,6 +53,7 @@ namespace Dingo
 
 	void Skeleton::Reinitialize(Skeleton& source)
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "Skeleton::Reinitialize while animators are being evaluated in parallel");
 		m_Joints = std::move(source.m_Joints);
 		m_JointIndices = std::move(source.m_JointIndices);
 		m_RootTransform = source.m_RootTransform;

@@ -553,7 +553,7 @@ namespace Dingo
 		m_RaymarchData.Target = glm::vec4(low, static_cast<float>(width), static_cast<float>(height));
 		m_RaymarchData.Params = glm::vec4(static_cast<float>(m_FogVolumeFroxelCount), static_cast<float>(m_FogVolumeRaymarchCount),
 			static_cast<float>(m_RaymarchDivisor), m_VolumetricScene ? 1.0f : 0.0f);
-		m_RaymarchData.Reserved = glm::vec4(0.0f);
+		m_RaymarchData.Reserved = glm::vec4(m_RaymarchEarlyOut, 0.0f, 0.0f, 0.0f);
 
 		m_RaymarchCompositeData.InverseViewProjection = inverse;
 		m_RaymarchCompositeData.CameraPosition = camera;

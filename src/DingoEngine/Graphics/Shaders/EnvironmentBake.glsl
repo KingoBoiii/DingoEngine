@@ -1,8 +1,9 @@
 // Environment's bake kernels, one variant per define, each declaring only the bindings it uses (a binding set
 // has to match the shader's reflection exactly). DE_ENV_EQUIRECT resamples the panorama into mip 0 of the cube
 // (2 x 2 taps a texel, z = face); DE_ENV_DOWNSAMPLE fills the next mip from the one above; DE_ENV_SH projects
-// the cube onto 9 spherical-harmonic coefficients of irradiance / pi in one group; DE_ENV_PREFILTER writes one
-// mip of the GGX-prefiltered specular cube, roughness rising with the mip; DE_IBL_BRDF_LUT fills the split-sum
+// the cube onto 9 spherical-harmonic coefficients of irradiance / pi in one group; DE_ENV_SH_ROTATE turns those
+// coefficients about Y (push constants x = cos, y = sin of DE_RotateY's angle) into the renderer's copy;
+// DE_ENV_PREFILTER writes one mip of the GGX-prefiltered specular cube, roughness rising with the mip; DE_IBL_BRDF_LUT fills the split-sum
 // environment BRDF table. Push constants: EQUIRECT and DOWNSAMPLE x = size of the mip written; SH x = edge of the
 // source mip, which the binding already starts at; PREFILTER x = size of the mip written, y = its level, z = edge of the source cube. Every include sits at the top: the expander pastes each file once, before #if is evaluated.
 
@@ -120,6 +121,23 @@ void main()
 			C[k] = vec4(s_Sum[k][0].rgb * (scale * DE_ShLambertOverPi(band)), 0.0);
 		}
 	}
+}
+
+#elif defined(DE_ENV_SH_ROTATE)
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+layout(push_constant) uniform PushData { vec4 P; };
+layout(std430, binding = 1) readonly buffer DE_EnvironmentShIn { vec4 Src[9]; };
+layout(std430, binding = 2) writeonly buffer DE_EnvironmentShRotated { vec4 Dst[9]; };
+
+void main()
+{
+	DE_ShCoefficients s;
+	for (int k = 0; k < 9; ++k)
+		s.c[k] = Src[k].rgb;
+	DE_ShCoefficients r = DE_ShRotateY(s, P.x, P.y);
+	for (int k = 0; k < 9; ++k)
+		Dst[k] = vec4(r.c[k], 0.0);
 }
 
 #elif defined(DE_ENV_PREFILTER)

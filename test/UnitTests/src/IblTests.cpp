@@ -15,6 +15,7 @@ namespace GlslIbl
 	using glm::vec2;
 	using glm::vec3;
 	using glm::vec4;
+	using glm::asin;
 	using glm::atan;
 	using glm::bitfieldReverse;
 	using glm::clamp;
@@ -32,6 +33,7 @@ namespace GlslIbl
 	using uint = std::uint32_t;
 
 #include "DingoEngine/Graphics/Shaders/Brdf.glsl"
+#include "DingoEngine/Graphics/Shaders/Environment.glsl"
 #include "DingoEngine/Graphics/Shaders/Ibl.glsl"
 }
 
@@ -301,4 +303,34 @@ TEST_CASE("Ibl: specular occlusion is one at full ambient occlusion and falls wi
 TEST_CASE("Ibl: the shader's prefilter mip count matches the engine's k_IblMipLevels (6)")
 {
 	CHECK(GlslIbl::k_PrefilterMips == 6);
+}
+
+TEST_CASE("Ibl: SH rotated once about Y and evaluated unrolled matches rotating the normal and summing the basis")
+{
+	using glm::vec3;
+	GlslIbl::DE_ShCoefficients sh;
+	for (int k = 0; k < 9; ++k)
+		sh.c[k] = vec3(0.9f * std::sin(1.3f * k + 0.2f) + 0.4f, 0.7f * std::cos(0.9f * k + 1.1f), 0.5f * std::sin(2.1f * k) - 0.3f);
+
+	const float anglesDegrees[] = { 0.0f, 30.0f, -75.0f, 90.0f, 137.0f, 180.0f, -250.0f };
+	const vec3 normals[] = {
+		glm::normalize(vec3(0.0f, 1.0f, 0.0f)), glm::normalize(vec3(1.0f, 0.0f, 0.0f)), glm::normalize(vec3(0.0f, 0.0f, -1.0f)),
+		glm::normalize(vec3(0.3f, 0.5f, 0.8f)), glm::normalize(vec3(-0.7f, 0.2f, -0.4f)), glm::normalize(vec3(0.1f, -0.9f, 0.35f)) };
+
+	for (const float degrees : anglesDegrees)
+	{
+		const float radians = glm::radians(degrees);
+		const float cs = std::cos(radians);
+		const float sn = std::sin(radians);
+		const GlslIbl::DE_ShCoefficients rotated = GlslIbl::DE_ShRotateY(sh, cs, sn);
+		for (const vec3& n : normals)
+		{
+			const vec3 turned = GlslIbl::DE_RotateY(n, cs, sn);
+			vec3 expected(0.0f);
+			for (int k = 0; k < 9; ++k)
+				expected += sh.c[k] * GlslIbl::DE_ShBasis(k, turned);
+			const vec3 actual = GlslIbl::DE_ShIrradiance(rotated.c[0], rotated.c[1], rotated.c[2], rotated.c[3], rotated.c[4], rotated.c[5], rotated.c[6], rotated.c[7], rotated.c[8], n);
+			CHECK(glm::length(actual - expected) <= 1e-5f);
+		}
+	}
 }

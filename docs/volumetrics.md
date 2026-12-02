@@ -163,7 +163,10 @@ so a thin shaft keeps its edges and truss shadows at any distance. After the opa
 sky are drawn (and after ambient occlusion, so AO does not darken the haze), a compute pass marches
 each Raymarch volume's ray, at half or quarter resolution (`SetVolumeRaymarchResolution`, global,
 default half; changing it at run time keeps the textures), and a fullscreen pass applies the result with
-`colour * T + L`, upsampled by depth so silhouettes get no halo.
+`colour * T + L`, upsampled by depth so silhouettes get no halo. A ray stops marching a volume
+once its transmittance is below 0.001, so a dense volume costs fewer steps. What is skipped
+changes the result by less than 1/255 when the in-scatter is at most about 3.9 (a `MaxInScatter`
+at or under that keeps it so) and the scene colour behind the volume is under about 3.9.
 
 - **Needs the post chain.** The march reads the post chain's copy of the scene depth, so a scene
   drawn without `PostProcessStack` (or to another target, or with the stack doing only FXAA) draws the volume as a froxel one instead,

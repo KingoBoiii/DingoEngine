@@ -34,7 +34,8 @@ vendor/                    Third-party submodules — NEVER modify vendor code
 examples/                  FlappyBird, Breakout3D, SpaceInvaders (Scene/ECS showcase),
                            AngryBirds (2D physics), DungeonCrawler (top-down 2D slice),
                            DungeonCrawler3D (ECS-integrated 3D, procedural dungeons,
-                           script-driven, custom materials), EchoVault (v0.5 showcase:
+                           script-driven, custom materials; scene file + prefabs,
+                           --check), EchoVault (v0.5 showcase:
                            character controller, casts, 3D positional audio, gamepad;
                            v0.7: orbs and sentries carry point lights),
                            ArenaShooter (v0.6 showcase: AssetManager, async load,

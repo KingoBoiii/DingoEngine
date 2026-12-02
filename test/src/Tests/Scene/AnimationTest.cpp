@@ -1,5 +1,8 @@
 #include "AnimationTest.h"
 
+#include "DingoEngine/Core/Jobs.h"
+#include "DingoEngine/Graphics/AnimatorAccess.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -13,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <thread>
 
 namespace
 {
@@ -458,6 +462,14 @@ namespace Dingo
 				m_FreezePhase = std::clamp(std::strtof(std::string(*phase).c_str(), nullptr), 0.0f, 1.0f);
 			if (auto speed = args.Get("anim-speed"); speed && !speed->empty())
 				m_BlendSpeed = std::strtof(std::string(*speed).c_str(), nullptr);
+			if (auto jobs = args.Get("anim-jobs"); jobs && !jobs->empty())
+			{
+				if (!m_SavedWorkers)
+					m_SavedWorkers = Internal::Jobs::GetWorkerCount();
+				Internal::Jobs::SetWorkerCount(static_cast<uint32_t>((std::max)(0l, std::strtol(std::string(*jobs).c_str(), nullptr, 10))));
+			}
+			if (auto repeats = args.Get("anim-parallel-repeats"); repeats && !repeats->empty())
+				m_ParallelRepeats = static_cast<uint32_t>((std::max)(1l, std::strtol(std::string(*repeats).c_str(), nullptr, 10)));
 			m_LiveReload = args.Get("anim-reload").has_value();
 			m_ShowSkeleton = args.Get("anim-skeleton").has_value();
 			m_CastShadows = args.Get("anim-shadow").has_value();
@@ -508,6 +520,7 @@ namespace Dingo
 		RunEventChecks();
 		RunRootMotionChecks();
 		RunSceneChecks();
+		RunParallelEvaluateChecks();
 		RunReloadChecks();
 
 		m_RunPose.clear();
@@ -1504,6 +1517,222 @@ namespace Dingo
 		}
 	}
 
+	void AnimationTest::RunParallelEvaluateChecks()
+	{
+		// More than AnimationSystem's serial threshold, or every run would be inline.
+		constexpr uint32_t k_Foxes = 192;
+		constexpr uint32_t k_Frames = 90;
+		constexpr float k_Step = 1.0f / 60.0f;
+
+		const Skeleton& skeleton = *m_Fox->GetSkeleton();
+		const AnimationClip* walk = m_Fox->FindAnimation("Walk");
+		const AnimationClip* run = m_Fox->FindAnimation("Run");
+		const AnimationClip* survey = m_Fox->FindAnimation("Survey");
+		const std::unique_ptr<AnimationClip> ahead = walk ? TravellingWalk(skeleton, *walk, "ParallelAhead", { 0.0f, 0.0f, 100.0f }, 20.0f, 5.0f) : nullptr;
+		const std::unique_ptr<Model> library(Model::LoadFromFile(k_FoxPath, ModelLoadParams().SetClipsOnly(true)));
+		const AnimationClip* libraryWalk = library ? library->FindAnimation("Walk") : nullptr;
+		if (!walk || !run || !survey || !ahead || !libraryWalk)
+		{
+			Check(false, "the parallel evaluation check finds Walk, Run, Survey and a retarget library");
+			return;
+		}
+
+		// Everything a frame produces that a worker count must not change, as raw bytes.
+		auto trace = [&](uint32_t workers, bool eager)
+		{
+			Internal::Jobs::SetWorkerCount(workers);
+			Internal::AnimatorAccess::EagerEvaluate = eager;
+			std::vector<uint8_t> bytes;
+			auto put = [&bytes](const void* data, size_t size)
+			{
+				const uint8_t* first = static_cast<const uint8_t*>(data);
+				bytes.insert(bytes.end(), first, first + size);
+			};
+
+			Scene scene("Parallel evaluate");
+			std::vector<Entity> foxes;
+			for (uint32_t i = 0; i < k_Foxes; ++i)
+			{
+				Entity fox = scene.CreateEntity(std::format("Fox{}", i));
+				fox.AddComponent<Transform3DComponent>(Transform3DComponent({ static_cast<float>(i % 8) * 3.0f, 0.0f, static_cast<float>(i / 8) * 3.0f }, glm::vec3(m_FoxScale)));
+				fox.AddComponent<SkinnedMeshRendererComponent>(SkinnedMeshRendererComponent(m_Fox));
+				AnimatorComponent settings("Walk");
+				settings.Speed = 0.75f + 0.05f * static_cast<float>(i % 7);
+				settings.Enabled = i != 13 && i != 21;
+				if (i % 8 == 4)
+					settings.RootMotion = RootMotionMode::XZ;
+				if (i % 8 == 7)
+					settings.CullingMode = AnimatorCullingMode::ReduceWhenCulled;
+				fox.AddComponent<AnimatorComponent>(settings);
+				foxes.push_back(fox);
+			}
+			foxes[12].SetParent(foxes[11], false);
+
+			// A controller child on a joint of a non-uniformly scaled, animated parent: its root motion
+			// reads the parent's pose through WorldScale. Both creation orders, since which of the pair
+			// pass A reaches first is the view's business.
+			std::vector<Entity> socketed;
+			for (uint32_t pair = 0; pair < 2; ++pair)
+			{
+				Entity parent = scene.CreateEntity(std::format("SocketParent{}", pair));
+				Entity child = scene.CreateEntity(std::format("SocketChild{}", pair));
+				auto setUpParent = [&]
+				{
+					parent.AddComponent<Transform3DComponent>(Transform3DComponent({ 40.0f + 6.0f * static_cast<float>(pair), 0.0f, 0.0f }, glm::vec3(1.6f, 0.7f, 1.1f) * m_FoxScale));
+					parent.AddComponent<SkinnedMeshRendererComponent>(SkinnedMeshRendererComponent(m_Fox));
+					parent.AddComponent<AnimatorComponent>(AnimatorComponent("Run"));
+				};
+				auto setUpChild = [&]
+				{
+					child.AddComponent<Transform3DComponent>(Transform3DComponent({ 0.0f, 0.0f, 0.0f }, glm::vec3(m_FoxScale)));
+					child.AddComponent<SkinnedMeshRendererComponent>(SkinnedMeshRendererComponent(m_Fox));
+					AnimatorComponent childSettings("Walk");
+					childSettings.RootMotion = RootMotionMode::XZ;
+					child.AddComponent<AnimatorComponent>(childSettings);
+					child.AddComponent<CharacterController3DComponent>();
+				};
+				if (pair == 0)
+				{
+					setUpParent();
+					setUpChild();
+				}
+				else
+				{
+					setUpChild();
+					setUpParent();
+				}
+				child.SetParent(parent, k_HatJoint, false);
+
+				socketed.push_back(parent);
+				socketed.push_back(child);
+			}
+			scene.OnStart();
+
+			for (Entity entity : socketed)
+			{
+				if (Animator* animator = scene.GetAnimator(entity); animator && entity.HasComponent<CharacterController3DComponent>())
+					animator->Play(ahead.get());
+			}
+
+			for (uint32_t i = 0; i < k_Foxes; ++i)
+			{
+				Animator* animator = scene.GetAnimator(foxes[i]);
+				if (!animator)
+					continue;
+				switch (i % 8)
+				{
+				case 1:
+					animator->Play(AnimationState::Blend1D(k_SpeedParameter, { { 0.0f, survey }, { 1.5f, walk }, { 4.0f, run } }));
+					break;
+				case 2:
+					animator->SetLayer(1, AnimationLayer().SetMask(k_UpperBody).SetWeight(0.7f));
+					animator->Play(survey, 0.0f, 1);
+					break;
+				case 4:
+					animator->Play(ahead.get());
+					break;
+				case 5:
+					animator->Play(libraryWalk);
+					break;
+				case 6:
+					animator->SetLayer(1, AnimationLayer());
+					animator->Play(run, 0.0f, 1);
+					break;
+				default:
+					break;
+				}
+			}
+
+			for (uint32_t frame = 0; frame < k_Frames; ++frame)
+			{
+				for (uint32_t i = 0; i < k_Foxes; ++i)
+				{
+					Animator* animator = scene.GetAnimator(foxes[i]);
+					if (!animator)
+						continue;
+					if (i % 8 == 1)
+						animator->SetFloat(k_SpeedParameter, 2.0f + 2.0f * std::sin(0.07f * static_cast<float>(frame) + static_cast<float>(i)));
+					if (i % 8 == 3 && frame == 8 + i)
+						animator->PlayOneShot(run, 0.1f, 0.2f);
+				}
+
+				scene.OnUpdate(k_Step);
+
+				std::vector<Entity> recorded = foxes;
+				recorded.insert(recorded.end(), socketed.begin(), socketed.end());
+				for (Entity entity : recorded)
+				{
+					if (const CharacterController3D* controller = scene.GetCharacterController(entity))
+					{
+						const glm::vec3 velocity = controller->GetLinearVelocity();
+						const glm::quat rotation = controller->GetRotation();
+						put(&velocity, sizeof(velocity));
+						put(&rotation, sizeof(rotation));
+					}
+				}
+
+				for (Entity entity : recorded)
+				{
+					const Animator* animator = scene.GetAnimator(entity);
+					if (!animator)
+						continue;
+					const std::span<const glm::mat4> palette = animator->GetSkinningPalette();
+					put(palette.data(), palette.size_bytes());
+					const RootMotionDelta& delta = animator->GetRootMotionDelta();
+					put(&delta.Translation, sizeof(delta.Translation));
+					put(&delta.Rotation, sizeof(delta.Rotation));
+					const Transform3DComponent& transform = entity.GetComponent<Transform3DComponent>();
+					put(&transform.Position, sizeof(transform.Position));
+					put(&transform.Rotation, sizeof(transform.Rotation));
+					for (const AnimationEvent& event : animator->GetEventsThisFrame())
+					{
+						const char* name = event.Name.data();
+						put(&name, sizeof(name));
+						put(&event.Time, sizeof(event.Time));
+						put(&event.Type, sizeof(event.Type));
+						put(&event.Clip, sizeof(event.Clip));
+						put(&event.Layer, sizeof(event.Layer));
+					}
+					const uint32_t separator = 0xFEEDF00Du;
+					put(&separator, sizeof(separator));
+				}
+			}
+			return bytes;
+		};
+
+		const uint32_t before = Internal::Jobs::GetWorkerCount();
+		const uint32_t hardware = std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 1;
+		const std::vector<uint8_t> reference = trace(0, true);
+
+		bool identical = !reference.empty();
+		std::string first;
+		if (trace(0, false) != reference)
+		{
+			identical = false;
+			first = "deferred, 0 workers";
+		}
+		const uint64_t dispatchesBefore = Internal::Jobs::DispatchCount();
+		for (uint32_t repeat = 0; repeat < m_ParallelRepeats; ++repeat)
+		{
+			for (uint32_t workers : { 1u, 3u, hardware })
+			{
+				const bool same = trace(workers, false) == reference;
+				identical = identical && same;
+				if (!same && first.empty())
+					first = std::format("{} workers, run {}", workers, repeat);
+			}
+		}
+		const bool dispatched = hardware == 0 || Internal::Jobs::DispatchCount() > dispatchesBefore;
+		Internal::AnimatorAccess::EagerEvaluate = false;
+		Internal::Jobs::SetWorkerCount(before);
+
+		Check(identical, std::format("{} Foxes (clip, Blend1D, masked and full layers, OneShot, XZ root motion, a retargeted clip, a root-motion child, disabled and ReduceWhenCulled) "
+			"and two socketed controller children of a non-uniformly scaled parent give the same palettes, root-motion deltas, transforms, events and controller velocities "
+			"as evaluating each animator right after its prepare, over {} frames at 0, 1, 3 and {} workers, {} times{}",
+			k_Foxes, k_Frames, hardware, m_ParallelRepeats, first.empty() ? std::string() : std::format(" (first differs: {})", first)));
+		Check(dispatched, "those runs really went through the job pool");
+	}
+
 	void AnimationTest::RunReloadChecks()
 	{
 		const std::filesystem::path path = CopyFox("checks");
@@ -2375,8 +2604,8 @@ namespace Dingo
 
 		const double frames = static_cast<double>(m_TimedFrames);
 		const std::string kind = m_CrowdStatic ? std::string("static") : m_ClipName.empty() ? std::string("skinned") : std::format("skinned, playing {}", m_ClipName);
-		m_TimingResult = std::format("{} foxes, {}: frame {:.2f} ms, Scene::OnUpdate {:.3f} ms, RenderEntities3D {:.3f} ms, EndScene recording {:.3f} ms (mean of {} frames)",
-			m_CrowdCount, kind, m_FrameMs / frames, m_UpdateMs / frames, m_RenderMs / frames, m_EndSceneMs / frames, m_TimedFrames);
+		m_TimingResult = std::format("{} foxes, {}: frame {:.2f} ms, Scene::OnUpdate {:.3f} ms, RenderEntities3D {:.3f} ms, EndScene recording {:.3f} ms (mean of {} frames, {} animation workers)",
+			m_CrowdCount, kind, m_FrameMs / frames, m_UpdateMs / frames, m_RenderMs / frames, m_EndSceneMs / frames, m_TimedFrames, Internal::Jobs::GetWorkerCount());
 		DE_INFO("[Anim] {}", m_TimingResult);
 	}
 
@@ -2740,6 +2969,9 @@ namespace Dingo
 
 	void AnimationTest::Cleanup()
 	{
+		if (m_SavedWorkers)
+			Internal::Jobs::SetWorkerCount(*m_SavedWorkers);
+		m_SavedWorkers.reset();
 		DestroyScene();
 		m_RootClip.reset();
 		DestroyAndDelete(m_FoxMaterial);

@@ -29,6 +29,25 @@ namespace Dingo
 		glm::vec4    Weights; ///< Each joint's weight, in the order of Joints; they sum to 1.
 	};
 
+	/// Which primitive factory made a Mesh.
+	enum class MeshPrimitiveKind : uint8_t
+	{
+		None,   ///< Not a primitive: built from vertices, imported, or cleared.
+		Box,    ///< Made by Mesh::CreateBox.
+		Sphere, ///< Made by Mesh::CreateSphere.
+	};
+
+	/// The parameters a primitive Mesh was created with, after any clamping.
+	struct MeshPrimitive
+	{
+		MeshPrimitiveKind Type = MeshPrimitiveKind::None; ///< Which factory, or None.
+		float A = 0.0f; ///< Box width, or sphere radius.
+		float B = 0.0f; ///< Box height; unused for a sphere.
+		float C = 0.0f; ///< Box depth; unused for a sphere.
+		uint32_t Rings = 0; ///< Sphere rings after the clamp to at least 2; 0 for a box.
+		uint32_t Segments = 0; ///< Sphere segments after the clamp to at least 3; 0 for a box.
+	};
+
 	/// Triangle-list geometry on the CPU, with a never-reused id. Its GPU copies are made by
 	/// Renderer3D when a draw first needs them and freed with the mesh.
 	class Mesh
@@ -53,6 +72,10 @@ namespace Dingo
 		/// to 1 at the +Y pole, so a loaded texture wraps it upright and unmirrored seen from
 		/// outside, with its left and right edges meeting at +X. The caller owns it.
 		[[nodiscard]] static Mesh* CreateSphere(float radius = 0.5f, uint32_t rings = 16, uint32_t segments = 16);
+		/// The fewest rings CreateSphere builds; a smaller request is raised to this.
+		static constexpr uint32_t k_MinSphereRings = 2;
+		/// The fewest segments CreateSphere builds; a smaller request is raised to this.
+		static constexpr uint32_t k_MinSphereSegments = 3;
 
 	public:
 		/// An empty mesh; use a Create function for real geometry.
@@ -73,6 +96,9 @@ namespace Dingo
 		uint32_t GetVertexCount() const { return static_cast<uint32_t>(m_Vertices.size()); }
 		/// The number of indices; a third of it is the triangle count.
 		uint32_t GetIndexCount() const { return static_cast<uint32_t>(m_Indices.size()); }
+		/// How CreateBox or CreateSphere made this mesh (Type None for any other mesh), so a scene file
+		/// can write it as a primitive instead of vertices.
+		const MeshPrimitive& GetPrimitive() const { return m_Primitive; }
 		/// The model-space box around GetVertices(); min above max for a mesh without vertices.
 		const glm::vec3& GetBoundsMin() const { return m_BoundsMin; }
 		/// The upper corner of the box GetBoundsMin() starts.
@@ -109,6 +135,7 @@ namespace Dingo
 		std::vector<uint32_t> m_Indices;
 		std::vector<SkinnedMeshVertex> m_SkinVertices;
 		uint32_t m_SkinJointCount = 0;
+		MeshPrimitive m_Primitive;
 		glm::vec3 m_BoundsMin{ 1.0f };
 		glm::vec3 m_BoundsMax{ -1.0f };
 		std::uint64_t m_Id = AllocateId();

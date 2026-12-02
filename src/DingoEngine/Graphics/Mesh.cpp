@@ -61,6 +61,7 @@ namespace Dingo
 		m_Indices = std::move(source.m_Indices);
 		m_SkinVertices = std::move(source.m_SkinVertices);
 		m_SkinJointCount = source.m_SkinJointCount;
+		m_Primitive = source.m_Primitive;
 		ComputeBounds();
 		m_Id = AllocateId();
 		s_Reinitializations.fetch_add(1, std::memory_order_relaxed);
@@ -169,13 +170,15 @@ namespace Dingo
 			indices.push_back(base + 0); indices.push_back(base + 2); indices.push_back(base + 3);
 		}
 
-		return Create(vertices, indices);
+		Mesh* mesh = Create(vertices, indices);
+		mesh->m_Primitive = { MeshPrimitiveKind::Box, width, height, depth, 0, 0 };
+		return mesh;
 	}
 
 	Mesh* Mesh::CreateSphere(float radius, uint32_t rings, uint32_t segments)
 	{
-		rings = std::max(rings, 2u);
-		segments = std::max(segments, 3u);
+		rings = std::max(rings, k_MinSphereRings);
+		segments = std::max(segments, k_MinSphereSegments);
 
 		std::vector<MeshVertex> vertices;
 		std::vector<uint32_t> indices;
@@ -226,7 +229,9 @@ namespace Dingo
 			}
 		}
 
-		return Create(vertices, indices);
+		Mesh* mesh = Create(vertices, indices);
+		mesh->m_Primitive = { MeshPrimitiveKind::Sphere, radius, 0.0f, 0.0f, rings, segments };
+		return mesh;
 	}
 
 }
