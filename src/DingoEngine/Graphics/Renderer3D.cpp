@@ -32,6 +32,8 @@
 
 namespace
 {
+	// The transmittance under which a Raymarch volume's march stops: what it skips stays under 1/255 for light and scene colour up to about 3.9.
+	constexpr float k_RaymarchEarlyOut = 0.001f;
 	constexpr const char* k_LitShaderName = "Renderer3DMeshShader";
 	constexpr const char* k_SkinnedLitShaderName = "Renderer3DSkinnedMeshShader";
 	constexpr const char* k_InstancedLitShaderName = "Renderer3DInstancedMeshShader";
@@ -325,6 +327,7 @@ namespace Dingo
 
 	Renderer3D::Renderer3D(const Renderer3DParams& params)
 		: m_Params(params)
+		, m_RaymarchEarlyOut(k_RaymarchEarlyOut)
 	{
 		m_Params.Capabilities.VolumetricGrid = glm::uvec3(std::clamp(params.Capabilities.VolumetricGrid.x, 8u, 256u), std::clamp(params.Capabilities.VolumetricGrid.y, 8u, 256u), std::clamp(params.Capabilities.VolumetricGrid.z, 8u, 128u));
 	}
