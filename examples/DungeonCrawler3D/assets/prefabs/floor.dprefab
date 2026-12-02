@@ -1,0 +1,61 @@
+{
+  "Entities": [
+    {
+      "Components": {
+        "BoxCollider3D": {
+          "Friction": 0.5,
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Restitution": 0.0
+        },
+        "MeshRenderer": {
+          "Color": [
+            0.15,
+            0.16,
+            0.2,
+            1.0
+          ],
+          "CullDistance": 0.0,
+          "Mesh": "box:1,1,1",
+          "ShadowGroups": 1,
+          "Shadows": "On",
+          "Static": false,
+          "Visible": true
+        },
+        "RigidBody3D": {
+          "CollideWithinGroup": false,
+          "CollisionGroup": 0,
+          "ContinuousCollision": false,
+          "Interpolate": true,
+          "IsSensor": false,
+          "QueryLayers": 1,
+          "Type": "Static"
+        },
+        "Transform3D": {
+          "Position": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "Name": "Floor",
+      "UUID": "15973984635231298856"
+    }
+  ],
+  "Version": 1
+}

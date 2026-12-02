@@ -35,7 +35,7 @@ Dingo::Application* Dingo::CreateApplication(Dingo::ApplicationCommandLineArgs a
 			.VSync = true,
 			.Resizable = false,
 		},
-		.Assets = Dingo::AssetManagerParams().SetPackageKey(Dingo::Generated::GetPackageKey()),
+		.Assets = Dingo::AssetManagerParams().SetPackageKey(Dingo::Generated::GetPackageKey()).SetEnableHotReload(args.Get("hot-reload").has_value()),
 		.EnableImGui = false,
 	};
 
