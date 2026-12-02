@@ -1,4 +1,4 @@
-**Status**: decided — O1–O6 accepted by the owner 2026-12-01; next Phase 1
+**Status**: done — P1–P6 and P9 merged (#371–#376, #378); P7 in PR #377; P8 shelved
 
 # Performance pass: nine CPU and GPU wins
 
