@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/Animator.h"
 #include "DingoEngine/Graphics/AnimationClip.h"
+#include "DingoEngine/Core/Jobs.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -204,14 +205,20 @@ namespace Dingo
 	void Animator::SetSkeleton(const Skeleton* skeleton)
 	{
 		m_Skeleton = skeleton;
-		m_Bindings.clear();
+		InvalidateBindings();
 		ResetToRest();
 	}
 
 	void Animator::SetRootMotionJoint(std::string joint)
 	{
 		m_RootMotionJoint = std::move(joint);
+		InvalidateBindings();
+	}
+
+	void Animator::InvalidateBindings()
+	{
 		m_Bindings.clear();
+		++m_BindingEpoch;
 	}
 
 	void Animator::ResetToRest()
@@ -259,7 +266,7 @@ namespace Dingo
 
 		// Retargeting offsets come from the rest pose, so every binding is made again.
 		m_SkeletonRevision = m_Skeleton->GetRevision();
-		m_Bindings.clear();
+		InvalidateBindings();
 		for (uint32_t i = 0; i < m_RestPoses.size(); ++i)
 			m_RestPoses[i] = m_Skeleton->GetJoint(i).RestPose;
 	}
@@ -1023,21 +1030,81 @@ namespace Dingo
 
 	void Animator::Evaluate()
 	{
+		if (PrepareEvaluate())
+			EvaluatePrepared();
+	}
+
+	bool Animator::LayerSampled(const Layer& layer, size_t index) const
+	{
+		if (index == 0)
+			return true;
+
+		const float weight = std::clamp(layer.Settings.GetWeight(), 0.0f, 1.0f);
+		return weight > 0.0f && !layer.States.empty() && !(layer.States.size() == 1 && !layer.States[0].Frozen && IsTransparent(layer.States[0].State));
+	}
+
+	bool Animator::PrepareEvaluate()
+	{
 		if (!m_Skeleton)
-			return;
+			return false;
 
 		SyncSkeleton();
+		for (size_t i = 0; i < m_Layers.size(); ++i)
+		{
+			Layer& layer = m_Layers[i];
+			if (!LayerSampled(layer, i))
+				continue;
+			for (PlayingState& state : layer.States)
+				PrepareState(state);
+		}
+		return true;
+	}
+
+	void Animator::PrepareState(PlayingState& state)
+	{
+		if (state.Frozen)
+			return;
+
+		// A model reload can change a playing clip's channels. Cursors are only search hints.
+		const size_t cursorCount = CursorCount(state.State);
+		if (state.Cursors.size() != cursorCount)
+			state.Cursors.assign(cursorCount, 0);
+
+		std::vector<BindingSlot>& slots = state.Bindings.Slots;
+		if (!state.State.IsBlend())
+		{
+			if (slots.size() != 1)
+				slots.assign(1, {});
+			if (const AnimationClip* clip = state.State.GetClip())
+				BindCached(*clip, slots[0]);
+			return;
+		}
+
+		const std::vector<BlendPoint>& points = state.State.GetPoints();
+		if (slots.size() != points.size())
+			slots.assign(points.size(), {});
+		for (size_t i = 0; i < points.size(); ++i)
+		{
+			if (points[i].Clip)
+				BindCached(*points[i].Clip, slots[i]);
+		}
+	}
+
+	void Animator::EvaluatePrepared()
+	{
+		DE_CORE_ASSERT(m_Skeleton && m_Skeleton->GetRevision() == m_SkeletonRevision, "Animator::EvaluatePrepared needs PrepareEvaluate first");
+
 		EvaluateLayer(m_Layers.front(), m_RestPoses, m_LocalPoses);
 		m_UpperLayersApplied = false;
 
 		for (size_t i = 1; i < m_Layers.size(); ++i)
 		{
 			Layer& layer = m_Layers[i];
-			const float weight = std::clamp(layer.Settings.GetWeight(), 0.0f, 1.0f);
 			layer.AppliedWeight = 0.0f;
 			layer.PoseStale = true;
-			if (!(weight > 0.0f) || layer.States.empty() || (layer.States.size() == 1 && !layer.States[0].Frozen && IsTransparent(layer.States[0].State)))
+			if (!LayerSampled(layer, i))
 				continue;
+			const float weight = std::clamp(layer.Settings.GetWeight(), 0.0f, 1.0f);
 
 			if (!m_UpperLayersApplied)
 			{
@@ -1082,18 +1149,16 @@ namespace Dingo
 		// Joints the clip leaves alone keep the pose from below.
 		std::copy(underneath.begin(), underneath.end(), out.begin());
 
-		// A model reload can change a playing clip's channels. Cursors are only search hints.
-		const size_t cursorCount = CursorCount(state.State);
-		if (state.Cursors.size() != cursorCount)
-			state.Cursors.assign(cursorCount, 0);
+		PrepareState(state);
 
 		// Joints outside an upper layer's mask never show, so their channels aren't sampled.
 		const float* mask = &layer != &m_Layers.front() && layer.Mask.size() == out.size() ? layer.Mask.data() : nullptr;
+		const std::vector<BindingSlot>& slots = state.Bindings.Slots;
 
 		if (!state.State.IsBlend())
 		{
 			if (const AnimationClip* clip = state.State.GetClip())
-				SampleClip(*clip, state.Time, state.Cursors.data(), out, mask);
+				SampleClip(*clip, *slots[0].Binding, state.Time, state.Cursors.data(), out, mask);
 			return;
 		}
 
@@ -1106,20 +1171,19 @@ namespace Dingo
 
 		const BlendPoint& lower = points[spot.Lower];
 		if (lower.Clip)
-			SampleClip(*lower.Clip, state.Time * lower.Clip->GetDuration(), cursors, out, mask);
+			SampleClip(*lower.Clip, *slots[spot.Lower].Binding, state.Time * lower.Clip->GetDuration(), cursors, out, mask);
 		if (!(spot.T > 0.0f))
 			return;
 
 		const BlendPoint& upper = points[spot.Lower + 1];
 		std::copy(underneath.begin(), underneath.end(), m_BlendScratch.begin());
 		if (upper.Clip)
-			SampleClip(*upper.Clip, state.Time * upper.Clip->GetDuration(), cursors + (lower.Clip ? lower.Clip->GetChannels().size() * 3 : 0), m_BlendScratch, mask);
+			SampleClip(*upper.Clip, *slots[spot.Lower + 1].Binding, state.Time * upper.Clip->GetDuration(), cursors + (lower.Clip ? lower.Clip->GetChannels().size() * 3 : 0), m_BlendScratch, mask);
 		BlendPoses(out, m_BlendScratch, spot.T);
 	}
 
-	void Animator::SampleClip(const AnimationClip& clip, float time, uint32_t* cursors, std::span<JointPose> out, const float* mask)
+	void Animator::SampleClip(const AnimationClip& clip, const ClipBinding& clipBinding, float time, uint32_t* cursors, std::span<JointPose> out, const float* mask)
 	{
-		const ClipBinding& clipBinding = Bind(clip);
 		const std::vector<AnimationChannel>& channels = clip.GetChannels();
 		for (size_t c = 0; c < channels.size(); ++c)
 		{
@@ -1147,12 +1211,24 @@ namespace Dingo
 		}
 	}
 
+	const Animator::ClipBinding& Animator::BindCached(const AnimationClip& clip, BindingSlot& slot)
+	{
+		if (slot.Binding && slot.ClipId == clip.GetId() && slot.Epoch == m_BindingEpoch)
+			return *slot.Binding;
+
+		const ClipBinding& binding = Bind(clip);
+		slot = { clip.GetId(), m_BindingEpoch, &binding };
+		return binding;
+	}
+
 	const Animator::ClipBinding& Animator::Bind(const AnimationClip& clip)
 	{
 		auto [it, inserted] = m_Bindings.try_emplace(clip.GetId());
 		ClipBinding& binding = it->second;
 		if (!inserted)
 			return binding;
+
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "Animator: a clip was bound inside the parallel pass; PrepareEvaluate binds first");
 
 		const std::vector<AnimationChannel>& channels = clip.GetChannels();
 		const std::vector<Joint>& joints = m_Skeleton->GetJoints();

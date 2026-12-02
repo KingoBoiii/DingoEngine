@@ -1,5 +1,6 @@
 #include "depch.h"
 #include "DingoEngine/Core/FileReaders.h"
+#include "DingoEngine/Core/Jobs.h"
 #include "DingoEngine/Graphics/Model.h"
 #include "DingoEngine/Graphics/EventsFile.h"
 #include "DingoEngine/Graphics/RagdollRecipeFile.h"
@@ -1250,6 +1251,7 @@ namespace Dingo
 
 	bool Model::Reload()
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "Model::Reload while animators are being evaluated in parallel");
 		if (m_FilePath.empty())
 		{
 			DE_CORE_WARN("Model::Reload: the model wasn't loaded from a file");

@@ -17,6 +17,11 @@
 namespace Dingo
 {
 
+	namespace Internal
+	{
+		struct AnimatorAccess;
+	}
+
 	/// One crossing of a clip event's mark, as Animator::GetEventsThisFrame reports it.
 	struct AnimationEvent
 	{
@@ -312,6 +317,8 @@ namespace Dingo
 		void BlendGlobalTransforms(std::span<const glm::mat4> globals, std::span<const float> weights);
 
 	private:
+		friend struct Internal::AnimatorAccess;
+
 		struct ChannelBinding
 		{
 			int32_t   Joint = Skeleton::k_InvalidJoint;
@@ -343,7 +350,28 @@ namespace Dingo
 			glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
 		};
 
-		// Its bindings are looked up by clip id rather than pointed at, so copying an Animator is safe.
+		// Where a state last found a clip's binding in m_Bindings, good while ClipId and Epoch match.
+		struct BindingSlot
+		{
+			uint64_t           ClipId = 0;
+			uint64_t           Epoch = 0;
+			const ClipBinding* Binding = nullptr;
+		};
+
+		// Its pointers belong to one Animator's m_Bindings, so a copy or a move starts empty.
+		struct BindingCache
+		{
+			BindingCache() = default;
+			BindingCache(const BindingCache&) {}
+			BindingCache(BindingCache&&) noexcept {}
+			BindingCache& operator=(const BindingCache&) { Slots.clear(); return *this; }
+			BindingCache& operator=(BindingCache&&) noexcept { Slots.clear(); return *this; }
+
+			// One per clip of the state, in the order Cursors counts them.
+			std::vector<BindingSlot> Slots;
+		};
+
+		// Its bindings are cached by clip id and epoch, never owned, so copying an Animator is safe.
 		struct PlayingState
 		{
 			AnimationState State;
@@ -357,6 +385,7 @@ namespace Dingo
 			bool           Frozen = false;
 			// Three key cursors (translation, rotation, scale) per channel of each clip in turn.
 			std::vector<uint32_t> Cursors;
+			BindingCache   Bindings;
 			// For events: which state this is, where its time stood before the last Update, whether
 			// that Update was its first or followed a seek (its time then counts as crossed),
 			// whether it wrapped its loop, and whether it has led the layer's events yet.
@@ -434,7 +463,16 @@ namespace Dingo
 		void   EvaluateLayer(Layer& layer, std::span<const JointPose> underneath, std::span<JointPose> out);
 		void   Sample(const Layer& layer, PlayingState& state, std::span<const JointPose> underneath, std::span<JointPose> out);
 		// A mask (per joint, 0 outside) skips the channels of joints outside it.
-		void   SampleClip(const AnimationClip& clip, float time, uint32_t* cursors, std::span<JointPose> out, const float* mask = nullptr);
+		void   SampleClip(const AnimationClip& clip, const ClipBinding& binding, float time, uint32_t* cursors, std::span<JointPose> out, const float* mask = nullptr);
+		// Whether Evaluate samples this layer (index 0 always is) rather than skipping it.
+		bool   LayerSampled(const Layer& layer, size_t index) const;
+		// Everything Evaluate does that isn't per-animator arithmetic: syncs the skeleton and readies
+		// every state of a sampled layer (cursors, binding slots, bindings), so EvaluatePrepared
+		// touches only this animator's own buffers. False without a skeleton.
+		bool   PrepareEvaluate();
+		void   PrepareState(PlayingState& state);
+		// Evaluate's pose work, after PrepareEvaluate.
+		void   EvaluatePrepared();
 		void   ResetToRest();
 		// Takes up a model reload's new rest pose for the same joints.
 		void   SyncSkeleton();
@@ -447,6 +485,8 @@ namespace Dingo
 		PlayingState* Dominant(Layer& layer) const;
 
 		const ClipBinding& Bind(const AnimationClip& clip);
+		const ClipBinding& BindCached(const AnimationClip& clip, BindingSlot& slot);
+		void   InvalidateBindings();
 		void   BindRootMotion(const AnimationClip& clip, ClipBinding& binding) const;
 		JointPose RootLocalAt(const AnimationClip& clip, const ClipBinding& binding, float time) const;
 		static void RootModelPose(const ClipBinding& binding, const JointPose& local, glm::vec3& position, glm::quat& rotation);
@@ -480,6 +520,8 @@ namespace Dingo
 		std::vector<Layer> m_Layers;
 		std::unordered_map<std::string, float, NameHash, std::equal_to<>> m_Parameters;
 		std::unordered_map<uint64_t, ClipBinding> m_Bindings; // by AnimationClip::GetId()
+		// Raised whenever m_Bindings is cleared, which is what ends every BindingSlot pointing into it.
+		uint64_t m_BindingEpoch = 1;
 
 		std::vector<JointPose> m_RestPoses;
 		std::vector<JointPose> m_LocalPoses;

@@ -1,5 +1,6 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/AnimationClip.h"
+#include "DingoEngine/Core/Jobs.h"
 
 #include <algorithm>
 #include <atomic>
@@ -174,12 +175,14 @@ namespace Dingo
 
 	void AnimationClip::AddEvent(float time, std::string name, std::string payload)
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "AnimationClip::AddEvent while animators are being evaluated in parallel");
 		AppendEvent(time, time, false, std::move(name), std::move(payload));
 		RebuildEventMarks();
 	}
 
 	void AnimationClip::AddEventRange(float begin, float end, std::string name, std::string payload)
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "AnimationClip::AddEventRange while animators are being evaluated in parallel");
 		AppendEvent(begin, end, true, std::move(name), std::move(payload));
 		RebuildEventMarks();
 	}
@@ -193,6 +196,7 @@ namespace Dingo
 
 	void AnimationClip::ClearEvents()
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "AnimationClip::ClearEvents while animators are being evaluated in parallel");
 		m_Events.clear();
 		m_EventMarks.clear();
 		m_EventRevision = AllocateId();
@@ -200,6 +204,7 @@ namespace Dingo
 
 	void AnimationClip::Reinitialize(AnimationClip& source, const Skeleton* sourceSkeleton)
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "AnimationClip::Reinitialize while animators are being evaluated in parallel");
 		m_Id = AllocateId();
 		m_Duration = source.m_Duration;
 		m_Channels = std::move(source.m_Channels);
@@ -211,6 +216,7 @@ namespace Dingo
 
 	void AnimationClip::Clear()
 	{
+		DE_CORE_ASSERT(!Internal::Jobs::InParallelRegion(), "AnimationClip::Clear while animators are being evaluated in parallel");
 		m_Id = AllocateId();
 		m_Duration = 0.0f;
 		m_Channels.clear();

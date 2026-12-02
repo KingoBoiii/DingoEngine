@@ -1,7 +1,10 @@
 #include "depch.h"
 #include "DingoEngine/Scene/Systems/AnimationSystem.h"
 
+#include "DingoEngine/Core/Jobs.h"
+#include "DingoEngine/Core/Profiler.h"
 #include "DingoEngine/Graphics/Animator.h"
+#include "DingoEngine/Graphics/AnimatorAccess.h"
 #include "DingoEngine/Graphics/Model.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/SkinnedVisibility.h"
@@ -28,6 +31,9 @@ namespace Dingo
 
 			namespace
 			{
+
+				// Fewer animators than this evaluate on the calling thread: handing out jobs costs more.
+				constexpr uint32_t k_SerialBelow = 80;
 
 				// A script left on the entity hears its open ranges end, in the next animate pass.
 				void DropRuntime(EventScratch& scratch, entt::registry& registry, entt::entity handle)
@@ -229,76 +235,108 @@ namespace Dingo
 				scratch.ParticleEvents.swap(scratch.ParticleWaiting);
 				scratch.ParticleWaiting.clear();
 
-				auto view = registry.view<AnimatorComponent, SkinnedMeshRendererComponent>();
-				for (entt::entity handle : view)
+				std::vector<Animator*>& pending = scratch.PendingEvaluate;
+				pending.clear();
+				// Pass B: the pose work of every animator pass A prepared, across the job pool. Returning is
+				// the join, so anything after it reads finished palettes.
+				const auto evaluatePending = [&pending]
 				{
-					const Model* model = view.get<SkinnedMeshRendererComponent>(handle).Model;
-					if (!model || !model->GetSkeleton())
-						continue;
-
-					Animator& animator = EnsureAnimator(registry, handle, *model);
-					const AnimatorComponent& settings = view.get<AnimatorComponent>(handle);
-					AnimatorRuntime& runtime = registry.get<AnimatorRuntime>(handle);
-					if (!settings.Enabled || HierarchySystem::IsInactive(registry, handle))
+					if (pending.empty())
+						return;
+					DE_PROFILE_SCOPE("AnimationSystem::Evaluate");
+					Jobs::ParallelFor(static_cast<uint32_t>(pending.size()), k_SerialBelow, [&pending](uint32_t begin, uint32_t end)
 					{
-						runtime.Culled = false;
-						runtime.CulledUpdates = 0;
-						animator.ClearEventsThisFrame();
-						animator.ClearRootMotionDelta();
-						StopDrivenController(registry, physics, handle);
-						continue;
-					}
+						for (uint32_t i = begin; i < end; ++i)
+							AnimatorAccess::EvaluatePrepared(*pending[i]);
+					});
+					pending.clear();
+				};
 
-					bool evaluate = true;
-					if (settings.CullingMode != AnimatorCullingMode::AlwaysAnimate && !drawn.empty())
+				{
+					DE_PROFILE_SCOPE("AnimationSystem::PassA");
+					auto view = registry.view<AnimatorComponent, SkinnedMeshRendererComponent>();
+					for (entt::entity handle : view)
 					{
-						const glm::mat4* palette = animator.GetSkinningPalette().data();
-						runtime.Culled = std::none_of(drawn.begin(), drawn.end(), [frame, palette](const std::shared_ptr<const SkinnedVisibility>& view)
+						const Model* model = view.get<SkinnedMeshRendererComponent>(handle).Model;
+						if (!model || !model->GetSkeleton())
+							continue;
+
+						Animator& animator = EnsureAnimator(registry, handle, *model);
+						const AnimatorComponent& settings = view.get<AnimatorComponent>(handle);
+						AnimatorRuntime& runtime = registry.get<AnimatorRuntime>(handle);
+						if (!settings.Enabled || HierarchySystem::IsInactive(registry, handle))
 						{
-							return view->WasDrawn(frame, palette);
-						});
-						// Offset by entity, so a culled crowd spreads its poses over the four updates.
-						if (runtime.Culled)
-							evaluate = settings.CullingMode == AnimatorCullingMode::ReduceWhenCulled &&
-								(runtime.CulledUpdates++ + static_cast<uint32_t>(entt::to_entity(handle))) % 4 == 0;
-						else
+							runtime.Culled = false;
 							runtime.CulledUpdates = 0;
-					}
-					else
-					{
-						runtime.Culled = false;
-						runtime.CulledUpdates = 0;
-					}
-
-					animator.Update(deltaTime * settings.Speed, evaluate);
-					const RagdollRuntime* ragdoll = registry.try_get<RagdollRuntime>(handle);
-					const bool ragdollMovesEntity = ragdoll && ragdoll->FollowsRoot;
-					if (settings.RootMotion != RootMotionMode::Off && settings.ApplyRootMotion && !ragdollMovesEntity)
-					{
-						if (ApplyRootMotion(registry, physics, handle, settings.RootMotion, animator.GetRootMotionDelta(), deltaTime))
-							runtime.DroveController = true;
-						else
+							animator.ClearEventsThisFrame();
+							animator.ClearRootMotionDelta();
 							StopDrivenController(registry, physics, handle);
-					}
-					else
-					{
-						StopDrivenController(registry, physics, handle);
-					}
-					RecordEvents(scratch, handle, animator.GetEventsThisFrame());
-					if (registry.all_of<ParticleEventComponent>(handle))
-					{
-						for (const AnimationEvent& event : animator.GetEventsThisFrame())
-							scratch.ParticleEvents.emplace_back(handle, event);
-					}
-					if (animator.GetEventsThisFrame().empty() || !scripts.Find(handle))
-						continue;
+							continue;
+						}
 
-					// A script spawned this frame starts before its first OnUpdate, next frame; its
-					// animator's first events wait for it there.
-					std::vector<std::pair<entt::entity, AnimationEvent>>& queue = scripts.IsStarted(handle) ? scratch.Deliveries : scratch.Waiting;
-					for (const AnimationEvent& event : animator.GetEventsThisFrame())
-						queue.emplace_back(handle, event);
+						bool evaluate = true;
+						if (settings.CullingMode != AnimatorCullingMode::AlwaysAnimate && !drawn.empty())
+						{
+							const glm::mat4* palette = animator.GetSkinningPalette().data();
+							runtime.Culled = std::none_of(drawn.begin(), drawn.end(), [frame, palette](const std::shared_ptr<const SkinnedVisibility>& view)
+							{
+								return view->WasDrawn(frame, palette);
+							});
+							// Offset by entity, so a culled crowd spreads its poses over the four updates.
+							if (runtime.Culled)
+								evaluate = settings.CullingMode == AnimatorCullingMode::ReduceWhenCulled &&
+									(runtime.CulledUpdates++ + static_cast<uint32_t>(entt::to_entity(handle))) % 4 == 0;
+							else
+								runtime.CulledUpdates = 0;
+						}
+						else
+						{
+							runtime.Culled = false;
+							runtime.CulledUpdates = 0;
+						}
+
+						animator.Update(deltaTime * settings.Speed, false);
+						if (evaluate && AnimatorAccess::PrepareEvaluate(animator))
+						{
+							if (AnimatorAccess::EagerEvaluate)
+								AnimatorAccess::EvaluatePrepared(animator);
+							else
+								pending.push_back(&animator);
+						}
+						const RagdollRuntime* ragdoll = registry.try_get<RagdollRuntime>(handle);
+						const bool ragdollMovesEntity = ragdoll && ragdoll->FollowsRoot;
+						if (settings.RootMotion != RootMotionMode::Off && settings.ApplyRootMotion && !ragdollMovesEntity)
+						{
+							// Root motion on a child reads its parent's pose, as the serial order left it.
+							if (HierarchySystem::GetParent(registry, handle) != entt::null)
+								evaluatePending();
+							if (ApplyRootMotion(registry, physics, handle, settings.RootMotion, animator.GetRootMotionDelta(), deltaTime))
+								runtime.DroveController = true;
+							else
+								StopDrivenController(registry, physics, handle);
+						}
+						else
+						{
+							StopDrivenController(registry, physics, handle);
+						}
+						RecordEvents(scratch, handle, animator.GetEventsThisFrame());
+						if (registry.all_of<ParticleEventComponent>(handle))
+						{
+							for (const AnimationEvent& event : animator.GetEventsThisFrame())
+								scratch.ParticleEvents.emplace_back(handle, event);
+						}
+						if (animator.GetEventsThisFrame().empty() || !scripts.Find(handle))
+							continue;
+
+						// A script spawned this frame starts before its first OnUpdate, next frame; its
+						// animator's first events wait for it there.
+						std::vector<std::pair<entt::entity, AnimationEvent>>& queue = scripts.IsStarted(handle) ? scratch.Deliveries : scratch.Waiting;
+						for (const AnimationEvent& event : animator.GetEventsThisFrame())
+							queue.emplace_back(handle, event);
+					}
 				}
+
+				evaluatePending();
 
 				// A handler may replace a script with one that hasn't started; its events wait for it.
 				for (const std::pair<entt::entity, AnimationEvent>& delivery : scratch.Deliveries)

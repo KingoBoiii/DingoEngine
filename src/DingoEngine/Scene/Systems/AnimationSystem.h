@@ -58,6 +58,9 @@ namespace Dingo
 				std::vector<std::pair<entt::entity, AnimationEvent>> ParticleEvents;
 				std::vector<std::pair<entt::entity, AnimationEvent>> ParticleWaiting;
 
+				// The animators prepared for pass B, in the order pass A reached them.
+				std::vector<Animator*> PendingEvaluate;
+
 				// The renderers alive this pass, of those that drew the scene.
 				std::vector<std::shared_ptr<const SkinnedVisibility>> Views;
 
@@ -75,7 +78,9 @@ namespace Dingo
 			// enabled ones by deltaTime x Speed, moving each entity whose component applies root motion
 			// by its animator's (through physics for a controller or kinematic body, so before the
 			// step). Then hands each entity's events to its script, once every animator has moved; the
-			// caller defers destroys around it. views are the renderers that drew the scene: an
+			// caller defers destroys around it. Pass A (state, events, root motion) runs entity by entity
+			// on the calling thread; pass B then poses the animators it prepared across Internal::Jobs,
+			// with the same result for any worker count. views are the renderers that drew the scene: an
 			// animator whose palette none of them drew last frame is culled (AnimatorComponent::CullingMode),
 			// and with none alive every animator counts as seen.
 			void Update(entt::registry& registry, ScriptSystem& scripts, PhysicsSync& physics, EventScratch& scratch, float deltaTime,

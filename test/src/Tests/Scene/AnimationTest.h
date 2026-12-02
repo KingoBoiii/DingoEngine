@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,7 +28,9 @@ namespace Dingo
 	// S seconds), --anim-speed=X (blend: the Speed parameter, Survey at 0, Walk at 1.5, Run at 4),
 	// --anim-phase=F (blend: freeze at that fraction of the cycle), --anim-count=N (crowd size,
 	// default 64), --anim-static (draw the crowd through MeshRendererComponent instead). Time the
-	// crowd with the test app's --no-vsync.
+	// crowd with the test app's --no-vsync. --anim-jobs=N sets the engine's animation worker threads (0 is
+	// serial; default hardware threads minus one), to time a crowd serial against parallel.
+	// --anim-parallel-repeats=N repeats the check that serial and parallel evaluation agree (default 2).
 	//
 	// --anim=clip --anim-reload plays a managed copy of the Fox with hot-reload on, and edits it on
 	// disk: after 1 s Walk and Run trade names, then Fox.events gains a mark. Each reload is a check.
@@ -61,6 +64,7 @@ namespace Dingo
 		void RecordEvent(Entity fox, const AnimationEvent& event);
 		void RunRootMotionChecks();
 		void RunSceneChecks();
+		void RunParallelEvaluateChecks();
 		void RunReloadChecks();
 		void UpdateLiveReload();
 		void RunDrawChecks(const Renderer3D::Statistics& stats);
@@ -120,6 +124,8 @@ namespace Dingo
 
 		Mode        m_Mode = Mode::Bind;
 		uint32_t    m_CrowdCount = 64;
+		uint32_t    m_ParallelRepeats = 2;
+		std::optional<uint32_t> m_SavedWorkers;
 		bool        m_CrowdStatic = false;
 		std::string m_ClipName;
 		float       m_FreezeTime = -1.0f;
