@@ -24,6 +24,24 @@ layout(std140, binding = 0) uniform ShadowViews
 	ShadowView Views[MAX_SHADOW_VIEWS];
 };
 
+#ifdef DE_SHADOW_CLEAR
+
+// Instance i is a quad over view i's tile, writing the clear depth under an always-pass test: the
+// atlas is cleared one dirty tile at a time, so the tiles the cache keeps stay as they are.
+out gl_PerVertex
+{
+	vec4 gl_Position;
+};
+
+void main()
+{
+	const vec2 corners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+	vec4 tile = Views[gl_InstanceIndex].Tile;
+	gl_Position = vec4(corners[gl_VertexIndex] * tile.zw + tile.xy, 1.0, 1.0);
+}
+
+#else
+
 layout(std140, binding = 1) uniform ShadowCaster
 {
 	uvec4 Groups; // x = the batch's caster groups
@@ -78,3 +96,5 @@ void main()
 	precise vec2 tiled = clip.xy * view.Tile.zw + view.Tile.xy * clip.w;
 	gl_Position = vec4(tiled, clip.z, clip.w);
 }
+
+#endif

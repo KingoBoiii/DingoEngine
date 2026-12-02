@@ -36,6 +36,7 @@ namespace Dingo::Internal
 		std::vector<std::pair<GraphicsBuffer*, uint64_t>> Retired;
 		std::vector<StaticBatchData*> Live;
 		bool RendererAlive = true;
+		uint64_t BatchCount = 0; // batches made, so each takes an Id no other has had
 
 		uint32_t Allocate(uint32_t count);
 		void Release(uint32_t start, uint32_t count);
@@ -76,6 +77,7 @@ namespace Dingo::Internal
 		GraphicsBuffer* IndexBuffer = nullptr;
 		uint32_t RecordStart = 0;
 		uint32_t RecordCount = 0;
+		uint64_t BakeSerial = 0; // StaticBatchData::BakeCount at its last bake, so a rebaked cell never reads as the old one
 		bool Dirty = false;
 	};
 
@@ -90,6 +92,7 @@ namespace Dingo::Internal
 	struct StaticBatchData
 	{
 		std::shared_ptr<StaticBatchShared> Shared;
+		uint64_t Id = 0;
 		float CellSize = 32.0f;
 
 		std::vector<StaticBatchEntry> Entries;

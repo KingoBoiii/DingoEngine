@@ -38,6 +38,10 @@ namespace Dingo
 		/// it out of the haze while it still lights surfaces. A negative value counts as 0 and a
 		/// non-finite one as 1.
 		float VolumetricIntensity = 1.0f;
+		/// How often this light's cascades past the first re-render, 1 to 4 (clamped): 0 takes
+		/// Renderer3DShadowSettings::CascadeUpdateInterval, whose default of 1 renders them every
+		/// frame. See there for the trade-off.
+		uint32_t ShadowCascadeUpdateInterval = 0;
 	};
 
 	/// How a PointLight's brightness falls off with distance; see PointLight::FalloffMode.

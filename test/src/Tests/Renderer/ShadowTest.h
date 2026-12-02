@@ -32,6 +32,17 @@ namespace Dingo
 	// frames it checks shadow probes: 0 behind an occluder (the sun's box, the spot light's box, a point
 	// light's pillar, the ECS scene's ShadowsOnly box through Scene::GetLightVisibility), 1 in the
 	// open and at once for a light without a shadow, and in between at the sun's PCF edge.
+	//
+	// The shadow tile cache is checked against the same scenes drawn with it off, to the pixel: the
+	// first scene after a cache-off one redraws every tile and the same scene again keeps them all;
+	// turning one of twelve budget spot lights redraws one tile and nudging a point light six; and
+	// swapping the box a spot light shadows for a sphere, at the same transform, redraws its tile, as
+	// does the same swap on a static ECS mesh. Then, over twenty-nine frames of the sun scene with a sphere
+	// that moves every frame, CascadeUpdateInterval is checked: at 1 the cascades the sphere reaches are redrawn each frame,
+	// at 4 the first is and the others take turns, the cascade ends are the same, a scene that has
+	// stopped moving redraws nothing and draws the same picture, its shadows still darken the floor, and
+	// moving the camera 40 m redraws every cascade, and a camera that then pans 3 cm a frame redraws at most two
+	// cascades a frame and draws the picture a cache-off frame draws, within a small tolerance.
 	class ShadowTest : public GraphicsTest
 	{
 	public:
@@ -66,6 +77,8 @@ namespace Dingo
 		void LoadFox();
 		void RunChecks();
 		void RunLocalChecks();
+		void RunCacheChecks();
+		void UpdateIntervalChecks();
 		void UpdateProbeChecks();
 		void DrawBudgetSecondFrame();
 		void CheckFadePixels();
@@ -94,6 +107,7 @@ namespace Dingo
 
 		Scene* m_EntityScene = nullptr;
 		Entity m_EntitySun;
+		Entity m_EntityBox;
 
 		// Frames the probe checks still issue probes for before they read the answers.
 		int m_ProbeFramesLeft = 0;
@@ -125,6 +139,25 @@ namespace Dingo
 		glm::ivec2 m_FadeShadowPixel{ 0 };
 		bool m_FadePixelsPending = false;
 		Framebuffer* m_EntityTarget = nullptr;
+
+		struct CacheVariant
+		{
+			int BudgetTurned = -1;
+			bool PointNudged = false;
+			int SpotCaster = 0; // 0: the lit box; 1: a shadows-only box; 2: a shadows-only sphere
+			float SphereShift = 0.0f; // the sun scene's sphere, moved along x
+		};
+		CacheVariant m_Variant;
+		std::vector<Framebuffer*> m_CacheTargets;
+
+		// The cascade interval checks, a step a frame once the probe checks are done; -1 when not running.
+		int m_IntervalStep = -1;
+		std::vector<uint32_t> m_IntervalDrawn;
+		std::vector<std::array<float, 4>> m_IntervalEnds;
+		std::array<Framebuffer*, 5> m_IntervalTargets{}; // the still pair, the others, then the pan's last frame with the cache on and off
+		std::array<std::vector<uint8_t>, 4> m_IntervalPixels;
+		int m_IntervalRead = 0;
+		int m_IntervalPanRead = 0;
 	};
 
 }
