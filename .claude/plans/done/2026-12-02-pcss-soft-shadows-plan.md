@@ -1,4 +1,4 @@
-**Status**: in progress — Phases 1 to 4 built 2026-12-03 (As built below), PR #380 (Phases 1 to 3 GPU-checked 2026-12-03). Phase 4 (second depth layer) built with the owner's far-pass change (32 MB); next: commit on the owner's word, push, the GPU check of Phase 4, merge
+**Status**: Done. Phases 1–4 merged in PR #380 (`0bae6203`, 2026-12-03); GPU-checked by the owner. O1–O7 as recommended; follow-ups #382 and #383.
 
 # PCSS soft shadows: contact-hardening penumbrae for the sun, point and spot lights
 
