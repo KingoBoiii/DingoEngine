@@ -1,4 +1,4 @@
-**Status**: Phase 1 built on `feat/output-dither` (2026-12-03), awaiting PR and owner GPU look. O1–O10 taken as written (owner: "Execute plan").
+**Status**: Done. Phase 1 merged in PR #381 (`046887f4`, 2026-12-03); GPU-verified on Vulkan, DX11 and DX12; L5 kept as built. O1–O10 taken as written (owner: "Execute plan").
 
 # Output dither: break up banding in the 8-bit image
 
