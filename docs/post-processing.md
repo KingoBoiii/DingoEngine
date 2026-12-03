@@ -61,6 +61,29 @@ The engine stays *display-referred*: textures, light colours and the lit shader 
 did, and the curve only decides what happens to light that goes past 1. So a game can switch the
 chain on without re-tuning, and then raise its lights or emissive strengths past what used to clip.
 
+## Dither
+
+`PostProcessSettings::Dither` adds a little noise to the finished image so smooth gradients (a sky, fog,
+a soft light falloff) don't show 8-bit bands. It is off by default.
+
+```cpp
+post.Settings.Dither.Enabled = true;
+post.Settings.Dither.Strength = 1.0f; // 0..2, in 8-bit steps
+```
+
+| `DitherSettings` | Default | Meaning |
+|---|---|---|
+| `Enabled` | false | |
+| `Strength` | 1.0 | The noise amplitude in steps of the output format: 1 is one 8-bit step (1/255) either way, 2 is two. 0 turns it off. |
+
+The noise is a triangular-distribution pattern per pixel and channel, added last in the tone map, and
+faded out towards pure black and pure white so 0 and 1 stay exact. The step comes from the format the
+chain really writes to: an 8-bit target gets 1/255; a floating-point target gets none (nothing to hide), and
+neither does an sRGB swap chain. With FXAA on, the tone map writes FXAA's 8-bit intermediate instead, so
+it dithers whatever the render target's format. `PostProcessStack::GetStatistics().DitheredScenes` counts the scenes
+that were dithered, and the F4 *Post chain* row shows it. A scene file stores it as
+`"Dither":{"Enabled":true,"Strength":1}` under the post-process `Settings`.
+
 ## Bloom
 
 Light past a threshold glows: the dual-filter bloom of Jimenez's *Next Generation Post Processing in
@@ -166,8 +189,8 @@ volume's transmittance T at the pixel: `(c T + L) × mix(1, ao, T)`.
   sampled by those passes directly. Bloom and ambient occlusion add what they did before. The F4
   Renderer tab's *Post chain* section shows the total and the sample count in use.
 
-The F4 Renderer tab's *Post chain* section shows the scenes that ran it, how many were anti-aliased,
-the target size and memory.
+The F4 Renderer tab's *Post chain* section shows the scenes that ran it, how many were anti-aliased
+and how many dithered, the target size and memory.
 
 ## Checking it
 
@@ -333,3 +356,12 @@ The curves live in an engine include, so a shader of your own can use them:
   sample count is freed when a new count is first used (switching 2x, 4x and 8x doesn't leave all
   three behind). A scene drawn in several viewports at once holds a target for each.
 - The curves other than `Soft` shift every value, so a game re-tuned for them has to stay with them.
+- Dither runs only inside the chain: with `Enabled` false, or with only FXAA or MSAA on, it is ignored.
+  It is skipped on floating-point targets and on an sRGB swap chain, unless FXAA is on (the tone map
+  then writes FXAA's 8-bit intermediate).
+- Dither adds up to 1 step (2 at `Strength` 2) of error by design, so "within 1/255 of no chain"
+  holds only with dither off.
+- The pattern is static: it has no temporal variation, so it doesn't shimmer, and it doesn't average out
+  over frames.
+- Dither runs in the tone map, before FXAA, so FXAA keeps the noise on flat pixels. 2D drawn after `End`
+  isn't dithered, and bands already baked into an 8-bit texture can't be fixed.
