@@ -877,9 +877,20 @@ namespace Dingo
 			}
 		};
 
+		template<> struct Fields<DitherSettings>
+		{
+			static_assert(sizeof(DitherSettings) == 8, "DitherSettings changed: add the new field to its list below");
+
+			template<typename Io, typename C> static void Visit(Io& io, C& c)
+			{
+				io("Enabled", c.Enabled);
+				io("Strength", c.Strength);
+			}
+		};
+
 		template<> struct Fields<PostProcessSettings>
 		{
-			static_assert(sizeof(PostProcessSettings) == 76, "PostProcessSettings changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessSettings) == 84, "PostProcessSettings changed: add the new field to its list below");
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
 				io("Enabled", c.Enabled);
@@ -887,6 +898,7 @@ namespace Dingo
 				io.Sub("Bloom", c.Bloom);
 				io.Sub("AmbientOcclusion", c.AmbientOcclusion);
 				io.Sub("AntiAliasing", c.AntiAliasing);
+				io.Sub("Dither", c.Dither);
 			}
 		};
 
@@ -1232,7 +1244,7 @@ namespace Dingo
 		template<> struct BuiltinSerializer<PostProcessComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "PostProcess";
-			static_assert(sizeof(PostProcessComponent) == 76, "PostProcessComponent changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessComponent) == 84, "PostProcessComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{

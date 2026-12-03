@@ -13,6 +13,7 @@ namespace Dingo
 		bool NoRaymarch = false;
 		bool Freeze = false;
 		int View = 1;
+		float DitherStrength = 0.0f;
 	};
 
 	LaunchOptions ParseLaunchOptions(const ApplicationCommandLineArgs& args);

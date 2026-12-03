@@ -25,6 +25,14 @@ namespace Dingo
 	// the crease where floor meets wall darkens, and the wall beside the floating box's silhouette
 	// doesn't (no halo); it draws nothing into a room wholly in distance fog or in froxel fog too dense
 	// for any surface to show through.
+	//
+	// Then output dither, on a 0 to 10/255 gradient through None into 8-bit targets: undithered it
+	// steps through at most 11 levels, dithered the mean of each 4-px column block tracks the exact
+	// ramp where the undithered mean is off by more than 0.4/255, no pixel moves more than 2/255 and
+	// alpha stays; two renders are byte-identical; strength 0 and Enabled false give the undithered
+	// bytes; flat 0 and 1 stay exact at strength 2 and a flat 0.5/255 patch moves; and
+	// Statistics::DitheredScenes counts the dithered scene, not one with it off or one rendered into an
+	// RGBA16F target. The two ramps are drawn at the top of the viewport, undithered over dithered.
 	class PostTest : public GraphicsTest
 	{
 	public:
@@ -47,6 +55,8 @@ namespace Dingo
 		void DrawSpot(Framebuffer* target, const PostProcessSettings& settings, Material* material = nullptr);
 		void DrawRoom(Renderer3D& renderer) const;
 		void DrawRoomInto(Framebuffer* target, const PostProcessSettings& settings, const Fog* fog = nullptr, const VolumetricFog* haze = nullptr);
+		void DrawDitherCases();
+		void CheckDither();
 		PerspectiveCamera RoomCamera(float aspect) const;
 		void RunChecks();
 
@@ -98,6 +108,21 @@ namespace Dingo
 		std::vector<uint8_t> m_RoomPlainPixels;
 		std::vector<uint8_t> m_RoomFoggedPixels;
 		std::vector<uint8_t> m_RoomHazedPixels;
+
+		// Output dither: the dark ramp undithered, dithered twice, at strength 0 and with Enabled false
+		// at strength 2; flat 0, 1 and 0.5/255 patches; and a dithered scene into RGBA16F.
+		Framebuffer* m_RampPlain = nullptr;
+		Framebuffer* m_RampDithered = nullptr;
+		Framebuffer* m_RampAgain = nullptr;
+		Framebuffer* m_RampZero = nullptr;
+		Framebuffer* m_RampOff = nullptr;
+		Framebuffer* m_EdgeBlack = nullptr;
+		Framebuffer* m_EdgeWhite = nullptr;
+		Framebuffer* m_EdgeHalf = nullptr;
+		Framebuffer* m_EdgeFloat = nullptr;
+		Material* m_EdgeMaterial = nullptr;
+		std::vector<uint8_t> m_RampPlainPixels;
+		std::vector<uint8_t> m_RampDitherPixels;
 	};
 
 }

@@ -35,6 +35,12 @@ namespace Dingo
 			return m_SwapChainIndex;
 		}
 
+		virtual TextureFormat GetColorFormat() const override
+		{
+			const bool unorm8 = m_SwapChainTextureFormat == nvrhi::Format::RGBA8_UNORM || m_SwapChainTextureFormat == nvrhi::Format::BGRA8_UNORM;
+			return unorm8 ? TextureFormat::RGBA8_UNORM : TextureFormat::Unknown;
+		}
+
 	private:
 
 		void CreateWindowSurface();
