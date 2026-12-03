@@ -179,7 +179,11 @@ runtime:
 | `NormalBias` | 1.5 | Moves the point a lit surface looks up along its normal, in the cascade's (or the light tile's) texels. |
 | `LocalShadowResolution` | 1024 | The tile of the two highest-ranked shadowed spot lights; see [Point and spot lights](#point-and-spot-lights). A power of two from 128 to `AtlasSize / 2`. |
 | `CascadeUpdateInterval` | 1 | 1 to 4. 1 redraws every cascade whose key changed, as before; N redraws the first cascade every scene and each other one every Nth, in turn, see [Cascade update interval](#cascade-update-interval). |
+| `Filter` | `PCF` | `PCF`, `PCSS` or `Hard`; see [Shadow filters](#shadow-filters). |
+| `SoftQuality` | `Medium` | `Low`, `Medium` or `High`: the PCSS blocker search and filter taps (8 / 16, 16 / 24, 16 / 32). |
+| `MaxPenumbraRadius` | 0.5 | PCSS only. The widest penumbra radius, in world units, clamped to 0.01 to 4. |
 | `DebugCascades` | false | Tints the scene red, green, blue and yellow by cascade (also a checkbox in F4). |
+| `DebugPenumbra` | false | Under `PCSS`, tints the scene by penumbra radius (also a checkbox in F4). |
 
 **Acne** (a lit surface striped with its own shadow) means too little bias: raise `NormalBias` first,
 then `SlopeBias`. **Peter-panning** (a shadow detached from the foot of its caster) means too much.
@@ -200,6 +204,31 @@ same at any interval. The default of 1 changes nothing: no tile is kept and no c
 wider. A directional light can override the setting for itself with
 `DirectionalLight::ShadowCascadeUpdateInterval` (`DirectionalLightComponent`'s field, 0 takes the
 renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
+
+### Shadow filters
+
+`Renderer3DShadowSettings::Filter` picks how a shadow's edge is read:
+
+- `PCF` (default): a fixed edge, 4 comparison taps. Cheap, and the same picture as before the setting
+  existed.
+- `PCSS`: a penumbra that widens with the distance from the caster, so a shadow is sharp at the
+  caster's foot and soft far from it. 8 to 16 depth fetches to find the blockers plus 16 to 32
+  comparisons per shadowed pixel, against PCF's 4 (`SoftQuality` picks the counts). Applies to the
+  sun's cascades only for now: point and spot lights keep PCF under `PCSS`.
+- `Hard`: one depth fetch and a 0 or 1 per light, with no filtering at all. The cheapest, and it
+  aliases at tile resolution. Applies to every light.
+
+`DirectionalLight::SourceAngle` (degrees, default 1.5, clamped to 0 to 20; `DirectionalLightComponent`
+has the field, the day and night clock `SunSourceAngle` and `MoonSourceAngle`) is the light's size: the
+penumbra radius is `tan(angle / 2)` times the distance from the receiver to its blocker, capped at
+`MaxPenumbraRadius` and never narrower than 1.5 texels. The real sun spans about 0.53 degrees, which
+looks like PCF at game scales, so 1.5 is an artistic default; at 1.5 a 2 m box gets about 2.6 cm of
+penumbra radius, and 3 to 8 degrees shows it clearly. A light with `SourceAngle` 0 keeps PCF.
+
+Changing the filter redraws no shadow tile. Between two cascades `PCSS` and `Hard` pick one cascade
+per pixel by dither instead of mixing two. [Shadow probes](#is-this-point-in-shadow) and
+[volumetric fog](#volumetric-fog) keep PCF under every filter. `DebugPenumbra` (F4's "Tint by
+penumbra") paints each pixel by its penumbra radius to tune `MaxPenumbraRadius` and `SourceAngle`.
 
 ## How it works
 
@@ -223,8 +252,11 @@ renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
   count the tiles redrawn and kept, and F4's Renderer tab has a "Keep unchanged tiles" checkbox to
   compare. Anything else that writes to the atlas (`GetShadowAtlas`) must call
   `Renderer3D::InvalidateShadowCache` afterwards.
-- **Filtering.** The lit shader reads each cascade through a comparison sampler: 4 taps, one texel
+- **Filtering.** Under `PCF` the lit shader reads each cascade through a comparison sampler: 4 taps, one texel
   either side, of the hardware's bilinear 2 x 2 comparison: four blocks that tile 4 x 4 texels, kept inside the tile.
+  `PCSS` first searches a Vogel disk for blockers with plain depth reads, then filters a Vogel disk
+  (rotated per pixel by static noise) as wide as the penumbra, with a receiver-plane depth bias so a wide
+  kernel does not self-shadow; see [Shadow filters](#shadow-filters).
 - **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
   caster only enters it when its bounds reach a cascade or a casting light's view (and the light's
   caster groups), and the bounds of every caster still set each cascade's depth range, culled or
@@ -252,6 +284,11 @@ float lamp = LocalLightShadow(i, worldPosition, normal);  // point or spot light
 shader declares them; a shader that doesn't is unaffected. Such a
 shader can only be drawn through `Renderer3D`, which provides them.
 
+The `PCSS` and `Hard` filters read `gl_FragCoord` and use `texelFetch` on the atlas, so the include adds
+`GL_EXT_samplerless_texture_functions` to a fragment shader. A shader that is not a fragment shader, or that
+must keep the `PCF` answer, defines `DE_SHADOW_PCF_ONLY` before the include. `ShadowCounts.z` holds bit
+flags: 1 tints by cascade (`ShadowCascadeTint`), 2 by penumbra (`ShadowPenumbraTint`).
+
 ## Checking it
 
 The test app's **Shadow Test** (`--test=shadow`) has seven scenes: `--shadow=sun` (a box, pillars to
@@ -260,7 +297,8 @@ Fox walking), `--shadow=spot` (a spot light past a box), `--shadow=point` (a poi
 pillars), `--shadow=budget` (twelve casting spot lights for eight slots) and `--shadow=probe` (the
 sun scene with a row of shadow probes across the box's shadow edge, drawn as spheres from red to
 green). `--shadow-cascades` tints
-by cascade and `--shadow-pan` pans the camera slowly. On start it draws each scene with its lights
+by cascade, `--shadow-pan` pans the camera slowly, `--shadow-filter=pcss|hard` picks the filter,
+`--shadow-penumbra` tints by penumbra and `--shadow-angle=<degrees>` sets the sun's `SourceAngle`. On start it draws each scene with its lights
 casting and without and checks by readback that the floor behind a box, and behind a pillar in a far
 cascade, goes dark; that the floor in the sun is unchanged to the byte; that a `ShadowsOnly` box
 through the ECS shadows the floor without being drawn; that the grazed plane doesn't shadow itself

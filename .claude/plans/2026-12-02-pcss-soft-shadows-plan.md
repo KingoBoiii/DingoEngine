@@ -1,4 +1,4 @@
-**Status**: ready — owner accepted O1–O7 as recommended (2026-12-02); next Phase 1, after the performance pass's shadow step (O7)
+**Status**: in progress — Phase 1 built 2026-12-03 (As built below); next Phase 2
 
 # PCSS soft shadows: contact-hardening penumbrae for the sun, point and spot lights
 
@@ -80,4 +80,18 @@ All seven accepted as recommended on 2026-12-02; the *Alternatives* stay for the
 
 ## As built
 
-(empty)
+### Phase 1 (2026-12-03, branch `feat/pcss-soft-shadows`)
+
+- **D1 holds.** The `#extension GL_EXT_samplerless_texture_functions` line sits inside `Shadows.glsl` under `#ifndef DE_SHADOW_PCF_ONLY`, after the includer's declarations; glslang, SPIRV-Cross and FXC accept it. The lit, PBR, probe and both volumetric shaders compiled and ran on Vulkan, D3D11 and D3D12 (RX 7900 XTX, Debug, Shadow Test under all three filters, no validation or debug-layer errors).
+- **Base after O7.** The performance pass's `SampleShadowTile` is 4 bilinear comparisons (4 x 4 texels), not the 3 x 3 the plan's intro describes. It is unchanged.
+- **D2/D3 changed: no `Params.w` for cascades.** `SampleShadowTileSoft` takes the depth scale from the tile's own matrix: `length(row 2)` of an orthographic view-projection is NDC depth per world unit. Reused cascade tiles (`CascadeUpdateInterval` > 1) stay correct for free, and `Params.w` stays free for Phase 2's near plane. `ShadowFilterParams` = (filter, quality, `MaxPenumbraRadius`, tan(`SourceAngle` / 2)); its w is 0 when no cascade renders. `ShadowData` is 10704 B, `Tiles` at 80.
+- **D9 changed: signed receiver plane.** Rather than subtracting `r * clamp(tanθ, 0, 4)` from every tap, each tap compares against the receiver's plane at its offset (Isidoro's receiver-plane depth bias). The plane comes from the normal mapped through the ortho rows: `n'_i = dot(row_i, n) / |row_i|²`, so `dz/dndc = -n'.xy / n'.z`. The slope is clamped to 4 world units per world unit, minus one texel of slack for a tap's footprint. This is reasoned, not measured: the `abs` version would bias each tap by its whole lateral distance at a 45° sun, and so leak light at contact.
+- **Search and filter.** The blocker search is a fixed Vogel disk of `texelFetch`es. Its tap 0 is the receiver's own texel (radius `sqrt(i / n)`), and its world radius is `min(MaxPenumbraRadius, tan(angle / 2) * receiver depth below the tile's near plane)`, capped at `tile / 16` texels. This departs from D2's "search = the cap": the review (H1) found that a fixed 0.5 m search with no centre tap misses casters under about 20 cm. A receiver steeper than the slope clamp searches at most 4 texels (review L1). The filter is a Vogel disk of hardware comparisons, rotated by static interleaved gradient noise (`DE_ShadowNoise`). Its radius is `clamp(r / texel, 1.5, search radius)`. Taps are clamped one by one 1.5 texels inside the tile.
+- **Hard** applies to point and spot lights too (one `texelFetch`, `depth < stored`). Under PCSS, local lights keep PCF until Phase 2. PCSS and Hard both pick one cascade per pixel in the blend band, dithered (D5), so Hard stays 0 or 1.
+- **Debug.** `Renderer3DShadowSettings::DebugPenumbra` adds `ShadowPenumbraTint`. `ShadowCounts.z` is now bit flags: 1 = cascade tint, 2 = penumbra tint (`Renderer3D_Lit.glsl`, `Renderer3D_Pbr.glsl`). The F4 panel and the Shadow Test panel have Filter, Soft quality, Max penumbra radius and Tint by penumbra. The test app takes `--shadow-filter=pcss|hard`, `--shadow-penumbra` and `--shadow-angle=<deg>`. With the tint on, two of the Shadow Test's colour checks fail by design.
+- **Serialisation (D11 superseded).** The scene-file serialiser now exists, so `SourceAngle`, `SunSourceAngle` and `MoonSourceAngle` are in its rows (`SceneSerializer.cpp`; component size asserts are now 56 and 120).
+- At the default 1.5°, a 2 m box's penumbra radius is about 2.6 cm, which barely shows. 8° shows the contact hardening plainly.
+- **Review (engine-reviewer, Opus).** No Medium findings. Fixed: H1 (search misses small casters), L1 (steep receivers), L2 (stale `ShadowCounts.z` comment), L3 (custom-shader docs: `DE_SHADOW_PCF_ONLY` and the tint bit flags) and L4 (`SceneFilesTest` round-trips the new angles). Left as they are:
+  - L5: the filter-probe phase can't fail on stale answers, because the probes are PCF-only under every filter. It only guards against someone removing `DE_SHADOW_PCF_ONLY`.
+  - H1's test is a floating 0.1 m cube, not a thin pole as the plan suggested. A pole's long shadow still hit the old ring of taps. The cube check fails against the old search (umbra 0.459, PCF 0.247) and passes against the fix (0.216).
+  - L6: FXC might flatten the filter branch, which would cost time, not correctness. That moves to Phase 3's DXBC check.
