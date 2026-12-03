@@ -214,7 +214,9 @@ renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
 - `PCSS`: a penumbra that widens with the distance from the caster, so a shadow is sharp at the
   caster's foot and soft far from it. 8 to 16 depth fetches to find the blockers plus 16 to 32
   comparisons per shadowed pixel, against PCF's 4 (`SoftQuality` picks the counts). Applies to the
-  sun's cascades and to point and spot lights.
+  sun's cascades and to point and spot lights. In the Dustlight example (1600 x 900, RX 7900 XTX,
+  Release) it adds about 0.05 ms to the lit pass at `Low`, 0.08 to 0.09 at `Medium` and 0.09 to 0.10
+  at `High`, 0.12 at `High` with an 8 degree sun; most of it is the filter in wide shadows.
 - `Hard`: one depth fetch and a 0 or 1 per light, with no filtering at all. The cheapest, and it
   aliases at tile resolution. Applies to every light.
 
@@ -360,6 +362,11 @@ in a medium take one comparison tap of their shadow slot per sample, and
   camera, so a point off screen answers 1.
 - A light's caster groups don't spare its slot or its tiles, and an excluded mesh still widens the
   cascades' depth range.
+- `PCSS` sees only the nearest caster in each texel. Where a low caster sits hidden under a higher
+  one at the receiver (a sill under a roof, say), the penumbra is measured from the higher one and the
+  corner can show a faint speckle of light.
+- `PCSS` relies on `NormalBias` and `SlopeBias` near their defaults on surfaces that rise toward the
+  light; lowered well below them, it shows acne on grazing receivers a little before `PCF` does.
 - With `CascadeUpdateInterval` above 1 a moving caster's shadow in a far cascade lags by up to N - 1
   frames, and the cascades are a little coarser.
 - A moving or turning camera moves the sun's cascades, so at the default interval of 1 their tiles

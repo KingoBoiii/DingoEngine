@@ -1,4 +1,4 @@
-**Status**: in progress — Phases 1 and 2 built 2026-12-03 (As built below); next Phase 3
+**Status**: in progress — Phases 1 to 3 built 2026-12-03 (As built below); awaiting the owner's GPU check and merge of PR #380
 
 # PCSS soft shadows: contact-hardening penumbrae for the sun, point and spot lights
 
@@ -115,3 +115,29 @@ All seven accepted as recommended on 2026-12-02; the *Alternatives* stay for the
 - **Review (engine-reviewer, Opus).** No High. Fixed: M1 (inner ring), L1 (filter-change wording), L2 (docs number), L3 and L4 (guard), L5 (continuity check added, though it doesn't bite) and L6 (the determinant's sign). `DebugPenumbra` still tints only the sun.
 - **For Phase 3:** a second soft path is now inlined in the per-light loop of the lit and PBR shaders. Check FXC's size, compile time and branch flattening along with the sun's (Phase 1 L6).
 
+
+### Phase 3 (2026-12-03, branch `feat/pcss-soft-shadows`)
+
+- **Three PCSS bugs found while measuring, fixed in `Shadows.glsl`** (Shadow Test now 83 checks, 83/83 on Vulkan, D3D11 and D3D12, Debug; PCF unchanged to the byte):
+  - *Corner light leak.* Phase 1's receiver plane minus a texel of slack lowered the comparison by up to about 0.79 m in cascade 3, behind a caster meeting the receiver in a corner (3282 lit pixels in a Dustlight frame). `DE_ShadowReceiverPlane` follows the plane in full where it falls away from the light, and where it rises only past 1.5 texels, which the normal offset and slope bias already cover as they do for PCF. The slack is gone. Check: Dustlight's corner, 41 points no brighter than PCF.
+  - *Staircase at wide penumbrae.* An "every blocker tap hit, return 0" early-out cut a wide penumbra's faint tail to black in texel steps, because a wide disk still reaches light between the sparse outer taps. `DE_ShadowUmbra` takes it only when the filter is no wider than 1.5 texels. Check: a wide penumbra's tail at `Low`, 70 points, none as dark as umbra.
+  - *Mixed near and far casters.* Averaging blocker depths gave a low rail under a far ledge the ledge's distance, and a filter wide enough to see light past the rail's short shadow. `DE_ShadowBlocker` = max(the centre and inner ring's nearest blocker, the average); taps 0 to 3 return that in `z`. Check: a low rail before a 5.3 m ledge, 42 points no brighter than PCF.
+- **Known limit, accepted.** A caster hidden under a higher one at the receiver isn't in the single-layer map, so the penumbra is measured from the higher one: Dustlight's alcove north corner (sill under the roof) shows a faint speckle, mean visibility 0.032 where the truth is 0. An angle gate or a second depth layer were the alternatives. Documented in `docs/shadows.md` Limits.
+- **FXC (D1, Phase 1 L6).** Both soft paths stay dynamic: the loops sit under `if_nz`, nothing flattened (glslc, SPIRV-Cross `--shader-model 50`, `fxc -T ps_5_0 -O3`). Master to branch: Lit 16.7 KB / 0.50 s to 36.0 KB / 1.06 s, 460 to 1146 instruction slots; PBR 26.4 KB / 0.56 s to 45.7 KB / 1.16 s, 721 to 1406.
+- **Cost** (Release, Vulkan, Dustlight frozen at 1600 x 900, RX 7900 XTX). Measured in one run that switches PCF and the test filter every 30 frames (8 settle frames skipped), because separate runs drifted by 1 to 3 ms with other load on the machine; a PCF-against-PCF control reads +0.000 / +0.002 ms. PCSS over PCF, lit pass (`Renderer3D` timer), ms:
+
+  | | View 1, 15:00 | View 3, 10:00 |
+  |---|---|---|
+  | Low | +0.046 | +0.052 |
+  | Medium | +0.078 | +0.087 |
+  | High | +0.087 | +0.104 |
+  | High, 8° sun | +0.126 | +0.122 |
+
+  PCF: master 0.473 ms, branch 0.471 ms (separate quiet runs). The blocker search is 0.02 (8 taps) to 0.035 ms (16); the filter is the rest. The harness was removed before commit.
+- **Optimisations tried and dropped.** A staged filter (8 strided taps first, stop if all dark and every blocker hit) halved High at 8° to +0.061 ms but brought the staircase back (8 to 9 k pixels up to 58 levels darker in view 3 at 10:00, 3 of 70 tail points). Turning the Vogel direction by a rotation step instead of a sin and cos per tap, and scaling the filter's taps with its area (8 at 1.5 texels), each moved the cost by less than the run-to-run noise (about 0.015 ms). The remaining cost is the filter's reads in wide umbrae; a min/max depth mip of the atlas would prove those dark in 1 to 4 reads. The owner accepted the cost as it is.
+- **Dustlight (O6).** Flags `--shadow-filter=pcf|pcss|hard`, `--soft-quality=low|medium|high`, `--sun-angle=<deg>`. The panel has a Shadows section: Filter; under PCSS Soft quality, Max penumbra and Tint by penumbra; Sun angle (0 to 10°) and Lantern radius (0 to 0.3 m); and the `Shadows` and `Renderer3D` timers. Before/after: view 3 at 10:00, PCF against PCSS Medium and PCSS High at 8° (the pergola's shadows harden toward the beams).
+- **Review (engine-reviewer, Opus).** No High or Medium. Fixed: L1 (a shadowed `block` local, MSVC C4456), L2 (the blocker-search comment sat above `DE_ShadowBlockerTaps`), L3 (the receiver-plane comment now says the default biases clear the rising side "about as" for PCF, and `docs/shadows.md` Limits says lowered biases show acne on grazing receivers before PCF) and L8 (`<glm/gtc/constants.hpp>`, README wrap). Left, for the PR:
+  - L4: within the inner ring's 2 texels of a low caster inside a far caster's wide penumbra, the filter narrows to the low caster's and gives the far penumbra a hard rim about 2 texels wide. The cost of the mixed-caster fix; a GPU look in view 3 at 10:00, High, 8°.
+  - L5: the 1.5-texel umbra early-out can clip a few percent of light where a 1 to 2 texel crack of light falls between the fixed ring's taps.
+  - L6: the filter checks' last frame draws 30 of `k_MaxScenesPerFrame` (32) scenes; three more filter images would need their own frame.
+  - L7: the three new checks have not run under llvmpipe; master's Linux smoke test will.
