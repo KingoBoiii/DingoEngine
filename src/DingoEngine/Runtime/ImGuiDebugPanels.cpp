@@ -391,6 +391,7 @@ namespace Dingo::Internal
 		else
 		{
 			ImGui::Text("Tiles      : %u in the atlas, %u redrawn, %u kept from an earlier scene", stats3D.ShadowViews, stats3D.ShadowViewsDrawn, stats3D.ShadowTilesCached);
+			ImGui::Text("Layer views: %u cascades drawn into the second depth layer", stats3D.ShadowLayerViewsDrawn);
 			ImGui::Text("Cascades   : %u   ends at %.1f / %.1f / %.1f / %.1f along the view", stats3D.ShadowCascades,
 				stats3D.ShadowCascadeEnds[0], stats3D.ShadowCascadeEnds[1], stats3D.ShadowCascadeEnds[2], stats3D.ShadowCascadeEnds[3]);
 			BudgetBar("Shadowed", stats3D.ShadowedLights, std::min(caps3D.MaxShadowedLocalLights, Renderer3D::k_MaxShadowedLocalLights));
@@ -406,6 +407,27 @@ namespace Dingo::Internal
 		Renderer3DShadowSettings shadowSettings = mutableRenderer3D.GetShadowSettings();
 		if (ImGui::Checkbox("Tint by cascade", &shadowSettings.DebugCascades))
 			mutableRenderer3D.SetShadowSettings(shadowSettings);
+		int filter = static_cast<int>(shadowSettings.Filter);
+		if (ImGui::Combo("Filter", &filter, "PCF\0PCSS\0Hard\0"))
+		{
+			shadowSettings.Filter = static_cast<ShadowFilter>(filter);
+			mutableRenderer3D.SetShadowSettings(shadowSettings);
+		}
+		if (shadowSettings.Filter == ShadowFilter::PCSS)
+		{
+			int quality = static_cast<int>(shadowSettings.SoftQuality);
+			if (ImGui::Combo("Soft quality", &quality, "Low (8/16 taps)\0Medium (16/24 taps)\0High (16/32 taps)\0"))
+			{
+				shadowSettings.SoftQuality = static_cast<ShadowSoftQuality>(quality);
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+			}
+			if (ImGui::Checkbox("Second depth layer", &shadowSettings.SecondDepthLayer))
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+			if (ImGui::SliderFloat("Max penumbra radius", &shadowSettings.MaxPenumbraRadius, 0.01f, 4.0f, "%.2f m", ImGuiSliderFlags_Logarithmic))
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+			if (ImGui::Checkbox("Tint by penumbra", &shadowSettings.DebugPenumbra))
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+		}
 		int cascadeInterval = static_cast<int>(shadowSettings.CascadeUpdateInterval);
 		if (ImGui::SliderInt("Cascade update interval", &cascadeInterval, 1, static_cast<int>(Renderer3D::k_MaxCascadeUpdateInterval)))
 		{

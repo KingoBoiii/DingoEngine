@@ -179,7 +179,12 @@ runtime:
 | `NormalBias` | 1.5 | Moves the point a lit surface looks up along its normal, in the cascade's (or the light tile's) texels. |
 | `LocalShadowResolution` | 1024 | The tile of the two highest-ranked shadowed spot lights; see [Point and spot lights](#point-and-spot-lights). A power of two from 128 to `AtlasSize / 2`. |
 | `CascadeUpdateInterval` | 1 | 1 to 4. 1 redraws every cascade whose key changed, as before; N redraws the first cascade every scene and each other one every Nth, in turn, see [Cascade update interval](#cascade-update-interval). |
+| `Filter` | `PCF` | `PCF`, `PCSS` or `Hard`; see [Shadow filters](#shadow-filters). |
+| `SoftQuality` | `Medium` | `Low`, `Medium` or `High`: the PCSS blocker search and filter taps (8 / 16, 16 / 24, 16 / 32). |
+| `MaxPenumbraRadius` | 0.5 | PCSS only. The widest penumbra radius, in world units, clamped to 0.01 to 4. Local lights are also capped at a sixteenth of their tile. |
 | `DebugCascades` | false | Tints the scene red, green, blue and yellow by cascade (also a checkbox in F4). |
+| `DebugPenumbra` | false | Under `PCSS`, tints the scene by the sun's penumbra radius (also a checkbox in F4). |
+| `SecondDepthLayer` | true | Under `PCSS` with a sun `SourceAngle` above 0, keeps a second depth layer for the cascades so a caster hidden under a higher one keeps its own penumbra; see [Shadow filters](#shadow-filters). Two D32 textures the size of the cascades' square, `2 * CascadeResolution` (32 MB at the defaults; `CascadeResolution` for one cascade), made the first time it is used. Also a checkbox in F4. |
 
 **Acne** (a lit surface striped with its own shadow) means too little bias: raise `NormalBias` first,
 then `SlopeBias`. **Peter-panning** (a shadow detached from the foot of its caster) means too much.
@@ -200,6 +205,65 @@ same at any interval. The default of 1 changes nothing: no tile is kept and no c
 wider. A directional light can override the setting for itself with
 `DirectionalLight::ShadowCascadeUpdateInterval` (`DirectionalLightComponent`'s field, 0 takes the
 renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
+
+### Shadow filters
+
+`Renderer3DShadowSettings::Filter` picks how a shadow's edge is read:
+
+- `PCF` (default): a fixed edge, 4 comparison taps. Cheap, and the same picture as before the setting
+  existed.
+- `PCSS`: a penumbra that widens with the distance from the caster, so a shadow is sharp at the
+  caster's foot and soft far from it. 8 to 16 depth fetches to find the blockers plus 16 to 32
+  comparisons per shadowed pixel, against PCF's 4 (`SoftQuality` picks the counts). Applies to the
+  sun's cascades and to point and spot lights. In the Dustlight example (1600 x 900, RX 7900 XTX,
+  Release) it adds about 0.05 ms to the lit pass at `Low`, 0.08 to 0.09 at `Medium` and 0.09 to 0.10
+  at `High`, 0.12 at `High` with an 8 degree sun; most of it is the filter in wide shadows.
+- `Hard`: one depth fetch and a 0 or 1 per light, with no filtering at all. The cheapest, and it
+  aliases at tile resolution. Applies to every light.
+
+`DirectionalLight::SourceAngle` (degrees, default 1.5, clamped to 0 to 20; `DirectionalLightComponent`
+has the field, the day and night clock `SunSourceAngle` and `MoonSourceAngle`) is the light's size: the
+penumbra radius is `tan(angle / 2)` times the distance from the receiver to its blocker, capped at
+`MaxPenumbraRadius` and never narrower than 1.5 texels. The real sun spans about 0.53 degrees, which
+looks like PCF at game scales, so 1.5 is an artistic default; at 1.5 a 2 m box gets about 2.6 cm of
+penumbra radius, and 3 to 8 degrees shows it clearly. A light with `SourceAngle` 0 keeps PCF.
+
+`PointLight::SourceRadius` and `SpotLight::SourceRadius` (world units, default 0.1, clamped to 0 up to
+`Range`; the components have the field, and scene files save it as `SourceRadius`) are a local
+light's size. The filter radius at the receiver is `SourceRadius * (d - b) / b`, where `d` and `b`
+are the planar distances from the light to the receiver and to its blockers. It is capped at
+`MaxPenumbraRadius` and at a sixteenth of the tile's size in texels, so a small tile (local tiles go
+down to 64 px) caps the softness sooner. A light with `SourceRadius` 0 keeps PCF. The depth bias is the
+same receiver-plane bias as the sun's.
+
+Under `PCSS` a point or spot light with a radius draws its tiles with a wider guard band,
+`size / 16 + 2` texels plus room for the normal offset (`ceil(NormalBias * 1.75)`) instead of 2, so
+the kernel at a cube face's edge or the cone's rim reads rendered depth: no seam between faces. It
+costs a little resolution per tile (37 texels on each side of a 512 px tile at the default
+`NormalBias`), and only while `PCSS` is on and the light has a radius.
+
+**Second depth layer.** The atlas holds only the nearest caster in each texel. Under a roof, a
+low caster such as a rail hides under it, so a single layer would measure the rail's shadow from the
+roof: the roof's wide penumbra then reaches lit floor past the rail, and light leaks into the rail's
+umbra with a hard edge. With `SecondDepthLayer` (the default) the sun's cascades keep a second layer:
+per texel, the lowest caster above the receiver. Where the search finds one, its own narrower
+penumbra is filtered too and multiplied into the first. A hidden caster more than half as far from
+the receiver as the top one (a wall's top under its roof) adds no penumbra of its own and is left
+out. A pixel with no hidden caster reads exactly as with the layer off. In Dustlight (view 3 at
+10:00, `High`, 8 degree sun, against a ray-traced reference) pixels lit where the reference is
+dark fall from 3415 to 1197 above 2 % visibility and from 305 to 4 above 10 %. It costs two more
+depth passes over the cascades' casters whenever a cascade redraws (0.20 ms of `Shadows` in
+Dustlight with every cascade redrawn every frame, 0.09 ms of the frame; nothing in a still scene)
+and about 0.01 ms in the lit pass. `Statistics::ShadowLayerViewsDrawn` counts the cascades drawn
+into it.
+
+Changing the filter redraws no cascade, except that switching to `PCSS` with the second layer on
+redraws the cascades once. A point or spot light with a radius redraws its tiles once,
+since the guard band changes. Between two cascades `PCSS` and `Hard` pick one cascade
+per pixel by dither instead of mixing two. [Shadow probes](#is-this-point-in-shadow) and
+[volumetric fog](#volumetric-fog) keep PCF under every filter. `DebugPenumbra` (F4's "Tint by
+penumbra") paints each pixel by its penumbra radius to tune `MaxPenumbraRadius` and `SourceAngle`; it
+shows the sun only, not point or spot lights.
 
 ## How it works
 
@@ -223,8 +287,17 @@ renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
   count the tiles redrawn and kept, and F4's Renderer tab has a "Keep unchanged tiles" checkbox to
   compare. Anything else that writes to the atlas (`GetShadowAtlas`) must call
   `Renderer3D::InvalidateShadowCache` afterwards.
-- **Filtering.** The lit shader reads each cascade through a comparison sampler: 4 taps, one texel
+- **Filtering.** Under `PCF` the lit shader reads each cascade through a comparison sampler: 4 taps, one texel
   either side, of the hardware's bilinear 2 x 2 comparison: four blocks that tile 4 x 4 texels, kept inside the tile.
+  `PCSS` first searches a Vogel disk for blockers with plain depth reads, then filters a Vogel disk
+  (rotated per pixel by static noise) as wide as the penumbra, with a receiver-plane depth bias so a wide
+  kernel does not self-shadow; see [Shadow filters](#shadow-filters).
+- **Second depth layer.** Under `PCSS` the dirty cascades are drawn twice more, into two targets that
+  share the atlas's texels over the cascades' square. The first keeps the farthest surface facing the
+  light (judged by vertex normals, so a mirrored transform's flipped winding doesn't matter), which is
+  where the light lands. The second keeps the farthest light-facing surface between the atlas's and
+  that one: the lowest caster. A cascade's key holds whether its layer was drawn, so a kept tile's
+  layer is never stale.
 - **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
   caster only enters it when its bounds reach a cascade or a casting light's view (and the light's
   caster groups), and the bounds of every caster still set each cascade's depth range, culled or
@@ -252,6 +325,17 @@ float lamp = LocalLightShadow(i, worldPosition, normal);  // point or spot light
 shader declares them; a shader that doesn't is unaffected. Such a
 shader can only be drawn through `Renderer3D`, which provides them.
 
+The `PCSS` and `Hard` filters read `gl_FragCoord` and use `texelFetch` on the atlas, so the include adds
+`GL_EXT_samplerless_texture_functions` to a fragment shader. A shader that is not a fragment shader, or that
+must keep the `PCF` answer, defines `DE_SHADOW_PCF_ONLY` before the include. `ShadowCounts.z` holds bit
+flags: 1 tints by cascade (`ShadowCascadeTint`), 2 by penumbra (`ShadowPenumbraTint`), 4 means the scene drew the
+second depth layer.
+
+The second depth layer reaches only a shader that asks for it: define `DE_SHADOW_LAYER_BINDING` (a free
+texture binding) before the include and `PCSS` on the sun reads it, bound by name as `u_ShadowLayer`
+(`Material::k_ShadowLayerName`). The lit shader uses 14, the PBR shader 23. Without the define the shader
+reads the atlas alone, as before.
+
 ## Checking it
 
 The test app's **Shadow Test** (`--test=shadow`) has seven scenes: `--shadow=sun` (a box, pillars to
@@ -260,7 +344,8 @@ Fox walking), `--shadow=spot` (a spot light past a box), `--shadow=point` (a poi
 pillars), `--shadow=budget` (twelve casting spot lights for eight slots) and `--shadow=probe` (the
 sun scene with a row of shadow probes across the box's shadow edge, drawn as spheres from red to
 green). `--shadow-cascades` tints
-by cascade and `--shadow-pan` pans the camera slowly. On start it draws each scene with its lights
+by cascade, `--shadow-pan` pans the camera slowly, `--shadow-filter=pcss|hard` picks the filter,
+`--shadow-penumbra` tints by penumbra and `--shadow-angle=<degrees>` sets the sun's `SourceAngle`. On start it draws each scene with its lights
 casting and without and checks by readback that the floor behind a box, and behind a pillar in a far
 cascade, goes dark; that the floor in the sun is unchanged to the byte; that a `ShadowsOnly` box
 through the ECS shadows the floor without being drawn; that the grazed plane doesn't shadow itself
@@ -306,6 +391,17 @@ in a medium take one comparison tap of their shadow slot per sample, and
   camera, so a point off screen answers 1.
 - A light's caster groups don't spare its slot or its tiles, and an excluded mesh still widens the
   cascades' depth range.
+- The [second depth layer](#shadow-filters) keeps two casters per texel, the top one and the lowest
+  one, and only for the sun's cascades. A caster between them adds no penumbra of its own, nor does a
+  hidden caster more than half as far from the receiver as the top one, so faint light can still reach
+  past it (Dustlight's alcove keeps about 1200 pixels at 2 to 10 %). Point and spot lights see only the
+  nearest caster in each texel. The layer judges facing by vertex normals, so a mesh with inverted
+  normals is left out of it. It finds where the light lands from the shadow casters alone, so a
+  receiver that casts no shadow (`ShadowCasting::Off`, such as Hearthvale's ground), or one with a
+  casting surface below it (an upper floor, a table top), gets no help from it; it is never brighter
+  than with the layer off. With `SecondDepthLayer` off, the sun sees only the nearest caster too.
+- `PCSS` relies on `NormalBias` and `SlopeBias` near their defaults on surfaces that rise toward the
+  light; lowered well below them, it shows acne on grazing receivers a little before `PCF` does.
 - With `CascadeUpdateInterval` above 1 a moving caster's shadow in a far cascade lags by up to N - 1
   frames, and the cascades are a little coarser.
 - A moving or turning camera moves the sun's cascades, so at the default interval of 1 their tiles

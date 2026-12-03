@@ -17,6 +17,8 @@ namespace
 #include "Instancing.glsl.inl"
 #include "Renderer3D_Shadow.glsl.inl"
 #include "Renderer3D_ShadowProbe.glsl.inl"
+#include "Renderer3D_ShadowView.glsl.inl"
+#include "Renderer3D_ShadowLayer.glsl.inl"
 #include "PostDepthCopy.glsl.inl"
 #include "ParticleCommon.glsl.inl"
 #include "ParticleSimulate.glsl.inl"
@@ -72,6 +74,8 @@ namespace
 		{ "Instancing.glsl", View(k_Instancing_glsl) },
 		{ "Renderer3D_Shadow.glsl", View(k_Renderer3D_Shadow_glsl) },
 		{ "Renderer3D_ShadowProbe.glsl", View(k_Renderer3D_ShadowProbe_glsl) },
+		{ "Renderer3D_ShadowView.glsl", View(k_Renderer3D_ShadowView_glsl) },
+		{ "Renderer3D_ShadowLayer.glsl", View(k_Renderer3D_ShadowLayer_glsl) },
 		{ "PostDepthCopy.glsl", View(k_PostDepthCopy_glsl) },
 		{ "ParticleCommon.glsl", View(k_ParticleCommon_glsl) },
 		{ "ParticleSimulate.glsl", View(k_ParticleSimulate_glsl) },

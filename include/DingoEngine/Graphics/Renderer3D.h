@@ -156,6 +156,27 @@ namespace Dingo
 		RaymarchResolution VolumeRaymarchResolution = RaymarchResolution::Half;
 	};
 
+	/// How a lit surface filters its shadow map; see Renderer3DShadowSettings::Filter.
+	enum class ShadowFilter
+	{
+		/// 4 x 4 texels of hardware comparisons: a fixed, narrow penumbra (the default).
+		PCF,
+		/// Percentage-closer soft shadows: a penumbra that is hard where a shadow touches its caster
+		/// and widens with the distance to it, sized by the light (DirectionalLight::SourceAngle). A
+		/// light whose size is 0 keeps PCF.
+		PCSS,
+		/// One depth texel per point and no filtering: crisp, aliased edges.
+		Hard
+	};
+
+	/// Taps a PCSS shadow takes: blocker search / filter, 8 / 16 (Low), 16 / 24 (Medium) and 16 / 32 (High).
+	enum class ShadowSoftQuality
+	{
+		Low,    ///< 8 blocker and 16 filter taps.
+		Medium, ///< 16 blocker and 24 filter taps.
+		High    ///< 16 blocker and 32 filter taps.
+	};
+
 	/// Cascaded shadow maps for the first directional light with CastShadows. Every shadow view of
 	/// a scene renders into one depth atlas, every batch once for all of them (instanced), before
 	/// the scene's lit draws sample it. A scene whose lights cast nothing renders exactly as
@@ -201,6 +222,27 @@ namespace Dingo
 		/// cascades past the first are fitted 15% wider so the view can move inside them. A light's
 		/// DirectionalLight::ShadowCascadeUpdateInterval overrides this for its own shadows.
 		uint32_t CascadeUpdateInterval = 1;
+		/// How lit surfaces filter their shadows. PCSS and Hard apply to every light. The shadow probes
+		/// (Renderer3D::AddShadowProbe) always answer with PCF. Changing it redraws no cascade; a point
+		/// or spot light with a SourceRadius redraws its tiles once, since PCSS widens their guard band.
+		ShadowFilter Filter = ShadowFilter::PCF;
+		/// Taps of a PCSS shadow; see ShadowSoftQuality.
+		ShadowSoftQuality SoftQuality = ShadowSoftQuality::Medium;
+		/// The widest PCSS penumbra, as a radius in world units at the receiver, clamped to 0.01..4.
+		/// It is also how far around a point PCSS looks for casters, capped at 1/16 of the tile.
+		float MaxPenumbraRadius = 0.5f;
+		/// Tints PCSS shadows by their penumbra: blue at the narrowest, red at MaxPenumbraRadius.
+		bool DebugPenumbra = false;
+		/// Under PCSS with a sun SourceAngle above 0, keeps a second depth layer for the cascades: per
+		/// texel, the lowest caster between the first one and the farthest casting surface facing the
+		/// light, so a caster hidden under a higher one still gets its own, narrower penumbra. Only
+		/// shadow casters count: a receiver that doesn't cast (ShadowCasting::Off) gets no help from it.
+		/// Two D32 textures the size of the cascades' square (2 * CascadeResolution, or
+		/// CascadeResolution for one cascade): 32 MB at the defaults, 512 MB at most, made the first
+		/// time it is used, and two more depth passes over the cascades' casters whenever a cascade
+		/// redraws. Read only by the engine's lit and PBR shaders and custom shaders that define
+		/// DE_SHADOW_LAYER_BINDING (docs/shadows.md).
+		bool SecondDepthLayer = true;
 	};
 
 	/// Settings for Renderer3D::Create.
@@ -691,6 +733,7 @@ namespace Dingo
 			/// between its turns (Renderer3DShadowSettings::CascadeUpdateInterval) reuses its tile.
 			uint32_t ShadowViewsDrawn = 0;
 			uint32_t ShadowTilesCached = 0; ///< the tiles that were kept (ShadowViews - ShadowViewsDrawn), cascades between their turns included
+			uint32_t ShadowLayerViewsDrawn = 0; ///< cascades drawn into the second depth layer (Renderer3DShadowSettings::SecondDepthLayer)
 			uint32_t ShadowCascades = 0; ///< of which cascades
 			uint32_t ShadowedLights = 0; ///< point and spot lights drawn with a shadow
 			/// Casting point and spot lights drawn without one: past MaxShadowedLocalLights, or no
@@ -933,6 +976,7 @@ namespace Dingo
 			uint32_t ShadowFaces = 1;    // 1: a spot light's single view; 6: a cube around the light
 			float OuterConeAngle = 0.0f; // degrees, for a spot light's view
 			float VolumetricIntensity = 1.0f;
+			float SourceRadius = 0.0f;   // world units, clamped to 0..Range
 		};
 
 		// std140, mirrored by CameraData in Renderer3D_Lit.glsl. The first three members are a
@@ -1642,12 +1686,12 @@ namespace Dingo
 		{
 			glm::mat4 ViewProjection{ 1.0f };
 			glm::vec4 AtlasRect{ 0.0f }; // xy = top-left in atlas UV, zw = size
-			glm::vec4 Params{ 0.0f };    // x = a cascade's end depth along the view; y = a texel in world units, times the distance from the light when z = 1 (perspective)
+			glm::vec4 Params{ 0.0f };    // x = a cascade's end depth along the view; y = a texel in world units, times the distance from the light when z = 1 (perspective); w = a perspective tile's near plane
 		};
 		struct LocalShadowData
 		{
-			glm::vec4 Record{ -1.0f, 0.0f, 0.0f, 0.0f }; // x = first tile (-1 = none), y = tiles (1 or 6), z = strength
-			glm::vec4 Position{ 0.0f };                  // xyz = the light's position
+			glm::vec4 Record{ -1.0f, 0.0f, 0.0f, 0.0f }; // x = first tile (-1 = none), y = tiles (1 or 6), z = strength, w = source radius
+			glm::vec4 Position{ 0.0f };                  // xyz = the light's position, w = its range (the tiles' far plane)
 		};
 		struct ShadowData
 		{
@@ -1655,11 +1699,12 @@ namespace Dingo
 			glm::vec4 ShadowOrigin{ 0.0f };
 			glm::vec4 ShadowForward{ 0.0f };         // w = cascade blend fraction
 			glm::vec4 ShadowParams{ 0.0f };          // x = strength, y = normal bias in texels, z = atlas texel in UV, w = max distance
+			glm::vec4 ShadowFilterParams{ 0.0f };    // x = filter, y = soft quality, z = max penumbra radius, w = tan of half the sun's angle
 			ShadowTileData Tiles[k_MaxShadowTiles];  // the cascades first
 			LocalShadowData LocalShadows[k_MaxLocalLights]; // by local light slot
 		};
-		static_assert(sizeof(ShadowTileData) == 96 && sizeof(LocalShadowData) == 32 && offsetof(ShadowData, Tiles) == 64 &&
-			offsetof(ShadowData, LocalShadows) == 64 + 96 * k_MaxShadowTiles && sizeof(ShadowData) == 64 + 96 * k_MaxShadowTiles + 32 * k_MaxLocalLights,
+		static_assert(sizeof(ShadowTileData) == 96 && sizeof(LocalShadowData) == 32 && offsetof(ShadowData, Tiles) == 80 &&
+			offsetof(ShadowData, LocalShadows) == 80 + 96 * k_MaxShadowTiles && sizeof(ShadowData) == 80 + 96 * k_MaxShadowTiles + 32 * k_MaxLocalLights,
 			"ShadowData must match the std140 block in Shadows.glsl");
 
 		// std140, mirrored by ShadowViews in Renderer3D_Shadow.glsl: view i renders tile i.
@@ -1667,7 +1712,7 @@ namespace Dingo
 		{
 			glm::mat4 ViewProjection{ 1.0f };
 			glm::vec4 Tile{ 0.0f }; // xy = the tile's centre in atlas clip space, zw = its scale
-			glm::uvec4 Casters{ 0xFFFFFFFFu, 0u, 0u, 0u }; // x = the light's ShadowCasterGroups
+			glm::uvec4 Casters{ 0xFFFFFFFFu, 0u, 0u, 0u }; // x = the light's ShadowCasterGroups, y = the atlas's size over the second layer's (cascade draw copies)
 		};
 		struct ShadowViews
 		{
@@ -1714,6 +1759,25 @@ namespace Dingo
 		bool m_ShadowCacheEnabled = true;
 		Shader* m_ShadowClearShader = nullptr;
 		Material* m_ShadowClearMaterial = nullptr;
+		// The second depth layer (Renderer3D_ShadowLayer.glsl). A cascade's layer-2 texels are drawn whenever its layer-1
+		// tile is, and m_ShadowLayerSeed, folded into a cascade's key, tells the cache whether they were.
+		Framebuffer* m_ShadowLayer = nullptr;
+		Framebuffer* m_ShadowLayerFar = nullptr; // the farthest light-facing surface, which the layer pass leaves out
+		// By pass (far, layer), then ShadowVariant.
+		std::array<std::array<Shader*, 3>, 2> m_ShadowLayerShaders{};
+		std::array<std::array<std::unordered_map<uint32_t, Material*>, 3>, 2> m_ShadowLayerMaterials;
+		Shader* m_ShadowLayerClearShader = nullptr;
+		Material* m_ShadowLayerClearMaterial = nullptr;
+		VertexLayout m_SkinnedShadowLayerLayout;
+		uint64_t m_ShadowLayerSeed = 0; // 0 when this scene draws no layer
+		uint32_t m_ShadowLayerScale = 1; // the atlas's size over the layer's
+		uint32_t m_LayerViewCount = 0;  // the dirty cascades, the leading entries of m_ShadowDrawViews
+		bool m_ShadowLayerEnabled = true; // Renderer3DAccess, for the test's A/B
+		bool m_ShadowLayerBroken = false;
+		uint64_t m_ShadowLayerBrokenGenerations = 0;
+		bool ShadowLayerWanted();
+		uint64_t ShadowLayerGenerations() const;
+		bool DrawShadowLayer(bool skinnedCasts);
 		// What a cascade past the first last drew with, per scene of the frame: a cascade between its turns
 		// reuses the view and tile it drew, while those still cover the view and the atlas still holds them.
 		struct CascadeStore
@@ -1725,6 +1789,7 @@ namespace Dingo
 			uint32_t Resolution = 0;
 			uint64_t Frame = 0;
 			uint64_t Key = 0;
+			uint64_t LayerSeed = 0;
 			bool Valid = false;
 			bool KeyKnown = false;
 		};
@@ -1735,6 +1800,7 @@ namespace Dingo
 		uint32_t m_CascadeInterval = 1;
 		int32_t m_ShadowLight = -1; // the directional light (submission index) that casts this scene
 		float m_ShadowStrength = 1.0f;
+		float m_ShadowSourceTangent = 0.0f; // tan of half the casting sun's SourceAngle
 		uint32_t m_ShadowCascadeInterval = 0;
 		uint32_t m_ShadowCasterGroups = 0xFFFFFFFFu;
 		bool m_SecondShadowLightWarned = false;
@@ -1850,7 +1916,8 @@ namespace Dingo
 		std::unordered_map<uint32_t, Material*> m_SkinnedShadowMaterials;
 		std::unordered_map<uint32_t, Material*> m_InstancedShadowMaterials;
 		enum class ShadowVariant { Static, Skinned, Instanced };
-		Material* GetShadowMaterial(ShadowVariant variant, uint32_t shadowGroups);
+		enum class ShadowPass { Atlas, LayerFar, Layer };
+		Material* GetShadowMaterial(ShadowVariant variant, uint32_t shadowGroups, ShadowPass pass = ShadowPass::Atlas);
 		void DestroyShadowMaterials();
 	};
 

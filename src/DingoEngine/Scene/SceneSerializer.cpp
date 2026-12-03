@@ -1457,7 +1457,7 @@ namespace Dingo
 		template<> struct BuiltinSerializer<DirectionalLightComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "DirectionalLight";
-			static_assert(sizeof(DirectionalLightComponent) == 52, "DirectionalLightComponent changed: add the new field to its list below");
+			static_assert(sizeof(DirectionalLightComponent) == 56, "DirectionalLightComponent changed: add the new field to its list below");
 
 			DE_SUPPRESS_DEPRECATED_BEGIN
 			static float GetAmbient(const DirectionalLightComponent& c) { return c.Ambient; }
@@ -1474,6 +1474,7 @@ namespace Dingo
 				io("ShadowCasterGroups", c.ShadowCasterGroups);
 				io("VolumetricIntensity", c.VolumetricIntensity);
 				io("ShadowCascadeUpdateInterval", c.ShadowCascadeUpdateInterval);
+				io("SourceAngle", c.SourceAngle);
 
 				float ambient = GetAmbient(c);
 				if constexpr (Io::Writing)
@@ -1504,7 +1505,7 @@ namespace Dingo
 		template<> struct BuiltinSerializer<PointLightComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "PointLight";
-			static_assert(sizeof(PointLightComponent) == 44, "PointLightComponent changed: add the new field to its list below");
+			static_assert(sizeof(PointLightComponent) == 48, "PointLightComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
@@ -1518,13 +1519,14 @@ namespace Dingo
 				io("VolumetricIntensity", c.VolumetricIntensity);
 				io("FalloffMode", c.FalloffMode);
 				io("CoreRadius", c.CoreRadius);
+				io("SourceRadius", c.SourceRadius);
 			}
 		};
 
 		template<> struct BuiltinSerializer<SpotLightComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "SpotLight";
-			static_assert(sizeof(SpotLightComponent) == 56, "SpotLightComponent changed: add the new field to its list below");
+			static_assert(sizeof(SpotLightComponent) == 60, "SpotLightComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
@@ -1539,6 +1541,7 @@ namespace Dingo
 				io("ShadowStrength", c.ShadowStrength);
 				io("ShadowCasterGroups", c.ShadowCasterGroups);
 				io("VolumetricIntensity", c.VolumetricIntensity);
+				io("SourceRadius", c.SourceRadius);
 			}
 		};
 
@@ -1559,7 +1562,7 @@ namespace Dingo
 		template<> struct BuiltinSerializer<DayNightCycleComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "DayNightCycle";
-			static_assert(sizeof(DayNightCycleComponent) == 112, "DayNightCycleComponent changed: add the new field to its list below");
+			static_assert(sizeof(DayNightCycleComponent) == 120, "DayNightCycleComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
@@ -1572,11 +1575,13 @@ namespace Dingo
 				io("SunCastShadows", c.SunCastShadows);
 				io("SunShadowStrength", c.SunShadowStrength);
 				io("SunVolumetricIntensity", c.SunVolumetricIntensity);
+				io("SunSourceAngle", c.SunSourceAngle);
 				io("MoonColor", c.MoonColor);
 				io("MoonIntensity", c.MoonIntensity);
 				io("MoonVolumetricIntensity", c.MoonVolumetricIntensity);
 				io("MoonCastShadows", c.MoonCastShadows);
 				io("MoonShadowStrength", c.MoonShadowStrength);
+				io("MoonSourceAngle", c.MoonSourceAngle);
 				io("MoonPhase", c.MoonPhase);
 				io("MoonDiscRadius", c.MoonDiscRadius);
 				io("MoonDiscIntensity", c.MoonDiscIntensity);

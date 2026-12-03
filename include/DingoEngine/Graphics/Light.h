@@ -42,6 +42,10 @@ namespace Dingo
 		/// Renderer3DShadowSettings::CascadeUpdateInterval, whose default of 1 renders them every
 		/// frame. See there for the trade-off.
 		uint32_t ShadowCascadeUpdateInterval = 0;
+		/// The angle the light's source spans in the sky, in degrees, clamped to 0..20: how fast a
+		/// ShadowFilter::PCSS shadow widens away from its caster. The real sun spans about 0.53; the
+		/// default is wider so the softening shows at game scales. 0 keeps PCF.
+		float SourceAngle = 1.5f;
 	};
 
 	/// How a PointLight's brightness falls off with distance; see PointLight::FalloffMode.
@@ -78,6 +82,9 @@ namespace Dingo
 		/// GroundPlane only: horizontal distance in world units that stays at full intensity. Clamped
 		/// to 0 up to just under Range; a non-finite value counts as 0.
 		float CoreRadius = 0.0f;
+		/// The radius of the light's source in world units, clamped to 0 up to Range: how fast a
+		/// ShadowFilter::PCSS shadow widens away from its caster. 0 keeps PCF.
+		float SourceRadius = 0.1f;
 	};
 
 	/// A cone of light from a point, fading to zero at Range and at the outer cone angle.
@@ -102,6 +109,7 @@ namespace Dingo
 		float ShadowStrength = 1.0f; ///< Shadow darkness, clamped to 0..1.
 		uint32_t ShadowCasterGroups = 0xFFFFFFFFu; ///< See DirectionalLight::ShadowCasterGroups.
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
+		float SourceRadius = 0.1f; ///< See PointLight::SourceRadius.
 	};
 
 	// Distance fog for Renderer3D::SetFog: the lit shader blends each pixel toward Color by the fog

@@ -251,6 +251,8 @@ namespace Dingo
 		static constexpr const char* k_ShadowAtlasName = "u_ShadowAtlas";
 		/// Name of the shadow atlas sampler a shader declares (Shadows.glsl).
 		static constexpr const char* k_ShadowSamplerName = "u_ShadowSampler";
+		/// Name of the second shadow depth layer a shader declares with DE_SHADOW_LAYER_BINDING (Shadows.glsl).
+		static constexpr const char* k_ShadowLayerName = "u_ShadowLayer";
 		/// Name of the storage block holding the environment's irradiance coefficients (Renderer3D_Pbr.glsl).
 		static constexpr const char* k_EnvironmentShBlockName = "DE_EnvironmentSh";
 		/// Name of the environment's prefiltered specular cube map a shader declares (Renderer3D_Pbr.glsl).
@@ -346,8 +348,9 @@ namespace Dingo
 		const uint8_t* GetPushConstantData() const { return m_PushConstants; }
 
 		// Binds Renderer3D's shadows to the shader's ShadowData block, u_ShadowAtlas texture and
-		// u_ShadowSampler sampler (Shadows.glsl), each at whatever binding the shader gave it.
-		void SetShadowResources(GraphicsBuffer* shadowData, Texture* atlas, Sampler* sampler);
+		// u_ShadowSampler sampler (Shadows.glsl), and the second depth layer to u_ShadowLayer if it declares one,
+		// each at whatever binding the shader gave it.
+		void SetShadowResources(GraphicsBuffer* shadowData, Texture* atlas, Sampler* sampler, Texture* layer = nullptr);
 
 		// Binds Renderer3D's image-based lighting to the shader's DE_EnvironmentSh storage block,
 		// u_EnvironmentSpecular, u_EnvironmentBrdf and u_EnvironmentSampler, each at whatever binding the
@@ -409,6 +412,7 @@ namespace Dingo
 		GraphicsBuffer*      m_ShadowDataBuffer   = nullptr;
 		Texture*             m_ShadowAtlas        = nullptr;
 		Sampler*             m_ShadowSampler      = nullptr;
+		Texture*             m_ShadowLayer        = nullptr;
 		GraphicsBuffer*      m_EnvironmentSh      = nullptr;
 		Texture*             m_EnvironmentSpecular = nullptr;
 		Texture*             m_EnvironmentBrdf    = nullptr;

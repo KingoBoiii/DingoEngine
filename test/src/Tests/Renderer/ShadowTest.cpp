@@ -3,6 +3,7 @@
 #include "DingoEngine/Graphics/Renderer3DAccess.h"
 
 #include <glm/gtc/color_space.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -150,6 +151,149 @@ namespace Dingo
 			pixels.Data = data;
 			return PixelAt(pixels, pixel);
 		}
+
+		enum FilterImage : size_t
+		{
+			SunPcf, SunPcssNoAngle, SunPcss, SunHard, AcnePcss, EcsPcf, EcsPcssNoAngle, EcsPcss, CubePcf, CubePcss15, CubePcss8,
+			SpotPcf, SpotPcssNoRadius, SpotPcss, PointPcf, PointPcssNoRadius, PointSeam,
+			SpotCubePcf, SpotCubePcss, PointCubePcf, PointCubePcss, CornerPcf, CornerPcss, CornerOff, LedgePcf, LedgePcss,
+			RailPcf, RailPcss
+		};
+
+		constexpr float k_FilterAngle = 8.0f;
+		constexpr int k_FilterProbeFrames = 7;
+		// Floor points on the box's shadow edge cast by its corner edge at x = -0.5, z = 0.5 (it lands at
+		// -0.5 - 0.5h, 0.5 - 0.3h), 0.15 m and 1.3 m up the box: crossed along z.
+		const glm::vec3 k_ContactEdge{ -0.575f, 0.0f, 0.455f };
+		const glm::vec3 k_TipEdge{ -1.15f, 0.0f, 0.11f };
+		const glm::vec3 k_CubeFoot{ 0.0f, 0.0f, 3.0f };
+		constexpr float k_CubeHeight = 0.6f;
+		constexpr float k_LocalFilterRadius = 0.5f;
+		// The spot box's shadow edge on the floor runs z = (x + 3) / 7 from its contact with the base out to x = 1.67.
+		const glm::vec3 k_SpotContactEdge{ 0.575f, 0.0f, 0.5107f };
+		const glm::vec3 k_SpotTipEdge{ 1.5f, 0.0f, 0.6429f };
+		// The point sheet's shadow starts at x = 2.1 on the floor and runs along z from 0 to 1, 0.1 m past the line
+		// x = 2 where the -y and +x cube faces meet: a kernel on the -y side reaches into the +x face.
+		// A floating 0.1 m cube 0.6 m up, and where its shadow lands on the floor.
+		const glm::vec3 k_SpotCube{ 2.1f, 0.6f, 0.0f };
+		const glm::vec3 k_SpotCubeShadow{ 3.0f, 0.0f, 0.0f };
+		const glm::vec3 k_PointCube{ 0.7f, 0.6f, 0.56f };
+		const glm::vec3 k_PointCubeShadow{ 1.0f, 0.0f, 0.8f };
+		// Light radii that keep each cube's penumbra (R (d - b) / b at its shadow: 0.053 m and 0.026 m) under its shadow's half-width.
+		constexpr float k_SpotCubeRadius = 0.3f;
+		constexpr float k_PointCubeRadius = 0.06f;
+		constexpr float k_SeamNear = 1.95f;
+		constexpr float k_SeamLit = 1.75f;
+		constexpr float k_SeamDarkening = 20.0f / 255.0f;
+		// Dustlight's room corner at 15:00: its sun grazes the inside of the east wall (x = 0) at 84 degrees, and the 0.3 m
+		// ceiling and south wall that meet that wall are all that shadow it. A 256-texel cascade gives the corner about
+		// the texels per pixel Dustlight's frame has.
+		const glm::vec3 k_CornerSunDirection = glm::normalize(glm::vec3(0.107f, -0.735f, 0.670f));
+		constexpr float k_CornerSunIntensity = 5.0f;
+		constexpr float k_CornerHeight = 5.0f;
+		constexpr float k_CornerWall = 0.3f;
+		constexpr uint32_t k_CornerCascadeResolution = 256;
+		// Dustlight's alcove at 10:00 under an 8 degree sun: the roof edge of a 5.3 m block lies 7 m up the light from the
+		// floor beside it, so its penumbra there is the full MaxPenumbraRadius wide, and the floor's tail of it is lit
+		// only a few percent: where Low quality's 8 search taps all find the block, the 16-tap filter still sees sky.
+		const glm::vec3 k_LedgeSunDirection = glm::normalize(glm::vec3(-0.107f, -0.735f, 0.670f));
+		constexpr float k_LedgeHeight = 5.3f;
+		// A 0.4 m rail along x in front of the block's penumbra, as Dustlight's 1 m alcove rail stands in front of its
+		// roof edge's: the floor in its short shadow is dark, though the block alone would light it 40 to 90 percent.
+		const glm::vec3 k_RailMin{ -1.8f, 0.0f, -3.0f };
+		const glm::vec3 k_RailMax{ -0.5f, 0.4f, -2.9f };
+
+		// The share of a sun of half-angle halfAngle (radians) that `point` sees past a long straight edge through
+		// edgePoint along edgeDirection (the block's roof edge along z, the rail's top along x): the sun's disk cut by
+		// the plane through the point and the edge.
+		float SunPastEdge(const glm::vec3& edgePoint, const glm::vec3& edgeDirection, const glm::vec3& point, const glm::vec3& towardSun, float halfAngle)
+		{
+			const glm::vec3 open = -glm::normalize(glm::cross(edgePoint - point, edgeDirection));
+			const float t = glm::clamp(std::asin(glm::dot(open, towardSun)) / halfAngle, -1.0f, 1.0f);
+			return 0.5f + (t * std::sqrt(1.0f - t * t) + std::asin(t)) / glm::pi<float>();
+		}
+
+		struct EdgeProfile
+		{
+			int Between = 0;
+			float Lo = 1.0f;
+			float Hi = 0.0f;
+			float Furthest = 0.0f; // the largest distance of any value from Lo or Hi
+		};
+
+		EdgeProfile ProfileEdge(const std::vector<uint8_t>& data, const glm::mat4& viewProjection, const glm::vec3& center, float halfLength)
+		{
+			constexpr uint32_t k_CheckWidth = 320;
+			constexpr uint32_t k_CheckHeight = 240;
+			std::vector<float> values;
+			glm::ivec2 last{ -1 };
+			for (int i = 0; i <= 600; ++i)
+			{
+				const glm::ivec2 pixel = ToPixel(viewProjection, center + glm::vec3(0.0f, 0.0f, halfLength * (2.0f * static_cast<float>(i) / 600.0f - 1.0f)), k_CheckWidth, k_CheckHeight);
+				if (pixel == last)
+					continue;
+				last = pixel;
+				values.push_back(PixelAt(data, k_CheckWidth, pixel).g);
+			}
+			EdgeProfile profile;
+			for (float value : values)
+			{
+				profile.Lo = (std::min)(profile.Lo, value);
+				profile.Hi = (std::max)(profile.Hi, value);
+			}
+			for (float value : values)
+			{
+				profile.Between += value > profile.Lo + 2.0f / 255.0f && value < profile.Hi - 2.0f / 255.0f ? 1 : 0;
+				profile.Furthest = (std::max)(profile.Furthest, (std::min)(value - profile.Lo, profile.Hi - value));
+			}
+			return profile;
+		}
+
+		PerspectiveCamera LedgeCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ -3.0f, 3.0f, 2.5f });
+			camera.SetTarget({ -0.8f, 0.0f, 0.0f });
+			return camera;
+		}
+
+		PerspectiveCamera RailCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ -1.0f, 1.8f, -1.0f });
+			camera.SetTarget({ -1.0f, 0.0f, -2.7f });
+			return camera;
+		}
+
+		// A 0.4 m slab whose top is 7 m up the 10:00 sun from the floor, and a 1 m rail wholly under it in the light's view, as
+		// Dustlight's alcove rail is under its ceiling: the rail's shadow ends 0.15 m inside the slab shadow's edge, so the
+		// slab's 0.5 m penumbra, measured from the slab alone, would light the floor in the rail's umbra.
+		const glm::vec3 k_HiddenSlabMin{ -8.0f, 4.75f, -12.0f };
+		const glm::vec3 k_HiddenSlabMax{ 8.0f, 5.15f, -3.0f };
+		const glm::vec3 k_HiddenRailMin{ -1.5f, 0.0f, 0.535f };
+		const glm::vec3 k_HiddenRailMax{ 1.5f, 1.0f, 0.635f };
+
+		enum LayerImage : size_t
+		{
+			HiddenPcf, HiddenOff, HiddenOn, HiddenAgain, HiddenMoved, HiddenMirrored, HiddenInstanced, HiddenCacheOff, ReceiverOff, ReceiverOn,
+			PairLedgeOff, PairLedgeOn, PairRailOff, PairRailOn, PairCornerOff, PairCornerOn, LayerImageCount
+		};
+
+		PerspectiveCamera HiddenCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ 0.0f, 2.0f, 3.6f });
+			camera.SetTarget({ 0.0f, 0.0f, 1.3f });
+			return camera;
+		}
+
+		PerspectiveCamera CornerCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ -12.0f, 2.5f, 7.0f });
+			camera.SetTarget({ 0.0f, 3.5f, 1.0f });
+			return camera;
+		}
 	}
 
 	void ShadowTest::Initialize()
@@ -183,6 +327,15 @@ namespace Dingo
 		m_DefaultSettings = renderer.GetShadowSettings();
 		Renderer3DShadowSettings settings = m_DefaultSettings;
 		settings.DebugCascades = args.Get("shadow-cascades").has_value();
+		if (auto filter = args.Get("shadow-filter"))
+			settings.Filter = *filter == "pcss" ? ShadowFilter::PCSS : (*filter == "hard" ? ShadowFilter::Hard : ShadowFilter::PCF);
+		settings.DebugPenumbra = args.Get("shadow-penumbra").has_value();
+		if (settings.DebugPenumbra)
+			settings.Filter = ShadowFilter::PCSS;
+		if (auto angle = args.Get("shadow-angle"))
+			m_SunSourceAngle = std::strtof(std::string(*angle).c_str(), nullptr);
+		if (auto radius = args.Get("shadow-radius"))
+			m_LocalSourceRadius = std::strtof(std::string(*radius).c_str(), nullptr);
 		renderer.SetShadowSettings(settings);
 
 		m_Camera = CameraFor(m_Mode, m_AspectRatio);
@@ -355,8 +508,11 @@ namespace Dingo
 				spot.InnerConeAngle = 25.0f;
 				spot.OuterConeAngle = 40.0f;
 				spot.CastShadows = shadows;
+				spot.SourceRadius = m_LocalSourceRadius;
 				renderer.SubmitLight(spot);
 				const ShadowProbeLight spotLight = renderer.GetLastSubmittedLight();
+				if (m_Variant.Cube)
+					renderer.SubmitMesh(box, Box(k_SpotCube, glm::vec3(0.1f)), { 0.8f, 0.8f, 0.8f, 1.0f });
 				renderer.SubmitMesh(m_Variant.SpotCaster == 2 ? renderer.GetSphereMesh() : box, Box({ 0.0f, 0.5f, 0.0f }, glm::vec3(1.0f)), { 0.8f, 0.4f, 0.3f, 1.0f }, nullptr, m_Variant.SpotCaster == 0 ? ShadowCasting::On : ShadowCasting::ShadowsOnly);
 				if (probes)
 				{
@@ -388,11 +544,16 @@ namespace Dingo
 				point.Intensity = 1.5f;
 				point.Range = 12.0f;
 				point.CastShadows = shadows;
+				point.SourceRadius = m_LocalSourceRadius;
 				renderer.SubmitLight(point);
 				if (probes)
 					renderer.AddShadowProbe(renderer.GetLastSubmittedLight(), k_PointBehind, k_PointBehindKey);
 				for (const glm::vec2 offset : { glm::vec2(1, 0), glm::vec2(-1, 0), glm::vec2(0, 1), glm::vec2(0, -1) })
 					renderer.SubmitMesh(box, Box({ offset.x * k_PillarRing, 0.6f, offset.y * k_PillarRing }, { 0.6f, 1.2f, 0.6f }), { 0.4f, 0.5f, 0.8f, 1.0f });
+				if (m_Variant.Cube)
+					renderer.SubmitMesh(box, Box(k_PointCube, glm::vec3(0.1f)), { 0.8f, 0.8f, 0.8f, 1.0f });
+				if (m_Variant.PointSlab)
+					renderer.SubmitMesh(box, Box({ 1.25f, 0.975f, 0.25f }, { 0.3f, 0.05f, 0.5f }), { 0.4f, 0.5f, 0.8f, 1.0f });
 				renderer.SubmitMesh(renderer.GetSphereMesh(), Box(k_PointPosition, glm::vec3(0.2f)), glm::vec4(1.0f), nullptr, ShadowCasting::Off);
 			}
 			else
@@ -415,9 +576,10 @@ namespace Dingo
 		}
 
 		DirectionalLight sun;
-		sun.Intensity = 1.0f;
+		sun.Intensity = m_Variant.Corner ? k_CornerSunIntensity : 1.0f;
 		sun.CastShadows = shadows;
-		sun.Direction = mode == Mode::Acne ? k_GrazingDirection : mode == Mode::Skinned ? k_FoxSunDirection : k_SunDirection;
+		sun.SourceAngle = m_SunSourceAngle;
+		sun.Direction = m_Variant.Ledge || m_Variant.Hidden != 0 ? k_LedgeSunDirection : m_Variant.Corner ? k_CornerSunDirection : mode == Mode::Acne ? k_GrazingDirection : mode == Mode::Skinned ? k_FoxSunDirection : k_SunDirection;
 		renderer.SubmitLight(sun);
 		renderer.SetAmbientLight(glm::vec3(1.0f), 0.3f);
 
@@ -460,10 +622,54 @@ namespace Dingo
 
 			case Mode::Sun:
 			default:
+				if (m_Variant.Hidden != 0)
+				{
+					renderer.SubmitMesh(box, Box({ 0.0f, -0.05f, -2.0f }, { 16.0f, 0.1f, 20.0f }), k_FloorColor, nullptr, m_Variant.Hidden == 4 ? ShadowCasting::Off : ShadowCasting::On);
+					renderer.SubmitMesh(box, Box(0.5f * (k_HiddenSlabMin + k_HiddenSlabMax), k_HiddenSlabMax - k_HiddenSlabMin), k_FloorColor);
+					const glm::vec3 shift{ m_Variant.HiddenShift, 0.0f, 0.0f };
+					const glm::vec3 size = k_HiddenRailMax - k_HiddenRailMin;
+					const glm::vec3 center = 0.5f * (k_HiddenRailMin + k_HiddenRailMax) + shift;
+					if (m_Variant.Hidden == 3)
+					{
+						const glm::vec3 piece{ size.x / 8.0f, size.y, size.z };
+						for (int i = 0; i < 8; ++i)
+							renderer.SubmitMesh(box, Box({ k_HiddenRailMin.x + shift.x + piece.x * (static_cast<float>(i) + 0.5f), center.y, center.z }, piece), k_FloorColor);
+					}
+					else
+					{
+						const glm::mat4 mirror = m_Variant.Hidden == 2 ? glm::scale(glm::mat4(1.0f), { -1.0f, 1.0f, 1.0f }) : glm::mat4(1.0f);
+						renderer.SubmitMesh(box, Box(center, size) * mirror, k_FloorColor);
+					}
+					break;
+				}
+				if (m_Variant.Ledge)
+				{
+					renderer.SubmitMesh(box, Box({ 3.0f, 0.5f * k_LedgeHeight, 0.0f }, { 6.0f, k_LedgeHeight, 16.0f }), k_FloorColor);
+					renderer.SubmitMesh(box, Box({ 1.0f, -0.05f, 0.0f }, { 10.0f, 0.1f, 16.0f }), k_FloorColor);
+					renderer.SubmitMesh(box, Box(0.5f * (k_RailMin + k_RailMax), k_RailMax - k_RailMin), k_FloorColor);
+					break;
+				}
+				if (m_Variant.Corner)
+				{
+					// The east wall, the ceiling over it, the south wall at z = 0 and the floor; open to the west and north.
+					constexpr float h = k_CornerHeight;
+					constexpr float t = k_CornerWall;
+					const glm::vec3 boxes[4][2] = {
+						{ { 0.0f, 0.0f, -t }, { t, h, 8.0f } },
+						{ { -6.0f, h, -t }, { t, h + t, 8.0f } },
+						{ { -6.0f, 0.0f, -t }, { t, h, 0.0f } },
+						{ { -6.0f, -t, -t }, { t, 0.0f, 8.0f } },
+					};
+					for (const auto& [lo, hi] : boxes)
+						renderer.SubmitMesh(box, Box((lo + hi) * 0.5f, hi - lo), k_FloorColor);
+					break;
+				}
 				renderer.SubmitMesh(box, Box({ 0.0f, -0.05f, 0.0f }, { 60.0f, 0.1f, 60.0f }), k_FloorColor);
 				renderer.SubmitMesh(box, Box({ 0.0f, 1.0f, 0.0f }, k_BoxSize), { 0.8f, 0.4f, 0.3f, 1.0f });
 				renderer.SubmitMesh(box, Box(k_NearPillar, k_PillarSize), { 0.4f, 0.5f, 0.8f, 1.0f });
 				renderer.SubmitMesh(box, Box(k_FarPillar, k_PillarSize), { 0.4f, 0.8f, 0.5f, 1.0f });
+				if (m_Variant.Cube)
+					renderer.SubmitMesh(box, Box({ k_CubeFoot.x, k_CubeHeight, k_CubeFoot.z }, glm::vec3(0.1f)), { 0.8f, 0.8f, 0.8f, 1.0f });
 				renderer.SubmitMesh(renderer.GetSphereMesh(), Box({ 2.5f + m_Variant.SphereShift, 0.6f, -1.0f }, glm::vec3(1.2f)), { 0.9f, 0.9f, 0.4f, 1.0f });
 				break;
 		}
@@ -883,6 +1089,12 @@ namespace Dingo
 			const SpotLight light = casting.ToLight(Transform3DComponent());
 			Check(light.CastShadows && light.ShadowStrength == 0.5f && light.ShadowCasterGroups == 6u && !component.ToLight(Transform3DComponent()).CastShadows,
 				"SpotLightComponent::ToLight carries CastShadows, ShadowStrength and ShadowCasterGroups");
+			casting.SourceRadius = 0.37f;
+			PointLightComponent pointCasting;
+			pointCasting.SourceRadius = 0.21f;
+			Check(casting.ToLight(Transform3DComponent()).SourceRadius == 0.37f && pointCasting.ToLight(Transform3DComponent()).SourceRadius == 0.21f
+					&& component.ToLight(Transform3DComponent()).SourceRadius == SpotLight().SourceRadius,
+				"SpotLightComponent::ToLight and PointLightComponent::ToLight carry SourceRadius");
 		}
 
 		// Shadow slots go by rank even when every light fits the budget: ten casting spot lights in a
@@ -1155,6 +1367,645 @@ namespace Dingo
 		}
 	}
 
+	void ShadowTest::RunFilterChecks()
+	{
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
+		const PerspectiveCamera sunCamera = CameraFor(Mode::Sun, aspect);
+		const PerspectiveCamera acneCamera = CameraFor(Mode::Acne, aspect);
+
+		const Renderer3DShadowSettings original = renderer.GetShadowSettings();
+		const float originalAngle = m_SunSourceAngle;
+		const float originalRadius = m_LocalSourceRadius;
+		DirectionalLightComponent& component = m_EntitySun.GetComponent<DirectionalLightComponent>();
+		const float originalComponentAngle = component.SourceAngle;
+
+		auto setFilter = [&renderer](ShadowFilter filter)
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.Filter = filter;
+			settings.DebugPenumbra = false;
+			renderer.SetShadowSettings(settings);
+		};
+
+		std::array<Framebuffer*, k_FilterImageCount> targets{};
+		for (Framebuffer*& target : targets)
+		{
+			m_CacheTargets.push_back(MakeTarget("ShadowTest filters"));
+			target = m_CacheTargets.back();
+		}
+
+		auto drawSun = [&](FilterImage image, ShadowFilter filter, float angle)
+		{
+			setFilter(filter);
+			m_SunSourceAngle = angle;
+			DrawInto(targets[image], Mode::Sun, true, sunCamera);
+		};
+		drawSun(SunPcf, ShadowFilter::PCF, 0.0f);
+		drawSun(SunPcssNoAngle, ShadowFilter::PCSS, 0.0f);
+		drawSun(SunPcss, ShadowFilter::PCSS, k_FilterAngle);
+		drawSun(SunHard, ShadowFilter::Hard, k_FilterAngle);
+
+		m_Variant.Cube = true;
+		drawSun(CubePcf, ShadowFilter::PCF, 0.0f);
+		drawSun(CubePcss15, ShadowFilter::PCSS, 1.5f);
+		drawSun(CubePcss8, ShadowFilter::PCSS, k_FilterAngle);
+		m_Variant.Cube = false;
+
+		setFilter(ShadowFilter::PCSS);
+		m_SunSourceAngle = k_FilterAngle;
+		DrawInto(targets[AcnePcss], Mode::Acne, true, acneCamera);
+
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.CascadeResolution = k_CornerCascadeResolution;
+			renderer.SetShadowSettings(settings);
+		}
+		const PerspectiveCamera cornerCamera = CornerCamera(aspect);
+		m_Variant.Corner = true;
+		auto drawCorner = [&](FilterImage image, ShadowFilter filter, bool shadows)
+		{
+			setFilter(filter);
+			m_SunSourceAngle = 1.5f;
+			DrawInto(targets[image], Mode::Sun, shadows, cornerCamera);
+		};
+		drawCorner(CornerPcf, ShadowFilter::PCF, true);
+		drawCorner(CornerPcss, ShadowFilter::PCSS, true);
+		drawCorner(CornerOff, ShadowFilter::PCF, false);
+		m_Variant.Corner = false;
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.CascadeResolution = original.CascadeResolution;
+			settings.SoftQuality = ShadowSoftQuality::Low;
+			settings.MaxPenumbraRadius = 0.5f;
+			renderer.SetShadowSettings(settings);
+		}
+		const PerspectiveCamera ledgeCamera = LedgeCamera(aspect);
+		m_Variant.Ledge = true;
+		m_SunSourceAngle = k_FilterAngle;
+		setFilter(ShadowFilter::PCF);
+		DrawInto(targets[LedgePcf], Mode::Sun, true, ledgeCamera);
+		setFilter(ShadowFilter::PCSS);
+		DrawInto(targets[LedgePcss], Mode::Sun, true, ledgeCamera);
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = ShadowSoftQuality::High;
+			renderer.SetShadowSettings(settings);
+		}
+		const PerspectiveCamera railCamera = RailCamera(aspect);
+		setFilter(ShadowFilter::PCF);
+		DrawInto(targets[RailPcf], Mode::Sun, true, railCamera);
+		setFilter(ShadowFilter::PCSS);
+		DrawInto(targets[RailPcss], Mode::Sun, true, railCamera);
+		m_Variant.Ledge = false;
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = original.SoftQuality;
+			settings.MaxPenumbraRadius = original.MaxPenumbraRadius;
+			renderer.SetShadowSettings(settings);
+		}
+
+		const PerspectiveCamera spotCamera = CameraFor(Mode::Spot, aspect);
+		const PerspectiveCamera pointCamera = CameraFor(Mode::Point, aspect);
+		auto drawLocal = [&](FilterImage image, Mode mode, ShadowFilter filter, float radius)
+		{
+			setFilter(filter);
+			m_LocalSourceRadius = radius;
+			DrawInto(targets[image], mode, true, mode == Mode::Spot ? spotCamera : pointCamera);
+		};
+		drawLocal(SpotPcf, Mode::Spot, ShadowFilter::PCF, 0.0f);
+		drawLocal(SpotPcssNoRadius, Mode::Spot, ShadowFilter::PCSS, 0.0f);
+		drawLocal(SpotPcss, Mode::Spot, ShadowFilter::PCSS, k_LocalFilterRadius);
+		drawLocal(PointPcf, Mode::Point, ShadowFilter::PCF, 0.0f);
+		drawLocal(PointPcssNoRadius, Mode::Point, ShadowFilter::PCSS, 0.0f);
+		m_Variant.PointSlab = true;
+		drawLocal(PointSeam, Mode::Point, ShadowFilter::PCSS, k_LocalFilterRadius);
+		m_Variant.PointSlab = false;
+
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = ShadowSoftQuality::Low;
+			settings.MaxPenumbraRadius = 0.5f;
+			renderer.SetShadowSettings(settings);
+		}
+		m_Variant.Cube = true;
+		drawLocal(SpotCubePcf, Mode::Spot, ShadowFilter::PCF, 0.0f);
+		drawLocal(SpotCubePcss, Mode::Spot, ShadowFilter::PCSS, k_SpotCubeRadius);
+		drawLocal(PointCubePcf, Mode::Point, ShadowFilter::PCF, 0.0f);
+		drawLocal(PointCubePcss, Mode::Point, ShadowFilter::PCSS, k_PointCubeRadius);
+		m_Variant.Cube = false;
+		m_LocalSourceRadius = originalRadius;
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = original.SoftQuality;
+			settings.MaxPenumbraRadius = original.MaxPenumbraRadius;
+			renderer.SetShadowSettings(settings);
+		}
+
+		auto drawEntities = [&](FilterImage image, ShadowFilter filter, float angle)
+		{
+			setFilter(filter);
+			component.SourceAngle = angle;
+			Application::Get().GetSceneRenderer().Render(*m_EntityScene, targets[image]);
+		};
+		drawEntities(EcsPcf, ShadowFilter::PCF, 0.0f);
+		drawEntities(EcsPcssNoAngle, ShadowFilter::PCSS, 0.0f);
+		drawEntities(EcsPcss, ShadowFilter::PCSS, k_FilterAngle);
+
+		component.SourceAngle = originalComponentAngle;
+		m_SunSourceAngle = originalAngle;
+		renderer.SetShadowSettings(original);
+
+		struct Reads
+		{
+			std::array<std::vector<uint8_t>, k_FilterImageCount> Images;
+			int Pending = static_cast<int>(k_FilterImageCount);
+		};
+		const auto reads = std::make_shared<Reads>();
+		const std::weak_ptr<int> alive = m_Alive;
+		for (size_t i = 0; i < targets.size(); ++i)
+		{
+			targets[i]->GetAttachment(0)->ReadPixels([this, alive, reads, i](const TexturePixels& pixels)
+			{
+				if (alive.expired())
+					return;
+				reads->Images[i] = pixels.Data;
+				if (--reads->Pending == 0)
+					CheckFilterPixels(reads->Images);
+			});
+		}
+
+		m_FilterProbeSaved = original;
+		m_FilterProbeSavedAngle = originalAngle;
+		m_FilterProbePhase = 0;
+		m_FilterProbeLeft = k_FilterProbeFrames;
+		for (std::vector<float>& answers : m_FilterProbeAnswers)
+			answers.clear();
+	}
+
+	void ShadowTest::CheckFilterPixels(const std::array<std::vector<uint8_t>, k_FilterImageCount>& images)
+	{
+		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
+		const glm::mat4 sunViewProjection = CameraFor(Mode::Sun, aspect).GetViewProjectionMatrix();
+		const glm::mat4 acneViewProjection = CameraFor(Mode::Acne, aspect).GetViewProjectionMatrix();
+		const glm::mat4 spotViewProjection = CameraFor(Mode::Spot, aspect).GetViewProjectionMatrix();
+		const glm::mat4 pointViewProjection = CameraFor(Mode::Point, aspect).GetViewProjectionMatrix();
+
+		Check(!images[SunPcf].empty() && images[SunPcf] == images[SunPcssNoAngle],
+			"PCSS with a sun SourceAngle of 0 draws the PCF picture to the byte");
+
+		const EdgeProfile pcfTip = ProfileEdge(images[SunPcf], sunViewProjection, k_TipEdge, 0.35f);
+		const EdgeProfile contact = ProfileEdge(images[SunPcss], sunViewProjection, k_ContactEdge, 0.3f);
+		const EdgeProfile tip = ProfileEdge(images[SunPcss], sunViewProjection, k_TipEdge, 0.35f);
+		Check(contact.Hi - contact.Lo > 0.1f && tip.Hi - tip.Lo > 0.1f && contact.Between + 2 <= tip.Between && tip.Between >= pcfTip.Between + 2,
+			std::format("PCSS contact hardening: the penumbra is {} pixels where the box's shadow meets its base and {} at its far tip (PCF {} there)",
+				contact.Between, tip.Between, pcfTip.Between));
+
+		const EdgeProfile hardContact = ProfileEdge(images[SunHard], sunViewProjection, k_ContactEdge, 0.3f);
+		const EdgeProfile hardTip = ProfileEdge(images[SunHard], sunViewProjection, k_TipEdge, 0.35f);
+		Check(hardContact.Hi - hardContact.Lo > 0.1f && hardTip.Hi - hardTip.Lo > 0.1f && hardContact.Lo < 0.75f * hardContact.Hi
+				&& hardContact.Furthest <= 3.0f / 255.0f && hardTip.Furthest <= 3.0f / 255.0f,
+			std::format("Hard shadows have no values between lit and shadowed across the box's shadow edge ({:.3f} at most away from lit or shadowed, {} between; lit {:.3f}, shadowed {:.3f})",
+				(std::max)(hardContact.Furthest, hardTip.Furthest), hardContact.Between + hardTip.Between, hardTip.Hi, hardTip.Lo));
+
+		{
+			const glm::vec4 lit = PixelAt(images[CubePcf], k_CheckWidth, ToPixel(sunViewProjection, { 3.0f, 0.0f, -2.0f }, k_CheckWidth, k_CheckHeight));
+			float umbra[3] = {};
+			const FilterImage cubeImages[3] = { CubePcf, CubePcss15, CubePcss8 };
+			const glm::ivec2 center = ToPixel(sunViewProjection, ShadowOnFloor(k_CubeFoot, k_CubeHeight, k_SunDirection), k_CheckWidth, k_CheckHeight);
+			for (int image = 0; image < 3; ++image)
+			{
+				float darkest = 1.0f;
+				for (int dy = -1; dy <= 1; ++dy)
+					for (int dx = -1; dx <= 1; ++dx)
+						darkest = (std::min)(darkest, PixelAt(images[cubeImages[image]], k_CheckWidth, center + glm::ivec2(dx, dy)).g);
+				umbra[image] = darkest;
+			}
+			Check(umbra[0] < 0.75f * lit.g && umbra[1] < 0.75f * lit.g && umbra[2] < 0.75f * lit.g
+					&& std::abs(umbra[1] - umbra[0]) <= 0.08f && std::abs(umbra[2] - umbra[0]) <= 0.08f,
+				std::format("PCSS keeps the shadow of a floating 0.1 m cube: umbra {:.3f} at 1.5 degrees and {:.3f} at 8, PCF {:.3f}, lit floor {:.3f} (each under 0.75 of lit, within 0.08 of PCF)",
+					umbra[1], umbra[2], umbra[0], lit.g));
+		}
+
+		Check(!images[SpotPcf].empty() && images[SpotPcf] == images[SpotPcssNoRadius],
+			"PCSS with a spot light SourceRadius of 0 draws the PCF picture to the byte");
+		Check(!images[PointPcf].empty() && images[PointPcf] == images[PointPcssNoRadius],
+			"PCSS with a point light SourceRadius of 0 draws the PCF picture to the byte");
+
+		{
+			const EdgeProfile pcfTip = ProfileEdge(images[SpotPcf], spotViewProjection, k_SpotTipEdge, 0.35f);
+			const EdgeProfile contact = ProfileEdge(images[SpotPcss], spotViewProjection, k_SpotContactEdge, 0.3f);
+			const EdgeProfile tip = ProfileEdge(images[SpotPcss], spotViewProjection, k_SpotTipEdge, 0.35f);
+			Check(contact.Hi - contact.Lo > 0.1f && tip.Hi - tip.Lo > 0.1f && contact.Between + 2 <= tip.Between && tip.Between >= pcfTip.Between + 2,
+				std::format("spot PCSS contact hardening: the penumbra is {} pixels where the box's shadow meets its base and {} at its far end (PCF {} there)",
+					contact.Between, tip.Between, pcfTip.Between));
+		}
+
+		{
+			const auto floorAt = [&](float x, float z)
+			{
+				return PixelAt(images[PointSeam], k_CheckWidth, ToPixel(pointViewProjection, { x, 0.0f, z }, k_CheckWidth, k_CheckHeight)).g;
+			};
+			float darkening = 0.0f;
+			for (const float z : { 0.3f, 0.5f, 0.7f })
+				darkening += (floorAt(k_SeamLit, z) - floorAt(k_SeamNear, z)) / 3.0f;
+			const float shadowed = floorAt(2.4f, 0.5f);
+			const float lit = floorAt(k_SeamLit, 0.5f);
+			Check(shadowed < 0.75f * lit && darkening >= k_SeamDarkening,
+				std::format("PCSS point penumbra reaches across the -y/+x cube-face boundary: the floor 5 cm short of it is {:.3f} darker than 20 cm further out, at least {:.3f} (shadowed {:.3f}, lit {:.3f})",
+					darkening, k_SeamDarkening, shadowed, lit));
+
+			float across = 0.0f, left = 0.0f, right = 0.0f;
+			for (const float z : { 0.3f, 0.5f, 0.7f })
+			{
+				across += std::abs(floorAt(1.98f, z) - floorAt(2.02f, z)) / 3.0f;
+				left += std::abs(floorAt(1.94f, z) - floorAt(1.98f, z)) / 3.0f;
+				right += std::abs(floorAt(2.02f, z) - floorAt(2.06f, z)) / 3.0f;
+			}
+			Check(across <= (std::max)(left, right) + 4.0f / 255.0f,
+				std::format("PCSS point penumbra is continuous across the -y/+x cube-face boundary: the change over the 4 cm around it is {:.3f}, at most the 4 cm either side ({:.3f}, {:.3f}) plus 4/255",
+					across, left, right));
+		}
+
+		const auto checkCube = [&](const char* name, float radius, FilterImage pcf, FilterImage pcss, const glm::mat4& viewProjection, const glm::vec3& shadow)
+		{
+			const auto umbra = [&](FilterImage image)
+			{
+				const glm::ivec2 center = ToPixel(viewProjection, shadow, k_CheckWidth, k_CheckHeight);
+				float darkest = 1.0f;
+				for (int dy = -1; dy <= 1; ++dy)
+					for (int dx = -1; dx <= 1; ++dx)
+						darkest = (std::min)(darkest, PixelAt(images[image], k_CheckWidth, center + glm::ivec2(dx, dy)).g);
+				return darkest;
+			};
+			const float lit = PixelAt(images[pcf], k_CheckWidth, ToPixel(viewProjection, shadow + glm::vec3(0.0f, 0.0f, 0.7f), k_CheckWidth, k_CheckHeight)).g;
+			const float umbraPcf = umbra(pcf);
+			const float umbraPcss = umbra(pcss);
+			const EdgeProfile pcfEdge = ProfileEdge(images[pcf], viewProjection, shadow, 0.25f);
+			const EdgeProfile pcssEdge = ProfileEdge(images[pcss], viewProjection, shadow, 0.25f);
+			Check(umbraPcss < 0.75f * lit && std::abs(umbraPcss - umbraPcf) <= 0.08f && pcssEdge.Between >= pcfEdge.Between,
+				std::format("PCSS keeps the shadow of a floating 0.1 m cube under a {} light (Low quality, radius {}): umbra {:.3f}, PCF {:.3f}, lit {:.3f}; {} edge pixels between lit and shadowed, PCF {}",
+					name, radius, umbraPcss, umbraPcf, lit, pcssEdge.Between, pcfEdge.Between));
+		};
+		checkCube("spot", k_SpotCubeRadius, SpotCubePcf, SpotCubePcss, spotViewProjection, k_SpotCubeShadow);
+		checkCube("point", k_PointCubeRadius, PointCubePcf, PointCubePcss, pointViewProjection, k_PointCubeShadow);
+
+		const glm::ivec2 block = ToPixel(acneViewProjection, k_AcneBlockShadow, k_CheckWidth, k_CheckHeight);
+		const std::vector<uint8_t>& acneOff = m_AcnePair.OffPixels;
+		if (acneOff.size() == images[AcnePcss].size() && !acneOff.empty())
+		{
+			int samples = 0, darker = 0;
+			for (int z = -3; z <= 3; ++z)
+			{
+				for (int x = -3; x <= 3; ++x)
+				{
+					const glm::ivec2 pixel = ToPixel(acneViewProjection, { static_cast<float>(x), 0.0f, static_cast<float>(z) }, k_CheckWidth, k_CheckHeight);
+					++samples;
+					darker += PixelAt(images[AcnePcss], k_CheckWidth, pixel).g < PixelAt(acneOff, k_CheckWidth, pixel).g - 2.0f / 255.0f ? 1 : 0;
+				}
+			}
+			const glm::vec4 blockOn = PixelAt(images[AcnePcss], k_CheckWidth, block);
+			const glm::vec4 blockOff = PixelAt(acneOff, k_CheckWidth, block);
+			Check(darker == 0 && blockOn.g < 0.75f * blockOff.g,
+				std::format("PCSS on the plane the sun grazes at 80 degrees doesn't shadow it ({} of {} points darker) and the block's shadow still darkens ({:.3f} against {:.3f})",
+					darker, samples, blockOn.g, blockOff.g));
+		}
+		else
+		{
+			Check(false, "the grazed plane's cache-off picture is available for the PCSS check");
+		}
+
+		{
+			// Floor points past the block's roof edge that the 8 degree sun still lights 8 to 30 percent; PCF has them in
+			// the umbra, so its value there is the umbra's.
+			const glm::mat4 ledgeViewProjection = LedgeCamera(aspect).GetViewProjectionMatrix();
+			const glm::vec3 towardSun = -k_LedgeSunDirection;
+			const float halfAngle = glm::radians(0.5f * k_FilterAngle);
+			int points = 0, black = 0;
+			float umbra = 1.0f, lit = 0.0f;
+			for (int zi = -3; zi <= 3; ++zi)
+			{
+				for (int xi = 0; xi <= 30; ++xi)
+				{
+					const glm::vec3 point{ -0.8f + 0.02f * static_cast<float>(xi), 0.0f, 0.1f * static_cast<float>(zi) };
+					const float sun = SunPastEdge({ 0.0f, k_LedgeHeight, 0.0f }, { 0.0f, 0.0f, 1.0f }, point, towardSun, halfAngle);
+					const glm::ivec2 pixel = ToPixel(ledgeViewProjection, point, k_CheckWidth, k_CheckHeight);
+					const float pcf = PixelAt(images[LedgePcf], k_CheckWidth, pixel).g;
+					lit = (std::max)(lit, pcf);
+					if (sun < 0.08f || sun > 0.3f)
+						continue;
+					umbra = (std::min)(umbra, pcf);
+					++points;
+					black += PixelAt(images[LedgePcss], k_CheckWidth, pixel).g <= pcf + 1.0f / 255.0f ? 1 : 0;
+				}
+			}
+			Check(points >= 20 && black == 0 && umbra < 0.5f * lit,
+				std::format("PCSS keeps the faint tail of a wide penumbra (Low quality): of {} floor points an 8 degree sun still lights 8 to 30 percent past a 5.3 m block's roof edge, {} read as dark as PCF's umbra ({:.3f}; lit {:.3f})",
+					points, black, umbra, lit));
+		}
+
+		{
+			// Floor points in the rail's umbra (none of the sun past its top edge) that the block alone would leave 40 to
+			// 90 percent lit: the search finds the block's far roof as well as the rail, and their average opens a filter
+			// wide enough to reach the lit floor past the rail's 0.4 m shadow. PCF has the points in the rail's umbra.
+			const glm::mat4 railViewProjection = RailCamera(aspect).GetViewProjectionMatrix();
+			const glm::vec3 towardSun = -k_LedgeSunDirection;
+			const float halfAngle = glm::radians(0.5f * k_FilterAngle);
+			const glm::vec3 railEdge{ 0.0f, k_RailMax.y, k_RailMax.z };
+			int points = 0, brighter = 0;
+			float most = 0.0f, umbra = 1.0f, lit = 0.0f;
+			for (int zi = 0; zi < 6; ++zi)
+			{
+				for (int xi = 0; xi < 8; ++xi)
+				{
+					const glm::vec3 point{ -1.15f + 0.05f * static_cast<float>(xi), 0.0f, k_RailMax.z + 0.04f + 0.04f * static_cast<float>(zi) };
+					const glm::ivec2 pixel = ToPixel(railViewProjection, point, k_CheckWidth, k_CheckHeight);
+					const float pcf = PixelAt(images[RailPcf], k_CheckWidth, pixel).g;
+					const float blockSun = SunPastEdge({ 0.0f, k_LedgeHeight, 0.0f }, { 0.0f, 0.0f, 1.0f }, point, towardSun, halfAngle);
+					if (SunPastEdge(railEdge, { 1.0f, 0.0f, 0.0f }, point, towardSun, halfAngle) > 0.001f || blockSun < 0.4f || blockSun > 0.9f)
+						continue;
+					++points;
+					umbra = (std::min)(umbra, pcf);
+					const float over = PixelAt(images[RailPcss], k_CheckWidth, pixel).g - pcf;
+					most = (std::max)(most, over);
+					brighter += over > 2.0f / 255.0f ? 1 : 0;
+				}
+			}
+			for (int xi = 0; xi < 8; ++xi)
+				lit = (std::max)(lit, PixelAt(images[RailPcf], k_CheckWidth, ToPixel(railViewProjection, { -1.6f + 0.05f * static_cast<float>(xi), 0.0f, -2.2f }, k_CheckWidth, k_CheckHeight)).g);
+			Check(points >= 20 && brighter == 0 && umbra < 0.5f * lit,
+				std::format("PCSS lets no light past a low caster's short shadow into a far caster's wide penumbra: of {} floor points in a 0.4 m rail's umbra that a 5.3 m block alone would leave 40 to 90 percent lit, {} brighter than PCF (most {:+.3f}; PCF {:.3f}, lit {:.3f})",
+					points, brighter, most, umbra, lit));
+		}
+
+		{
+			// The east wall's inside 5 to 45 cm under the ceiling, and 10 to 40 cm out from the south wall.
+			const glm::mat4 cornerViewProjection = CornerCamera(aspect).GetViewProjectionMatrix();
+			std::vector<glm::vec3> points;
+			for (int z = 1; z <= 5; ++z)
+				for (int row = 0; row < 5; ++row)
+					points.push_back({ 0.0f, k_CornerHeight - 0.05f - 0.1f * static_cast<float>(row), static_cast<float>(z) });
+			for (int y = 1; y <= 4; ++y)
+				for (int column = 1; column <= 4; ++column)
+					points.push_back({ 0.0f, static_cast<float>(y), 0.1f * static_cast<float>(column) });
+			int brighter = 0;
+			float shade = 1.0f;
+			for (const glm::vec3& point : points)
+			{
+				const glm::ivec2 pixel = ToPixel(cornerViewProjection, point, k_CheckWidth, k_CheckHeight);
+				const float pcf = PixelAt(images[CornerPcf], k_CheckWidth, pixel).g;
+				brighter += PixelAt(images[CornerPcss], k_CheckWidth, pixel).g > pcf + 2.0f / 255.0f ? 1 : 0;
+				shade = (std::min)(shade, PixelAt(images[CornerOff], k_CheckWidth, pixel).g - pcf);
+			}
+			Check(brighter == 0 && shade > 0.1f,
+				std::format("PCSS lets no light into the corner where the 0.3 m ceiling and south wall meet a wall the sun grazes (Dustlight at 15:00): {} of {} points brighter than PCF, which is at least {:.3f} darker than unshadowed there",
+					brighter, points.size(), shade));
+		}
+
+		size_t differing = 0;
+		if (images[EcsPcss].size() == images[EcsPcssNoAngle].size())
+		{
+			for (size_t i = 0; i < images[EcsPcss].size(); ++i)
+				differing += images[EcsPcss][i] != images[EcsPcssNoAngle][i] ? 1 : 0;
+		}
+		Check(!images[EcsPcf].empty() && images[EcsPcf] == images[EcsPcssNoAngle] && differing > 0,
+			std::format("a DirectionalLightComponent's SourceAngle reaches the renderer: 8 degrees under PCSS changes the picture ({} bytes), 0 matches PCF to the byte", differing));
+	}
+
+	void ShadowTest::UpdateFilterProbeChecks()
+	{
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
+		constexpr ShadowFilter filters[3] = { ShadowFilter::PCF, ShadowFilter::PCSS, ShadowFilter::Hard };
+
+		if (m_FilterProbeLeft == k_FilterProbeFrames)
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.Filter = filters[m_FilterProbePhase];
+			settings.DebugPenumbra = false;
+			renderer.SetShadowSettings(settings);
+			m_SunSourceAngle = k_FilterAngle;
+		}
+		DrawInto(m_ProbeTargets[0], Mode::Sun, true, CameraFor(Mode::Sun, aspect), true);
+		if (--m_FilterProbeLeft > 0)
+			return;
+
+		std::vector<float>& answers = m_FilterProbeAnswers[m_FilterProbePhase];
+		answers.push_back(renderer.GetShadowProbeResult(k_SunBehindKey).value_or(-1.0f));
+		answers.push_back(renderer.GetShadowProbeResult(k_SunOpenKey).value_or(-1.0f));
+		for (int i = 0; i < k_SweepProbes; ++i)
+			answers.push_back(renderer.GetShadowProbeResult(k_SweepKey + i).value_or(-1.0f));
+
+		if (m_FilterProbePhase < 2)
+		{
+			++m_FilterProbePhase;
+			m_FilterProbeLeft = k_FilterProbeFrames;
+			return;
+		}
+
+		renderer.SetShadowSettings(m_FilterProbeSaved);
+		m_SunSourceAngle = m_FilterProbeSavedAngle;
+		m_LayerChecksPending = true;
+
+		const std::vector<float>& pcf = m_FilterProbeAnswers[0];
+		int inBetween = 0;
+		for (size_t i = 2; i < pcf.size(); ++i)
+			inBetween += pcf[i] > 0.05f && pcf[i] < 0.95f ? 1 : 0;
+		for (int phase = 1; phase < 3; ++phase)
+		{
+			const std::vector<float>& other = m_FilterProbeAnswers[phase];
+			float largest = 0.0f;
+			for (size_t i = 0; i < pcf.size(); ++i)
+				largest = (std::max)(largest, std::abs(other[i] - pcf[i]));
+			Check(inBetween > 0 && pcf[0] >= 0.0f && pcf[0] < 0.05f && pcf[1] == 1.0f && largest <= 1e-4f,
+				std::format("the sun probes read the same under {} as under PCF: behind the box {:.3f}, in the open {:.3f}, the {} edge values {} within {:.5f}",
+					phase == 1 ? "PCSS at 8 degrees" : "Hard", other[0], other[1], pcf.size() - 2, inBetween > 0 ? "PCF" : "(no PCF in-between)", largest));
+		}
+	}
+
+	void ShadowTest::RunLayerChecks()
+	{
+		using Access = Internal::Renderer3DAccess;
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
+		const Renderer3DShadowSettings original = renderer.GetShadowSettings();
+		const float originalAngle = m_SunSourceAngle;
+
+		std::array<Framebuffer*, LayerImageCount> targets{};
+		for (Framebuffer*& target : targets)
+		{
+			m_CacheTargets.push_back(MakeTarget("ShadowTest layer"));
+			target = m_CacheTargets.back();
+		}
+
+		auto configure = [&renderer, &original](ShadowFilter filter, ShadowSoftQuality quality, uint32_t cascadeResolution)
+		{
+			Renderer3DShadowSettings settings = original;
+			settings.Filter = filter;
+			settings.SoftQuality = quality;
+			settings.MaxPenumbraRadius = 0.5f;
+			settings.DebugPenumbra = false;
+			settings.SecondDepthLayer = true;
+			settings.CascadeResolution = cascadeResolution;
+			renderer.SetShadowSettings(settings);
+		};
+		const PerspectiveCamera hiddenCamera = HiddenCamera(aspect);
+		auto drawHidden = [&](LayerImage image, int variant, bool layer)
+		{
+			m_Variant.Hidden = variant;
+			Access::SetShadowLayerEnabled(renderer, layer);
+			DrawInto(targets[image], Mode::Sun, true, hiddenCamera);
+			return renderer.GetStatistics();
+		};
+
+		m_SunSourceAngle = k_FilterAngle;
+		configure(ShadowFilter::PCF, ShadowSoftQuality::High, original.CascadeResolution);
+		const Renderer3D::Statistics pcfStats = drawHidden(HiddenPcf, 1, true);
+		configure(ShadowFilter::PCSS, ShadowSoftQuality::High, original.CascadeResolution);
+		const Renderer3D::Statistics offStats = drawHidden(HiddenOff, 1, false);
+		const Renderer3D::Statistics onStats = drawHidden(HiddenOn, 1, true);
+		const Renderer3D::Statistics againStats = drawHidden(HiddenAgain, 1, true);
+		m_Variant.HiddenShift = 0.3f;
+		const Renderer3D::Statistics movedStats = drawHidden(HiddenMoved, 1, true);
+		m_Variant.HiddenShift = 0.0f;
+		drawHidden(HiddenMirrored, 2, true);
+		const Renderer3D::Statistics instancedStats = drawHidden(HiddenInstanced, 3, true);
+		Access::SetShadowCacheEnabled(renderer, false);
+		drawHidden(HiddenCacheOff, 1, true);
+		Access::SetShadowCacheEnabled(renderer, true);
+		drawHidden(ReceiverOff, 4, false);
+		drawHidden(ReceiverOn, 4, true);
+		m_Variant.Hidden = 0;
+
+		auto drawPair = [&](LayerImage off, LayerImage on, const PerspectiveCamera& camera)
+		{
+			Access::SetShadowLayerEnabled(renderer, false);
+			DrawInto(targets[off], Mode::Sun, true, camera);
+			Access::SetShadowLayerEnabled(renderer, true);
+			DrawInto(targets[on], Mode::Sun, true, camera);
+		};
+		m_Variant.Ledge = true;
+		configure(ShadowFilter::PCSS, ShadowSoftQuality::Low, original.CascadeResolution);
+		drawPair(PairLedgeOff, PairLedgeOn, LedgeCamera(aspect));
+		configure(ShadowFilter::PCSS, ShadowSoftQuality::High, original.CascadeResolution);
+		drawPair(PairRailOff, PairRailOn, RailCamera(aspect));
+		m_Variant.Ledge = false;
+		m_Variant.Corner = true;
+		m_SunSourceAngle = 1.5f;
+		configure(ShadowFilter::PCSS, original.SoftQuality, k_CornerCascadeResolution);
+		drawPair(PairCornerOff, PairCornerOn, CornerCamera(aspect));
+		m_Variant.Corner = false;
+
+		renderer.SetShadowSettings(original);
+		m_SunSourceAngle = originalAngle;
+
+		const uint32_t cascades = onStats.ShadowCascades;
+		Check(pcfStats.ShadowLayerViewsDrawn == 0 && offStats.ShadowLayerViewsDrawn == 0 && cascades > 0 && onStats.ShadowLayerViewsDrawn == cascades,
+			std::format("the second depth layer draws only under PCSS: PCF {} views, PCSS with the layer off {}, on {} of {} cascades",
+				pcfStats.ShadowLayerViewsDrawn, offStats.ShadowLayerViewsDrawn, onStats.ShadowLayerViewsDrawn, cascades));
+		Check(againStats.ShadowLayerViewsDrawn == 0 && movedStats.ShadowLayerViewsDrawn > 0 && movedStats.ShadowLayerViewsDrawn == movedStats.ShadowViewsDrawn,
+			std::format("the second layer follows the cache: an unchanged scene redraws {} of its views, moving the hidden rail {} (with {} of the first layer's)",
+				againStats.ShadowLayerViewsDrawn, movedStats.ShadowLayerViewsDrawn, movedStats.ShadowViewsDrawn));
+		Check(instancedStats.InstancedShadowDraws > 0, std::format("the rail in pieces draws instanced ({} instanced shadow draws)", instancedStats.InstancedShadowDraws));
+
+		struct Reads
+		{
+			std::array<std::vector<uint8_t>, LayerImageCount> Images;
+			int Pending = static_cast<int>(LayerImageCount);
+		};
+		const auto reads = std::make_shared<Reads>();
+		const std::weak_ptr<int> alive = m_Alive;
+		for (size_t i = 0; i < targets.size(); ++i)
+		{
+			targets[i]->GetAttachment(0)->ReadPixels([this, alive, reads, i, aspect](const TexturePixels& pixels)
+			{
+				if (alive.expired())
+					return;
+				reads->Images[i] = pixels.Data;
+				if (--reads->Pending > 0)
+					return;
+
+				const auto& images = reads->Images;
+				const glm::mat4 viewProjection = HiddenCamera(aspect).GetViewProjectionMatrix();
+				const glm::vec3 towardSun = -k_LedgeSunDirection;
+				const float halfAngle = glm::radians(0.5f * k_FilterAngle);
+				const glm::vec3 railEdge{ 0.0f, k_HiddenRailMax.y, k_HiddenRailMax.z };
+				const glm::vec3 slabEdge{ 0.0f, k_HiddenSlabMax.y, k_HiddenSlabMax.z };
+				// Floor points in the rail's umbra that the slab alone would leave 8 to 60 percent lit.
+				std::vector<glm::ivec2> umbraPixels;
+				for (int zi = 0; zi < 24; ++zi)
+				{
+					for (int xi = 0; xi <= 20; ++xi)
+					{
+						const glm::vec3 point{ -1.0f + 0.1f * static_cast<float>(xi), 0.0f, 1.15f + 0.02f * static_cast<float>(zi) };
+						const float slabSun = SunPastEdge(slabEdge, { 1.0f, 0.0f, 0.0f }, point, towardSun, halfAngle);
+						if (SunPastEdge(railEdge, { 1.0f, 0.0f, 0.0f }, point, towardSun, halfAngle) > 0.001f || slabSun < 0.08f || slabSun > 0.6f)
+							continue;
+						umbraPixels.push_back(ToPixel(viewProjection, point, k_CheckWidth, k_CheckHeight));
+					}
+				}
+				const float lit = PixelAt(images[HiddenPcf], k_CheckWidth, ToPixel(viewProjection, { 0.0f, 0.0f, 3.0f }, k_CheckWidth, k_CheckHeight)).g;
+				float umbra = 0.0f;
+				for (const glm::ivec2& pixel : umbraPixels)
+					umbra = (std::max)(umbra, PixelAt(images[HiddenPcf], k_CheckWidth, pixel).g);
+				auto brighter = [&](LayerImage image, float margin, float& most)
+				{
+					int count = 0;
+					most = -1.0f;
+					for (const glm::ivec2& pixel : umbraPixels)
+					{
+						const float over = PixelAt(images[image], k_CheckWidth, pixel).g - PixelAt(images[HiddenPcf], k_CheckWidth, pixel).g;
+						most = (std::max)(most, over);
+						count += over > margin ? 1 : 0;
+					}
+					return count;
+				};
+				const size_t points = umbraPixels.size();
+				float most = 0.0f;
+				const int leaking = brighter(HiddenOff, 8.0f / 255.0f, most);
+				Check(points >= 20 && umbra < 0.5f * lit && static_cast<size_t>(leaking) * 4 >= points,
+					std::format("the hidden-rail scene reproduces the single layer's leak: of {} floor points in a 1 m rail's umbra under a slab 7 m up the 8 degree sun, {} read at least 8/255 brighter than PCF without the second layer (most {:+.3f}; PCF at most {:.3f}, lit {:.3f})",
+						points, leaking, most, umbra, lit));
+				for (const auto& [image, name] : { std::pair{ HiddenOn, "as it is" }, std::pair{ HiddenMirrored, "mirrored (negative x scale)" }, std::pair{ HiddenInstanced, "in 8 instanced pieces" } })
+				{
+					const int over = brighter(image, 1.0f / 255.0f, most);
+					Check(points >= 20 && over == 0,
+						std::format("with the second layer no light leaks past the hidden rail ({}): {} of {} points brighter than PCF (most {:+.3f})", name, over, points, most));
+				}
+
+				const EdgeProfile edge = ProfileEdge(images[HiddenOn], viewProjection, { 0.0f, 0.0f, 1.5466f }, 0.12f);
+				Check(edge.Between >= 2 && edge.Hi - edge.Lo > 0.05f,
+					std::format("the hidden rail's shadow edge inside the slab's penumbra is soft: {} in-between pixels from {:.3f} to {:.3f}", edge.Between, edge.Lo, edge.Hi));
+				Check(!images[HiddenOn].empty() && images[HiddenOn] == images[HiddenCacheOff] && images[HiddenAgain] == images[HiddenCacheOff],
+					"the second layer draws the same picture redrawn, kept by the cache and with the cache off, to the byte");
+				{
+					int lighter = 0;
+					const size_t size = (std::min)(images[ReceiverOn].size(), images[ReceiverOff].size());
+					for (size_t b = 1; b < size; b += 4)
+						lighter += images[ReceiverOn][b] > images[ReceiverOff][b] + 1 ? 1 : 0;
+					Check(size > 0 && lighter == 0,
+						std::format("with a floor that casts no shadow (ShadowCasting::Off) the second layer never lightens the hidden-rail scene: {} pixels lighter", lighter));
+				}
+				Check(!images[PairCornerOn].empty() && images[PairCornerOn] == images[PairCornerOff],
+					"the second layer leaves the room corner to the byte: the wall's top under the ceiling is about as high as the ceiling, so it adds no penumbra of its own");
+				// The rail's east end (x > -0.7) is under the block's roof in the light's view, so the layer may darken the floor
+				// behind it there, but never lighten anything.
+				for (const auto& [off, on, name] : { std::tuple{ PairLedgeOff, PairLedgeOn, "ledge" }, std::tuple{ PairRailOff, PairRailOn, "rail" } })
+				{
+					int lighter = 0, darker = 0;
+					const size_t size = (std::min)(images[on].size(), images[off].size());
+					for (size_t b = 1; b < size; b += 4)
+					{
+						lighter += images[on][b] > images[off][b] + 1 ? 1 : 0;
+						darker += images[on][b] + 1 < images[off][b] ? 1 : 0;
+					}
+					Check(size > 0 && lighter == 0,
+						std::format("the second layer only darkens the {} scene, where the rail's end hides under the block: {} pixels lighter, {} darker", name, lighter, darker));
+				}
+			});
+		}
+	}
+
 	void ShadowTest::UpdateIntervalChecks()
 	{
 		Renderer3D& renderer = Application::Get().GetRenderer3D();
@@ -1283,9 +2134,11 @@ namespace Dingo
 			std::format("a camera panning 3 cm a frame at an interval of 4 redraws at most two cascades a frame ({} at most, {} views in {} frames against {})",
 				panMost, panTotal, panFrames, panFrames * perFrame));
 
-		renderer.SetShadowSettings(m_DefaultSettings);
+		settings.CascadeUpdateInterval = m_DefaultSettings.CascadeUpdateInterval;
+		renderer.SetShadowSettings(settings);
 		m_Variant.SphereShift = 0.0f;
 		m_IntervalStep = -1;
+		RunFilterChecks();
 	}
 
 
@@ -1312,6 +2165,15 @@ namespace Dingo
 			UpdateIntervalChecks();
 			intervalFrame = true;
 		}
+		else if (m_FilterProbeLeft > 0 && !Renderer::IsFrameSkipped())
+		{
+			UpdateFilterProbeChecks();
+		}
+		else if (m_LayerChecksPending && !Renderer::IsFrameSkipped())
+		{
+			m_LayerChecksPending = false;
+			RunLayerChecks();
+		}
 
 		if (m_Fox && m_Mode == Mode::Skinned)
 		{
@@ -1337,6 +2199,7 @@ namespace Dingo
 		m_Alive.reset();
 		Application::Get().GetRenderer3D().SetShadowSettings(m_DefaultSettings);
 		Internal::Renderer3DAccess::SetShadowCacheEnabled(Application::Get().GetRenderer3D(), true);
+		Internal::Renderer3DAccess::SetShadowLayerEnabled(Application::Get().GetRenderer3D(), true);
 		m_Variant = {};
 		for (Framebuffer* target : m_CacheTargets)
 			DestroyAndDelete(target);
@@ -1357,6 +2220,8 @@ namespace Dingo
 		for (Framebuffer*& target : m_ProbeTargets)
 			DestroyAndDelete(target);
 		m_ProbeFramesLeft = 0;
+		m_FilterProbeLeft = 0;
+		m_LayerChecksPending = false;
 		m_EntitySun = {};
 		m_EntityBox = {};
 
@@ -1414,6 +2279,23 @@ namespace Dingo
 		changed |= ImGui::SliderInt("Local light tile", &localResolution, 128, 2048);
 		settings.LocalShadowResolution = static_cast<uint32_t>(localResolution);
 		changed |= ImGui::Checkbox("Tint by cascade", &settings.DebugCascades);
+		int filter = static_cast<int>(settings.Filter);
+		if (ImGui::Combo("Filter", &filter, "PCF\0PCSS\0Hard\0"))
+		{
+			settings.Filter = static_cast<ShadowFilter>(filter);
+			changed = true;
+		}
+		int quality = static_cast<int>(settings.SoftQuality);
+		if (ImGui::Combo("Soft quality", &quality, "Low\0Medium\0High\0"))
+		{
+			settings.SoftQuality = static_cast<ShadowSoftQuality>(quality);
+			changed = true;
+		}
+		changed |= ImGui::SliderFloat("Max penumbra radius", &settings.MaxPenumbraRadius, 0.01f, 4.0f);
+		changed |= ImGui::Checkbox("Tint by penumbra", &settings.DebugPenumbra);
+		changed |= ImGui::Checkbox("Second depth layer", &settings.SecondDepthLayer);
+		ImGui::SliderFloat("Sun angle (degrees)", &m_SunSourceAngle, 0.0f, 20.0f);
+		ImGui::SliderFloat("Light radius (m)", &m_LocalSourceRadius, 0.0f, 1.0f);
 		if (changed)
 			renderer.SetShadowSettings(settings);
 

@@ -16,6 +16,7 @@ layout(std140, binding = 0) uniform ProbeData
 	vec4 Probes[MAX_SHADOW_PROBES]; // xyz = the point, w = -1: the shadowed directional light, else a local light slot
 };
 
+#define DE_SHADOW_PCF_ONLY
 #include <DingoEngine/Shadows.glsl>
 
 layout(location = 0) in vec2 v_TexCoord;

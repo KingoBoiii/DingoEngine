@@ -97,6 +97,45 @@ namespace
 			ImGui::TextDisabled("Using %ux", stats.MsaaSamples);
 	}
 
+	void ShadowControls(DustlightLayer& layer, Renderer3D& renderer)
+	{
+		ImGui::SeparatorText("Shadows");
+		Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+		bool changed = false;
+
+		int filter = static_cast<int>(settings.Filter);
+		const char* filters[] = { "PCF", "PCSS", "Hard" };
+		if (ImGui::Combo("Filter", &filter, filters, 3))
+		{
+			settings.Filter = static_cast<ShadowFilter>(filter);
+			changed = true;
+		}
+
+		if (settings.Filter == ShadowFilter::PCSS)
+		{
+			int quality = static_cast<int>(settings.SoftQuality);
+			const char* qualities[] = { "Low", "Medium", "High" };
+			if (ImGui::Combo("Soft quality", &quality, qualities, 3))
+			{
+				settings.SoftQuality = static_cast<ShadowSoftQuality>(quality);
+				changed = true;
+			}
+			changed |= ImGui::SliderFloat("Max penumbra", &settings.MaxPenumbraRadius, 0.05f, 2.0f, "%.2f m");
+			changed |= ImGui::Checkbox("Second depth layer", &settings.SecondDepthLayer);
+			changed |= ImGui::Checkbox("Tint by penumbra", &settings.DebugPenumbra);
+		}
+		if (changed)
+			renderer.SetShadowSettings(settings);
+
+		Entity sun = layer.GetSunEntity();
+		if (sun.IsValid())
+			ImGui::SliderFloat("Sun angle", &sun.GetComponent<DirectionalLightComponent>().SourceAngle, 0.0f, 10.0f, "%.1f deg");
+
+		Entity spot = layer.GetLantern().GetSpot();
+		if (spot.IsValid())
+			ImGui::SliderFloat("Lantern radius", &spot.GetComponent<SpotLightComponent>().SourceRadius, 0.0f, 0.3f, "%.2f m");
+	}
+
 	FogVolume& VolumeOf(Entity entity)
 	{
 		return entity.GetComponent<FogVolumeComponent>().Settings;
@@ -161,6 +200,8 @@ namespace Dingo
 			ImGui::Checkbox("Dither", &post.Dither.Enabled);
 			ImGui::SliderFloat("Dither strength", &post.Dither.Strength, 0.0f, 2.0f);
 		}
+
+		ShadowControls(layer, renderer);
 
 		ImGui::SeparatorText("Volumetrics");
 		bool volumetrics = renderer.IsVolumetricsEnabled();
@@ -233,6 +274,8 @@ namespace Dingo
 		}
 
 		ImGui::SeparatorText("GPU");
+		TimerRow("Shadows");
+		TimerRow("Renderer3D");
 		TimerRow("Volumetrics");
 		TimerRow("VolumeRaymarch");
 		TimerRow("Environment");

@@ -14,6 +14,7 @@
 #define DE_SHADOW_DATA_BINDING 2
 #define DE_SHADOW_ATLAS_BINDING 3
 #define DE_SHADOW_SAMPLER_BINDING 4
+#define DE_SHADOW_PCF_ONLY
 #include <DingoEngine/Shadows.glsl>
 #include <DingoEngine/VolumetricMath.glsl>
 #include <DingoEngine/VolumetricMedia.glsl>

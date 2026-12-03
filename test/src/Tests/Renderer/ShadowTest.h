@@ -43,6 +43,18 @@ namespace Dingo
 	// stopped moving redraws nothing and draws the same picture, its shadows still darken the floor, and
 	// moving the camera 40 m redraws every cascade, and a camera that then pans 3 cm a frame redraws at most two
 	// cascades a frame and draws the picture a cache-off frame draws, within a small tolerance.
+	//
+	// Last, the shadow filters are checked with the sun's SourceAngle set per check: PCSS at an angle of 0 draws
+	// the PCF picture to the byte, PCSS at 8 degrees has a narrower penumbra where the box's shadow meets
+	// its base than at the far tip (and a wider one than PCF there), the grazed plane still doesn't shadow itself,
+	// Hard has no values between lit and shadowed, the sun probes read the same under all three, and the
+	// ECS DirectionalLightComponent's SourceAngle reaches the renderer. The spot and point lights get the same with SourceRadius:
+	// radius 0 draws the PCF picture, a spot's penumbra is narrower at the base of its box's shadow than at the far end,
+	// a floating 0.1 m cube keeps its shadow under both lights (PCSS at Low quality and a radius that keeps the penumbra under the shadow's half-width: umbra within 0.08 of PCF and
+	// under 0.75 of lit, and at least as many penumbra pixels as PCF), and a point light's penumbra from a sheet whose shadow
+	// starts 10 cm past the floor's -y/+x cube-face boundary reaches across it (the floor 5 cm short of the boundary is at least
+	// 20/255 darker than 20 cm further out) and is continuous there (the change over the 4 cm around the boundary is at most the
+	// 4 cm either side plus 4/255).
 	class ShadowTest : public GraphicsTest
 	{
 	public:
@@ -80,6 +92,10 @@ namespace Dingo
 		void RunCacheChecks();
 		void UpdateIntervalChecks();
 		void UpdateProbeChecks();
+		static constexpr size_t k_FilterImageCount = 28;
+		void RunFilterChecks();
+		void CheckFilterPixels(const std::array<std::vector<uint8_t>, k_FilterImageCount>& images);
+		void UpdateFilterProbeChecks();
 		void DrawBudgetSecondFrame();
 		void CheckFadePixels();
 		void DrawFloorTiles(Framebuffer* target, Material* material, const PerspectiveCamera& camera);
@@ -146,8 +162,16 @@ namespace Dingo
 			bool PointNudged = false;
 			int SpotCaster = 0; // 0: the lit box; 1: a shadows-only box; 2: a shadows-only sphere
 			float SphereShift = 0.0f; // the sun scene's sphere, moved along x
+			bool Cube = false; // a floating 0.1 m cube in the sun scene
+			bool PointSlab = false; // a thin sheet in the point scene whose shadow starts just past the floor's -y/+x cube-face boundary
+			bool Corner = false; // Dustlight's room corner and its 15:00 sun in place of the sun scene
+			bool Ledge = false; // a 5.3 m block, a low rail and the floor beside them under Dustlight's 10:00 sun, in place of the sun scene
+			int Hidden = 0; // a slab over a rail under the same sun, in place of the sun scene: 1 the rail as it is, 2 mirrored, 3 in 8 instanced pieces
+			float HiddenShift = 0.0f; // that rail, moved along x
 		};
 		CacheVariant m_Variant;
+		float m_SunSourceAngle = 1.5f; // --shadow-angle=<degrees>, the sun's DirectionalLight::SourceAngle
+		float m_LocalSourceRadius = 0.1f; // --shadow-radius=<m>, the casting spot's and point's SourceRadius
 		std::vector<Framebuffer*> m_CacheTargets;
 
 		// The cascade interval checks, a step a frame once the probe checks are done; -1 when not running.
@@ -158,6 +182,17 @@ namespace Dingo
 		std::array<std::vector<uint8_t>, 4> m_IntervalPixels;
 		int m_IntervalRead = 0;
 		int m_IntervalPanRead = 0;
+
+		// The filter checks' probe phase: the sun probes issued under PCF, PCSS and Hard in turn.
+		int m_FilterProbeLeft = 0;
+		int m_FilterProbePhase = 0;
+		Renderer3DShadowSettings m_FilterProbeSaved;
+		float m_FilterProbeSavedAngle = 0.0f;
+		std::array<std::vector<float>, 3> m_FilterProbeAnswers;
+
+		// The second depth layer's checks, one frame after the filter probes.
+		bool m_LayerChecksPending = false;
+		void RunLayerChecks();
 	};
 
 }

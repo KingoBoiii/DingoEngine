@@ -31,7 +31,7 @@ namespace Dingo::Internal
 
 		const float sunFactor = glm::smoothstep(-0.04f, 0.02f, -sunTravel.y);
 		result.Sun = DirectionalLight{ sunTravel, cycle.SunColor, cycle.SunIntensity * sunFactor,
-			cycle.SunCastShadows && sunFactor > 0.01f, cycle.SunShadowStrength, 0xFFFFFFFFu, cycle.SunVolumetricIntensity };
+			cycle.SunCastShadows && sunFactor > 0.01f, cycle.SunShadowStrength, 0xFFFFFFFFu, cycle.SunVolumetricIntensity, 0u, cycle.SunSourceAngle };
 
 		const float phase = std::isfinite(cycle.MoonPhase) ? std::clamp(cycle.MoonPhase, 0.0f, 1.0f) : 0.5f;
 		result.MoonPhase = phase;
@@ -41,7 +41,7 @@ namespace Dingo::Internal
 		if (moonLight > 0.0f)
 		{
 			result.Moon = DirectionalLight{ -sunTravel, cycle.MoonColor, moonLight,
-				cycle.MoonCastShadows && moonLight > k_MinCastingMoonLight, cycle.MoonShadowStrength, 0xFFFFFFFFu, cycle.MoonVolumetricIntensity };
+				cycle.MoonCastShadows && moonLight > k_MinCastingMoonLight, cycle.MoonShadowStrength, 0xFFFFFFFFu, cycle.MoonVolumetricIntensity, 0u, cycle.MoonSourceAngle };
 		}
 
 		result.Night = 1.0f - glm::smoothstep(-0.24f, -0.035f, -sunTravel.y);

@@ -44,8 +44,28 @@ namespace
 		out = parsed;
 	}
 
+	template<typename T, size_t N>
+	void ParseChoice(const ApplicationCommandLineArgs& args, std::string_view name, const std::string_view (&names)[N], const char* expected, T& out)
+	{
+		const std::optional<std::string_view> value = args.Get(name);
+		if (!value)
+			return;
+
+		for (size_t i = 0; i < N; ++i)
+		{
+			if (*value == names[i])
+			{
+				out = static_cast<T>(i);
+				return;
+			}
+		}
+		DE_WARN("Dustlight: ignoring --{}={} (expected {})", name, *value, expected);
+	}
+
 	LaunchOptions Parse(const ApplicationCommandLineArgs& args)
 	{
+		static constexpr std::string_view k_Filters[] = { "pcf", "pcss", "hard" };
+		static constexpr std::string_view k_Qualities[] = { "low", "medium", "high" };
 		LaunchOptions options;
 		ParseFlag(args, "check", options.Check);
 		ParseFlag(args, "no-raymarch", options.NoRaymarch);
@@ -53,6 +73,10 @@ namespace
 		ParseNumber(args, "env", 0, 3, options.Environment);
 		ParseNumber(args, "view", 1, 3, options.View);
 		ParseNumber(args, "time", 0.0f, 24.0f, options.TimeHours);
+		ParseChoice(args, "shadow-filter", k_Filters, "pcf, pcss or hard", options.Filter);
+		ParseChoice(args, "soft-quality", k_Qualities, "low, medium or high", options.SoftQuality);
+		ParseNumber(args, "sun-angle", 0.0f, 10.0f, options.SunAngle);
+		ParseFlag(args, "shadow-layer", options.SecondDepthLayer);
 		if (const std::optional<std::string_view> dither = args.Get("dither"); dither && dither->empty())
 			options.DitherStrength = 1.0f;
 		else

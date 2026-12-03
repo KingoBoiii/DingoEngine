@@ -250,6 +250,8 @@ namespace Dingo
 		float VolumetricIntensity = 1.0f;
 		/// See DirectionalLight::ShadowCascadeUpdateInterval; 0 takes the renderer's setting.
 		uint32_t ShadowCascadeUpdateInterval = 0;
+		/// See DirectionalLight::SourceAngle: degrees, how fast a PCSS shadow softens away from its caster.
+		float SourceAngle = 1.5f;
 
 		// The special members touch Ambient; only a game's own use of it should warn.
 		DE_SUPPRESS_DEPRECATED_BEGIN
@@ -291,6 +293,7 @@ namespace Dingo
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
 		LightFalloffMode FalloffMode = LightFalloffMode::Spherical; ///< See PointLight::FalloffMode.
 		float CoreRadius = 0.0f; ///< See PointLight::CoreRadius.
+		float SourceRadius = 0.1f; ///< See PointLight::SourceRadius.
 
 		/// A white light of intensity 1 and range 10.
 		PointLightComponent() = default;
@@ -324,6 +327,7 @@ namespace Dingo
 		float ShadowStrength = 1.0f; ///< How dark its shadows are, 0 (none) to 1 (full).
 		uint32_t ShadowCasterGroups = 0xFFFFFFFFu; ///< See DirectionalLight.
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
+		float SourceRadius = 0.1f; ///< See PointLight::SourceRadius.
 
 		/// A white 20/30 degree cone of intensity 1 and range 10, aimed along the entity's -Z.
 		SpotLightComponent() = default;
@@ -461,6 +465,7 @@ namespace Dingo
 		bool SunCastShadows = false; ///< As DirectionalLightComponent::CastShadows, for the sun while it is up.
 		float SunShadowStrength = 1.0f; ///< As DirectionalLightComponent::ShadowStrength.
 		float SunVolumetricIntensity = 1.0f; ///< As DirectionalLightComponent::VolumetricIntensity.
+		float SunSourceAngle = 1.5f; ///< As DirectionalLightComponent::SourceAngle, for the sun.
 
 		glm::vec3 MoonColor{ 0.55f, 0.65f, 1.0f }; ///< RGB colour of the moonlight, multiplied by MoonIntensity and the phase.
 		float MoonIntensity = 0.12f; ///< Brightness of a full moon above the horizon; 0 switches the moon's light off.
@@ -469,6 +474,7 @@ namespace Dingo
 		/// and not a new moon. Only one directional light gets shadows, so the sun keeps them while it still casts.
 		bool MoonCastShadows = false;
 		float MoonShadowStrength = 1.0f; ///< As DirectionalLightComponent::ShadowStrength, for the moon.
+		float MoonSourceAngle = 1.5f; ///< As DirectionalLightComponent::SourceAngle, for the moon.
 		/// Lit fraction of the moon's cycle, 0 to 1: 0 and 1 are new (no light, dark disc), 0.5 is full. It scales the light.
 		float MoonPhase = 0.5f;
 		/// Angular radius of the moon's disc in degrees, 0 to 10; 0 draws no disc (the light stays).
@@ -638,14 +644,15 @@ namespace Dingo
 	{
 		return PointLight{ .Position = transform.Position, .Color = Color, .Intensity = Intensity, .Range = Range,
 			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity,
-			.FalloffMode = FalloffMode, .CoreRadius = CoreRadius };
+			.FalloffMode = FalloffMode, .CoreRadius = CoreRadius, .SourceRadius = SourceRadius };
 	}
 
 	inline SpotLight SpotLightComponent::ToLight(const Transform3DComponent& transform) const
 	{
 		return SpotLight{ .Position = transform.Position, .Direction = transform.Rotation * Direction, .Color = Color,
 			.Intensity = Intensity, .Range = Range, .InnerConeAngle = InnerConeAngle, .OuterConeAngle = OuterConeAngle,
-			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity };
+			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity,
+			.SourceRadius = SourceRadius };
 	}
 
 	/// A renderable mesh drawn by Renderer3D at the entity's Transform3D, tinted by

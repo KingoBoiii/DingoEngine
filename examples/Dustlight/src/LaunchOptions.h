@@ -13,6 +13,10 @@ namespace Dingo
 		bool NoRaymarch = false;
 		bool Freeze = false;
 		int View = 1;
+		ShadowFilter Filter = ShadowFilter::PCF;
+		ShadowSoftQuality SoftQuality = ShadowSoftQuality::Medium;
+		float SunAngle = 1.5f;
+		bool SecondDepthLayer = true;
 		float DitherStrength = 0.0f;
 	};
 
