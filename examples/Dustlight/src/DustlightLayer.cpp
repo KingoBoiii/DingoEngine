@@ -48,6 +48,12 @@ namespace Dingo
 		m_Ambient = m_Scene->CreateEntity("Ambient");
 		m_Ambient.AddComponent<AmbientLightComponent>(AmbientLightComponent(glm::vec3(0.6f, 0.65f, 0.8f), 0.15f));
 
+		Renderer3D& renderer = Application::Get().GetRenderer3D();
+		Renderer3DShadowSettings shadows = renderer.GetShadowSettings();
+		shadows.Filter = options.Filter;
+		shadows.SoftQuality = options.SoftQuality;
+		renderer.SetShadowSettings(shadows);
+
 		m_Panel.SetVisible(!options.Freeze);
 		m_FlyCamera.JumpToPreset(options.View);
 		SetEnvironment(options.Environment);
@@ -204,6 +210,7 @@ namespace Dingo
 		DirectionalLightComponent& sun = m_SunEntity.AddComponent<DirectionalLightComponent>();
 		sun.CastShadows = true;
 		sun.ShadowStrength = 1.0f;
+		sun.SourceAngle = GetLaunchOptions().SunAngle;
 		sun.VolumetricIntensity = k_ShaftIntensity;
 	}
 

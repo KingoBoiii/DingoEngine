@@ -131,20 +131,35 @@ float SampleShadowTileHard(int tile, vec3 worldPosition)
 	return depth < stored ? 1.0 : 0.0;
 }
 
+// The receiver's plane under a tap offset texels away, relative to the point: followed in full where it falls away from
+// the light, but where it rises toward the light only past the first 1.5 texels. Those the normal offset and the
+// shadow pass's slope bias clear at their defaults, about as they do for PCF; lowering the comparison there too
+// would drop it behind a caster that meets the receiver in a corner and let light in along the join.
+float DE_ShadowReceiverPlane(vec2 slope, vec2 offset)
+{
+	float plane = dot(slope, offset);
+	return plane >= 0.0 ? plane : min(plane + 1.5 * length(slope), 0.0);
+}
+
+float DE_ShadowBlockerTaps()
+{
+	return ShadowFilterParams.y > 0.5 ? 16.0 : 8.0;
+}
+
 // The blocker search, fixed so the penumbra doesn't flicker: tap 0 is the receiver's own texel and taps 1 to 3 a ring
 // 2 texels out, so a caster narrower than the outer taps' spacing still finds its umbra and the texels just outside
-// its edge still find it; the rest are a Vogel disk of searchTexels. slope and slack place the receiver's plane under
-// each tap. x = the blockers' summed depth, y = their count. A perspective tile (farPlane > 0) sums planar distances
-// from the light instead of depths.
-vec2 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float slack, float searchTexels, float nearPlane, float farPlane)
+// its edge still find it; the rest are a Vogel disk of searchTexels. slope places the receiver's plane under each tap.
+// x = the blockers' summed depth, y = their count, z = the depth of the centre and ring's blocker nearest the receiver,
+// -1 if they found none. A perspective tile (farPlane > 0) uses planar distances from the light instead of depths.
+vec3 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float searchTexels, float nearPlane, float farPlane)
 {
 	vec4 rect = Tiles[tile].AtlasRect;
 	float texel = ShadowParams.z;
 	vec2 lowest = rect.xy + vec2(1.5 * texel);
 	vec2 highest = rect.xy + rect.zw - vec2(1.5 * texel);
 	vec2 centre = atlasUV / texel;
-	int blockerTaps = ShadowFilterParams.y > 0.5 ? 16 : 8;
-	vec2 result = vec2(0.0);
+	int blockerTaps = int(DE_ShadowBlockerTaps());
+	vec3 result = vec3(0.0, 0.0, -1.0);
 	for (int i = 0; i < DE_SHADOW_MAX_BLOCKER_TAPS; ++i)
 	{
 		if (i >= blockerTaps)
@@ -159,18 +174,39 @@ vec2 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float sl
 		vec2 tap = clamp(atlasUV + reach * texel * vec2(cos(a), sin(a)), lowest, highest);
 		vec2 texelPosition = floor(tap / texel);
 		float stored = texelFetch(u_ShadowAtlas, ivec2(texelPosition), 0).r;
-		if (stored < depth + dot(slope, texelPosition + 0.5 - centre) - slack)
+		if (stored < depth + DE_ShadowReceiverPlane(slope, texelPosition + 0.5 - centre))
 		{
-			result.x += farPlane > 0.0 ? nearPlane * farPlane / (farPlane - stored * (farPlane - nearPlane)) : stored;
+			float found = farPlane > 0.0 ? nearPlane * farPlane / (farPlane - stored * (farPlane - nearPlane)) : stored;
+			result.x += found;
 			result.y += 1.0;
+			if (i < 4)
+				result.z = max(result.z, found);
 		}
 	}
 	return result;
 }
 
+// The blocker the penumbra is measured from: the whole search's average, unless the centre and ring find one nearer the
+// receiver, which covers the point itself. A low caster under the point beside a far caster's wide penumbra would
+// otherwise take on the far caster's distance and open a filter wide enough to see light past its own short shadow.
+// Never farther than the average: where the ring sees only a far caster and the outer taps a low one hidden under it
+// at the point, the far caster alone would widen the filter further.
+float DE_ShadowBlocker(vec3 blocker)
+{
+	return max(blocker.z, blocker.x / blocker.y);
+}
+
+// Whether to skip the filter as umbra: only when every search tap found a blocker and the filter is no wider than the
+// search's centre and inner ring cover (PCF's kernel). A wider disk can still reach light between the sparse outer
+// taps, and skipping it would cut a wide penumbra's tail off to black in texel-sized steps.
+bool DE_ShadowUmbra(vec3 blocker, float radiusTexels)
+{
+	return blocker.y >= DE_ShadowBlockerTaps() && radiusTexels <= 1.5;
+}
+
 // The filter: a disk of radiusTexels of hardware comparisons, rotated per pixel by static noise, each against the
 // receiver's plane at the tap.
-float DE_ShadowFilterDisk(int tile, vec2 atlasUV, float depth, vec2 slope, float slack, float radiusTexels)
+float DE_ShadowFilterDisk(int tile, vec2 atlasUV, float depth, vec2 slope, float radiusTexels)
 {
 	vec4 rect = Tiles[tile].AtlasRect;
 	float texel = ShadowParams.z;
@@ -185,15 +221,15 @@ float DE_ShadowFilterDisk(int tile, vec2 atlasUV, float depth, vec2 slope, float
 		if (i >= filterTaps)
 			break;
 		vec2 tap = clamp(atlasUV + DE_ShadowVogel(i, filterTaps, rotation) * (radiusTexels * texel), lowest, highest);
-		float reference = depth + dot(slope, tap / texel - centre) - slack;
+		float reference = depth + DE_ShadowReceiverPlane(slope, tap / texel - centre);
 		lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(tap, reference), 0.0);
 	}
 	return lit / float(filterTaps);
 }
 
 // PCSS on a cascade (an orthographic tile): a fixed blocker search over MaxPenumbraRadius, then a rotated disk
-// of comparisons whose radius is tan(angle / 2) times the receiver's distance below the average blocker, at
-// least 1.5 texels. radiusWorld is that radius before the texel floor, 0 where no blocker was found.
+// of comparisons whose radius is tan(angle / 2) times the receiver's distance below the blocker (DE_ShadowBlocker),
+// at least 1.5 texels. radiusWorld is that radius before the texel floor, 0 where no blocker was found.
 float SampleShadowTileSoft(int tile, vec3 worldPosition, vec3 normal, out float radiusWorld)
 {
 	radiusWorld = 0.0;
@@ -212,15 +248,13 @@ float SampleShadowTileSoft(int tile, vec3 worldPosition, vec3 normal, out float 
 	float texelWorld = Tiles[tile].Params.y;
 
 	// The receiver's plane in the tile: each tap compares against the surface's own depth there, not the centre's,
-	// or a wide kernel on a slope finds the slope as its own blocker. Limited to a slope of 4, plus one texel of
-	// slack for the texels a tap's footprint spans. A receiver steeper than that would find itself past a few texels,
-	// so its kernel stays narrow.
+	// or a wide kernel on a slope finds the slope as its own blocker (DE_ShadowReceiverPlane). Limited to a slope of
+	// 4. A receiver steeper than that would find itself past a few texels, so its kernel stays narrow.
 	vec3 planeNormal = vec3(dot(row0, normal) / dot(row0, row0), dot(row1, normal) / dot(row1, row1), dot(row2, normal) / depthPerWorld / depthPerWorld);
 	float nz = abs(planeNormal.z) < 1e-6 ? 1e-6 : planeNormal.z;
 	float slopeLimit = 4.0 * texelWorld * depthPerWorld;
 	vec2 fullSlope = -planeNormal.xy / nz * vec2(2.0, -2.0) * (texel / rect.z);
 	vec2 slope = clamp(fullSlope, vec2(-slopeLimit), vec2(slopeLimit));
-	float slack = abs(slope.x) + abs(slope.y);
 	bool steep = max(abs(fullSlope.x), abs(fullSlope.y)) > slopeLimit;
 
 	// Every blocker lies between the tile's near plane (depth 0) and the receiver, so none can widen the penumbra past
@@ -230,13 +264,16 @@ float SampleShadowTileSoft(int tile, vec3 worldPosition, vec3 normal, out float 
 	if (steep)
 		searchTexels = min(searchTexels, 4.0);
 
-	vec2 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, slack, searchTexels, 0.0, 0.0);
+	vec3 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, searchTexels, 0.0, 0.0);
 	if (blocker.y == 0.0)
 		return 1.0;
 
-	float distanceWorld = max(depth - blocker.x / blocker.y, 0.0) / depthPerWorld;
+	float distanceWorld = max(depth - DE_ShadowBlocker(blocker), 0.0) / depthPerWorld;
 	radiusWorld = min(ShadowFilterParams.w * distanceWorld, ShadowFilterParams.z);
-	return DE_ShadowFilterDisk(tile, atlasUV, depth, slope, slack, clamp(radiusWorld / texelWorld, 1.5, searchTexels));
+	float radiusTexels = clamp(radiusWorld / texelWorld, 1.5, searchTexels);
+	if (DE_ShadowUmbra(blocker, radiusTexels))
+		return 0.0;
+	return DE_ShadowFilterDisk(tile, atlasUV, depth, slope, radiusTexels);
 }
 
 // PCSS on a point or spot light's tile (a perspective one). Depths compare in the tile's own depth but are measured
@@ -266,7 +303,7 @@ float SampleShadowTileSoftLocal(int tile, vec3 worldPosition, vec3 normal, float
 
 	// A projection keeps planes planar, so the receiver's depth is linear across the tile. Its gradient comes from
 	// two tangents pushed through the projection's derivative at the point. The limits match the sun's: a slope of
-	// 4 world units per world unit, one texel of slack, a steep receiver's search held to 4 texels.
+	// 4 world units per world unit, a steep receiver's search held to 4 texels.
 	vec3 helper = abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
 	vec3 t1 = cross(normal, helper);
 	vec3 t2 = cross(normal, t1);
@@ -282,7 +319,6 @@ float SampleShadowTileSoftLocal(int tile, vec3 worldPosition, vec3 normal, float
 	float depthPerWorld = nearPlane * farPlane / (span * receiver * receiver);
 	float slopeLimit = 4.0 * texelWorld * depthPerWorld;
 	vec2 slope = clamp(fullSlope, vec2(-slopeLimit), vec2(slopeLimit));
-	float slack = abs(slope.x) + abs(slope.y);
 	bool steep = max(abs(fullSlope.x), abs(fullSlope.y)) > slopeLimit;
 
 	// A blocker at the near plane widens the penumbra the most; that, MaxPenumbraRadius and a sixteenth of the tile
@@ -292,13 +328,16 @@ float SampleShadowTileSoftLocal(int tile, vec3 worldPosition, vec3 normal, float
 	if (steep)
 		searchTexels = min(searchTexels, 4.0);
 
-	vec2 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, slack, searchTexels, nearPlane, farPlane);
+	vec3 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, searchTexels, nearPlane, farPlane);
 	if (blocker.y == 0.0)
 		return 1.0;
 
-	float blockerDistance = blocker.x / blocker.y;
+	float blockerDistance = DE_ShadowBlocker(blocker);
 	radiusWorld = min(sourceRadius * max(receiver - blockerDistance, 0.0) / blockerDistance, ShadowFilterParams.z);
-	return DE_ShadowFilterDisk(tile, atlasUV, depth, slope, slack, clamp(radiusWorld / texelWorld, 1.5, searchTexels));
+	float radiusTexels = clamp(radiusWorld / texelWorld, 1.5, searchTexels);
+	if (DE_ShadowUmbra(blocker, radiusTexels))
+		return 0.0;
+	return DE_ShadowFilterDisk(tile, atlasUV, depth, slope, radiusTexels);
 }
 #endif
 

@@ -3,6 +3,7 @@
 #include "DingoEngine/Graphics/Renderer3DAccess.h"
 
 #include <glm/gtc/color_space.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -155,7 +156,8 @@ namespace Dingo
 		{
 			SunPcf, SunPcssNoAngle, SunPcss, SunHard, AcnePcss, EcsPcf, EcsPcssNoAngle, EcsPcss, CubePcf, CubePcss15, CubePcss8,
 			SpotPcf, SpotPcssNoRadius, SpotPcss, PointPcf, PointPcssNoRadius, PointSeam,
-			SpotCubePcf, SpotCubePcss, PointCubePcf, PointCubePcss
+			SpotCubePcf, SpotCubePcss, PointCubePcf, PointCubePcss, CornerPcf, CornerPcss, CornerOff, LedgePcf, LedgePcss,
+			RailPcf, RailPcss
 		};
 
 		constexpr float k_FilterAngle = 8.0f;
@@ -183,6 +185,33 @@ namespace Dingo
 		constexpr float k_SeamNear = 1.95f;
 		constexpr float k_SeamLit = 1.75f;
 		constexpr float k_SeamDarkening = 20.0f / 255.0f;
+		// Dustlight's room corner at 15:00: its sun grazes the inside of the east wall (x = 0) at 84 degrees, and the 0.3 m
+		// ceiling and south wall that meet that wall are all that shadow it. A 256-texel cascade gives the corner about
+		// the texels per pixel Dustlight's frame has.
+		const glm::vec3 k_CornerSunDirection = glm::normalize(glm::vec3(0.107f, -0.735f, 0.670f));
+		constexpr float k_CornerSunIntensity = 5.0f;
+		constexpr float k_CornerHeight = 5.0f;
+		constexpr float k_CornerWall = 0.3f;
+		constexpr uint32_t k_CornerCascadeResolution = 256;
+		// Dustlight's alcove at 10:00 under an 8 degree sun: the roof edge of a 5.3 m block lies 7 m up the light from the
+		// floor beside it, so its penumbra there is the full MaxPenumbraRadius wide, and the floor's tail of it is lit
+		// only a few percent: where Low quality's 8 search taps all find the block, the 16-tap filter still sees sky.
+		const glm::vec3 k_LedgeSunDirection = glm::normalize(glm::vec3(-0.107f, -0.735f, 0.670f));
+		constexpr float k_LedgeHeight = 5.3f;
+		// A 0.4 m rail along x in front of the block's penumbra, as Dustlight's 1 m alcove rail stands in front of its
+		// roof edge's: the floor in its short shadow is dark, though the block alone would light it 40 to 90 percent.
+		const glm::vec3 k_RailMin{ -1.8f, 0.0f, -3.0f };
+		const glm::vec3 k_RailMax{ -0.5f, 0.4f, -2.9f };
+
+		// The share of a sun of half-angle halfAngle (radians) that `point` sees past a long straight edge through
+		// edgePoint along edgeDirection (the block's roof edge along z, the rail's top along x): the sun's disk cut by
+		// the plane through the point and the edge.
+		float SunPastEdge(const glm::vec3& edgePoint, const glm::vec3& edgeDirection, const glm::vec3& point, const glm::vec3& towardSun, float halfAngle)
+		{
+			const glm::vec3 open = -glm::normalize(glm::cross(edgePoint - point, edgeDirection));
+			const float t = glm::clamp(std::asin(glm::dot(open, towardSun)) / halfAngle, -1.0f, 1.0f);
+			return 0.5f + (t * std::sqrt(1.0f - t * t) + std::asin(t)) / glm::pi<float>();
+		}
 
 		struct EdgeProfile
 		{
@@ -218,6 +247,30 @@ namespace Dingo
 				profile.Furthest = (std::max)(profile.Furthest, (std::min)(value - profile.Lo, profile.Hi - value));
 			}
 			return profile;
+		}
+
+		PerspectiveCamera LedgeCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ -3.0f, 3.0f, 2.5f });
+			camera.SetTarget({ -0.8f, 0.0f, 0.0f });
+			return camera;
+		}
+
+		PerspectiveCamera RailCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ -1.0f, 1.8f, -1.0f });
+			camera.SetTarget({ -1.0f, 0.0f, -2.7f });
+			return camera;
+		}
+
+		PerspectiveCamera CornerCamera(float aspect)
+		{
+			PerspectiveCamera camera(45.0f, aspect, 0.1f, 100.0f);
+			camera.SetPosition({ -12.0f, 2.5f, 7.0f });
+			camera.SetTarget({ 0.0f, 3.5f, 1.0f });
+			return camera;
 		}
 	}
 
@@ -501,10 +554,10 @@ namespace Dingo
 		}
 
 		DirectionalLight sun;
-		sun.Intensity = 1.0f;
+		sun.Intensity = m_Variant.Corner ? k_CornerSunIntensity : 1.0f;
 		sun.CastShadows = shadows;
 		sun.SourceAngle = m_SunSourceAngle;
-		sun.Direction = mode == Mode::Acne ? k_GrazingDirection : mode == Mode::Skinned ? k_FoxSunDirection : k_SunDirection;
+		sun.Direction = m_Variant.Ledge ? k_LedgeSunDirection : m_Variant.Corner ? k_CornerSunDirection : mode == Mode::Acne ? k_GrazingDirection : mode == Mode::Skinned ? k_FoxSunDirection : k_SunDirection;
 		renderer.SubmitLight(sun);
 		renderer.SetAmbientLight(glm::vec3(1.0f), 0.3f);
 
@@ -547,6 +600,28 @@ namespace Dingo
 
 			case Mode::Sun:
 			default:
+				if (m_Variant.Ledge)
+				{
+					renderer.SubmitMesh(box, Box({ 3.0f, 0.5f * k_LedgeHeight, 0.0f }, { 6.0f, k_LedgeHeight, 16.0f }), k_FloorColor);
+					renderer.SubmitMesh(box, Box({ 1.0f, -0.05f, 0.0f }, { 10.0f, 0.1f, 16.0f }), k_FloorColor);
+					renderer.SubmitMesh(box, Box(0.5f * (k_RailMin + k_RailMax), k_RailMax - k_RailMin), k_FloorColor);
+					break;
+				}
+				if (m_Variant.Corner)
+				{
+					// The east wall, the ceiling over it, the south wall at z = 0 and the floor; open to the west and north.
+					constexpr float h = k_CornerHeight;
+					constexpr float t = k_CornerWall;
+					const glm::vec3 boxes[4][2] = {
+						{ { 0.0f, 0.0f, -t }, { t, h, 8.0f } },
+						{ { -6.0f, h, -t }, { t, h + t, 8.0f } },
+						{ { -6.0f, 0.0f, -t }, { t, h, 0.0f } },
+						{ { -6.0f, -t, -t }, { t, 0.0f, 8.0f } },
+					};
+					for (const auto& [lo, hi] : boxes)
+						renderer.SubmitMesh(box, Box((lo + hi) * 0.5f, hi - lo), k_FloorColor);
+					break;
+				}
 				renderer.SubmitMesh(box, Box({ 0.0f, -0.05f, 0.0f }, { 60.0f, 0.1f, 60.0f }), k_FloorColor);
 				renderer.SubmitMesh(box, Box({ 0.0f, 1.0f, 0.0f }, k_BoxSize), { 0.8f, 0.4f, 0.3f, 1.0f });
 				renderer.SubmitMesh(box, Box(k_NearPillar, k_PillarSize), { 0.4f, 0.5f, 0.8f, 1.0f });
@@ -1299,6 +1374,55 @@ namespace Dingo
 		m_SunSourceAngle = k_FilterAngle;
 		DrawInto(targets[AcnePcss], Mode::Acne, true, acneCamera);
 
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.CascadeResolution = k_CornerCascadeResolution;
+			renderer.SetShadowSettings(settings);
+		}
+		const PerspectiveCamera cornerCamera = CornerCamera(aspect);
+		m_Variant.Corner = true;
+		auto drawCorner = [&](FilterImage image, ShadowFilter filter, bool shadows)
+		{
+			setFilter(filter);
+			m_SunSourceAngle = 1.5f;
+			DrawInto(targets[image], Mode::Sun, shadows, cornerCamera);
+		};
+		drawCorner(CornerPcf, ShadowFilter::PCF, true);
+		drawCorner(CornerPcss, ShadowFilter::PCSS, true);
+		drawCorner(CornerOff, ShadowFilter::PCF, false);
+		m_Variant.Corner = false;
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.CascadeResolution = original.CascadeResolution;
+			settings.SoftQuality = ShadowSoftQuality::Low;
+			settings.MaxPenumbraRadius = 0.5f;
+			renderer.SetShadowSettings(settings);
+		}
+		const PerspectiveCamera ledgeCamera = LedgeCamera(aspect);
+		m_Variant.Ledge = true;
+		m_SunSourceAngle = k_FilterAngle;
+		setFilter(ShadowFilter::PCF);
+		DrawInto(targets[LedgePcf], Mode::Sun, true, ledgeCamera);
+		setFilter(ShadowFilter::PCSS);
+		DrawInto(targets[LedgePcss], Mode::Sun, true, ledgeCamera);
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = ShadowSoftQuality::High;
+			renderer.SetShadowSettings(settings);
+		}
+		const PerspectiveCamera railCamera = RailCamera(aspect);
+		setFilter(ShadowFilter::PCF);
+		DrawInto(targets[RailPcf], Mode::Sun, true, railCamera);
+		setFilter(ShadowFilter::PCSS);
+		DrawInto(targets[RailPcss], Mode::Sun, true, railCamera);
+		m_Variant.Ledge = false;
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = original.SoftQuality;
+			settings.MaxPenumbraRadius = original.MaxPenumbraRadius;
+			renderer.SetShadowSettings(settings);
+		}
+
 		const PerspectiveCamera spotCamera = CameraFor(Mode::Spot, aspect);
 		const PerspectiveCamera pointCamera = CameraFor(Mode::Point, aspect);
 		auto drawLocal = [&](FilterImage image, Mode mode, ShadowFilter filter, float radius)
@@ -1507,6 +1631,93 @@ namespace Dingo
 		else
 		{
 			Check(false, "the grazed plane's cache-off picture is available for the PCSS check");
+		}
+
+		{
+			// Floor points past the block's roof edge that the 8 degree sun still lights 8 to 30 percent; PCF has them in
+			// the umbra, so its value there is the umbra's.
+			const glm::mat4 ledgeViewProjection = LedgeCamera(aspect).GetViewProjectionMatrix();
+			const glm::vec3 towardSun = -k_LedgeSunDirection;
+			const float halfAngle = glm::radians(0.5f * k_FilterAngle);
+			int points = 0, black = 0;
+			float umbra = 1.0f, lit = 0.0f;
+			for (int zi = -3; zi <= 3; ++zi)
+			{
+				for (int xi = 0; xi <= 30; ++xi)
+				{
+					const glm::vec3 point{ -0.8f + 0.02f * static_cast<float>(xi), 0.0f, 0.1f * static_cast<float>(zi) };
+					const float sun = SunPastEdge({ 0.0f, k_LedgeHeight, 0.0f }, { 0.0f, 0.0f, 1.0f }, point, towardSun, halfAngle);
+					const glm::ivec2 pixel = ToPixel(ledgeViewProjection, point, k_CheckWidth, k_CheckHeight);
+					const float pcf = PixelAt(images[LedgePcf], k_CheckWidth, pixel).g;
+					lit = (std::max)(lit, pcf);
+					if (sun < 0.08f || sun > 0.3f)
+						continue;
+					umbra = (std::min)(umbra, pcf);
+					++points;
+					black += PixelAt(images[LedgePcss], k_CheckWidth, pixel).g <= pcf + 1.0f / 255.0f ? 1 : 0;
+				}
+			}
+			Check(points >= 20 && black == 0 && umbra < 0.5f * lit,
+				std::format("PCSS keeps the faint tail of a wide penumbra (Low quality): of {} floor points an 8 degree sun still lights 8 to 30 percent past a 5.3 m block's roof edge, {} read as dark as PCF's umbra ({:.3f}; lit {:.3f})",
+					points, black, umbra, lit));
+		}
+
+		{
+			// Floor points in the rail's umbra (none of the sun past its top edge) that the block alone would leave 40 to
+			// 90 percent lit: the search finds the block's far roof as well as the rail, and their average opens a filter
+			// wide enough to reach the lit floor past the rail's 0.4 m shadow. PCF has the points in the rail's umbra.
+			const glm::mat4 railViewProjection = RailCamera(aspect).GetViewProjectionMatrix();
+			const glm::vec3 towardSun = -k_LedgeSunDirection;
+			const float halfAngle = glm::radians(0.5f * k_FilterAngle);
+			const glm::vec3 railEdge{ 0.0f, k_RailMax.y, k_RailMax.z };
+			int points = 0, brighter = 0;
+			float most = 0.0f, umbra = 1.0f, lit = 0.0f;
+			for (int zi = 0; zi < 6; ++zi)
+			{
+				for (int xi = 0; xi < 8; ++xi)
+				{
+					const glm::vec3 point{ -1.15f + 0.05f * static_cast<float>(xi), 0.0f, k_RailMax.z + 0.04f + 0.04f * static_cast<float>(zi) };
+					const glm::ivec2 pixel = ToPixel(railViewProjection, point, k_CheckWidth, k_CheckHeight);
+					const float pcf = PixelAt(images[RailPcf], k_CheckWidth, pixel).g;
+					const float blockSun = SunPastEdge({ 0.0f, k_LedgeHeight, 0.0f }, { 0.0f, 0.0f, 1.0f }, point, towardSun, halfAngle);
+					if (SunPastEdge(railEdge, { 1.0f, 0.0f, 0.0f }, point, towardSun, halfAngle) > 0.001f || blockSun < 0.4f || blockSun > 0.9f)
+						continue;
+					++points;
+					umbra = (std::min)(umbra, pcf);
+					const float over = PixelAt(images[RailPcss], k_CheckWidth, pixel).g - pcf;
+					most = (std::max)(most, over);
+					brighter += over > 2.0f / 255.0f ? 1 : 0;
+				}
+			}
+			for (int xi = 0; xi < 8; ++xi)
+				lit = (std::max)(lit, PixelAt(images[RailPcf], k_CheckWidth, ToPixel(railViewProjection, { -1.6f + 0.05f * static_cast<float>(xi), 0.0f, -2.2f }, k_CheckWidth, k_CheckHeight)).g);
+			Check(points >= 20 && brighter == 0 && umbra < 0.5f * lit,
+				std::format("PCSS lets no light past a low caster's short shadow into a far caster's wide penumbra: of {} floor points in a 0.4 m rail's umbra that a 5.3 m block alone would leave 40 to 90 percent lit, {} brighter than PCF (most {:+.3f}; PCF {:.3f}, lit {:.3f})",
+					points, brighter, most, umbra, lit));
+		}
+
+		{
+			// The east wall's inside 5 to 45 cm under the ceiling, and 10 to 40 cm out from the south wall.
+			const glm::mat4 cornerViewProjection = CornerCamera(aspect).GetViewProjectionMatrix();
+			std::vector<glm::vec3> points;
+			for (int z = 1; z <= 5; ++z)
+				for (int row = 0; row < 5; ++row)
+					points.push_back({ 0.0f, k_CornerHeight - 0.05f - 0.1f * static_cast<float>(row), static_cast<float>(z) });
+			for (int y = 1; y <= 4; ++y)
+				for (int column = 1; column <= 4; ++column)
+					points.push_back({ 0.0f, static_cast<float>(y), 0.1f * static_cast<float>(column) });
+			int brighter = 0;
+			float shade = 1.0f;
+			for (const glm::vec3& point : points)
+			{
+				const glm::ivec2 pixel = ToPixel(cornerViewProjection, point, k_CheckWidth, k_CheckHeight);
+				const float pcf = PixelAt(images[CornerPcf], k_CheckWidth, pixel).g;
+				brighter += PixelAt(images[CornerPcss], k_CheckWidth, pixel).g > pcf + 2.0f / 255.0f ? 1 : 0;
+				shade = (std::min)(shade, PixelAt(images[CornerOff], k_CheckWidth, pixel).g - pcf);
+			}
+			Check(brighter == 0 && shade > 0.1f,
+				std::format("PCSS lets no light into the corner where the 0.3 m ceiling and south wall meet a wall the sun grazes (Dustlight at 15:00): {} of {} points brighter than PCF, which is at least {:.3f} darker than unshadowed there",
+					brighter, points.size(), shade));
 		}
 
 		size_t differing = 0;

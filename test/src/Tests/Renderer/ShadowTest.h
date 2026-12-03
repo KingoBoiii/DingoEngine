@@ -92,7 +92,7 @@ namespace Dingo
 		void RunCacheChecks();
 		void UpdateIntervalChecks();
 		void UpdateProbeChecks();
-		static constexpr size_t k_FilterImageCount = 21;
+		static constexpr size_t k_FilterImageCount = 28;
 		void RunFilterChecks();
 		void CheckFilterPixels(const std::array<std::vector<uint8_t>, k_FilterImageCount>& images);
 		void UpdateFilterProbeChecks();
@@ -164,6 +164,8 @@ namespace Dingo
 			float SphereShift = 0.0f; // the sun scene's sphere, moved along x
 			bool Cube = false; // a floating 0.1 m cube in the sun scene
 			bool PointSlab = false; // a thin sheet in the point scene whose shadow starts just past the floor's -y/+x cube-face boundary
+			bool Corner = false; // Dustlight's room corner and its 15:00 sun in place of the sun scene
+			bool Ledge = false; // a 5.3 m block, a low rail and the floor beside them under Dustlight's 10:00 sun, in place of the sun scene
 		};
 		CacheVariant m_Variant;
 		float m_SunSourceAngle = 1.5f; // --shadow-angle=<degrees>, the sun's DirectionalLight::SourceAngle

@@ -32,9 +32,12 @@ On Linux the executable is `build/bin/Debug-linux-x86_64/Dustlight/Dustlight`.
 | Camera presets | 1 room, 2 sphere grid, 3 raymarch alcove |
 | Control panel | F1 shows or hides it |
 
-The panel has the time of day, the environment, volumetric fog on/off, the froxel grid size, temporal
-blending, the debug view, the raymarch switch and resolution, the room and sphere volumes and their
-density, the lantern, the procedural sky's turbidity and sun disc, the dust motes, and the GPU timers `Volumetrics`, `VolumeRaymarch` and `Environment`.
+The panel has the time of day, the environment, the shadow filter (PCF, PCSS or Hard), PCSS's soft
+quality, widest penumbra and penumbra tint, the sun's angular size and the lantern's radius,
+volumetric fog on/off, the froxel grid size, temporal blending, the debug view, the raymarch switch
+and resolution, the room and sphere volumes and their density, the lantern, the procedural sky's
+turbidity and sun disc, the dust motes, and the GPU timers `Shadows`, `Renderer3D`, `Volumetrics`,
+`VolumeRaymarch` and `Environment`.
 
 ## Flags
 
@@ -46,6 +49,9 @@ density, the lantern, the procedural sky's turbidity and sun disc, the dust mote
 | `--view=1\|2\|3` | Starts at that camera preset |
 | `--no-raymarch` | Starts with the raymarch volume off |
 | `--freeze` | Fixed step, holds the picture after a short settle and hides the panel, for captures |
+| `--shadow-filter=pcf\|pcss\|hard` | Starts with that shadow filter (default `pcf`) |
+| `--soft-quality=low\|medium\|high` | PCSS taps (default `medium`) |
+| `--sun-angle=<deg>` | The sun's angular size, 0 to 10 (default 1.5); PCSS softens faster with a larger sun, 8 shows it plainly |
 
 The engine's own flags apply too (`--graphics=vulkan|dx11|dx12`, `--window=WxH`, ...).
 
