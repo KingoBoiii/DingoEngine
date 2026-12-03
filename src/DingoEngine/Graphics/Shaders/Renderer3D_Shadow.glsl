@@ -10,19 +10,7 @@
 #type vertex
 #version 450
 
-const int MAX_SHADOW_VIEWS = 100;
-
-struct ShadowView
-{
-	mat4 ViewProjection;
-	vec4 Tile; // xy = the tile's centre in atlas clip space, zw = its scale
-	uvec4 Casters; // x = the light's caster groups
-};
-
-layout(std140, binding = 0) uniform ShadowViews
-{
-	ShadowView Views[MAX_SHADOW_VIEWS];
-};
+#include <DingoEngine/Renderer3D_ShadowView.glsl>
 
 #ifdef DE_SHADOW_CLEAR
 
@@ -64,13 +52,6 @@ out gl_PerVertex
 	vec4 gl_Position;
 	float gl_ClipDistance[4];
 };
-
-// As in Renderer3D_Lit.glsl: written out under precise, so every variant projects to the same bits.
-vec4 ProjectPosition(mat4 viewProjection, vec4 position)
-{
-	precise vec4 clip = (viewProjection[0] * position.x + viewProjection[1] * position.y) + (viewProjection[2] * position.z + viewProjection[3] * position.w);
-	return clip;
-}
 
 void main()
 {

@@ -51,6 +51,8 @@ namespace Dingo::Internal
 		// clears and redraws the whole atlas every scene, for A/B captures and the F4 panel.
 		static bool ShadowCacheEnabled(const Renderer3D& renderer) { return renderer.m_ShadowCacheEnabled; }
 		static void SetShadowCacheEnabled(Renderer3D& renderer, bool enabled) { renderer.m_ShadowCacheEnabled = enabled; }
+		// Off: PCSS reads only the first depth layer even with SecondDepthLayer set, for the second layer's A/B.
+		static void SetShadowLayerEnabled(Renderer3D& renderer, bool enabled) { renderer.m_ShadowLayerEnabled = enabled; }
 
 		// The cascade update interval the latest scene with cascades used, after a light's override.
 		static uint32_t CascadeInterval(const Renderer3D& renderer) { return renderer.m_CascadeInterval; }

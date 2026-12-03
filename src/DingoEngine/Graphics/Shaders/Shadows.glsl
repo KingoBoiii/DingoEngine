@@ -12,6 +12,8 @@
 // or spot light `light`, in the order CameraData lists them; 1 for a light without a shadow. Both filter as
 // ShadowFilterParams.x says (Renderer3DShadowSettings::Filter); a shader that defines DE_SHADOW_PCF_ONLY before
 // including this keeps PCF whatever it says, and needs no gl_FragCoord or samplerless texelFetch.
+// Defining DE_SHADOW_LAYER_BINDING gives PCSS on the sun the second depth layer (u_ShadowLayer, a texture2D) at
+// that binding: a caster hidden under a higher one then shades with its own penumbra.
 
 #ifndef DE_SHADOW_DATA_BINDING
 #define DE_SHADOW_DATA_BINDING 5
@@ -41,7 +43,7 @@ struct LocalShadow
 
 layout(std140, binding = DE_SHADOW_DATA_BINDING) uniform ShadowData
 {
-	ivec4 ShadowCounts;  // x = cascades, y = the directional light that casts them (-1 none), z = debug tints (1 by cascade, 2 by penumbra), w = shadowed local lights
+	ivec4 ShadowCounts;  // x = cascades, y = the directional light that casts them (-1 none), z = flags (1 cascade tint, 2 penumbra tint, 4 second layer drawn), w = shadowed local lights
 	vec4 ShadowOrigin;   // xyz = where the view's depth is measured from (the camera)
 	vec4 ShadowForward;  // xyz = the view direction, w = the blend band at a cascade's end, as a fraction of it
 	vec4 ShadowParams;   // x = shadow strength, y = normal offset in texels, z = one atlas texel in UV, w = where shadows end
@@ -52,6 +54,14 @@ layout(std140, binding = DE_SHADOW_DATA_BINDING) uniform ShadowData
 
 layout(binding = DE_SHADOW_ATLAS_BINDING) uniform texture2D u_ShadowAtlas;
 layout(binding = DE_SHADOW_SAMPLER_BINDING) uniform samplerShadow u_ShadowSampler;
+
+// The second depth layer (Renderer3D_ShadowLayer.glsl), only for a shader that names a binding for it; without
+// one PCSS reads layer 1 alone. ShadowCounts.z & 4 says this scene drew it. It shares the atlas's texel grid over
+// the cascades, and 0 (or 1) in it is no caster.
+#if defined(DE_SHADOW_LAYER_BINDING) && !defined(DE_SHADOW_PCF_ONLY)
+#define DE_SHADOW_LAYERED
+layout(binding = DE_SHADOW_LAYER_BINDING) uniform texture2D u_ShadowLayer;
+#endif
 
 // 4 taps one texel either side of the point, each a hardware bilinear 2 x 2 comparison: four blocks that
 // tile 4 x 4 texels, kept inside the tile so a kernel at its edge never reads a neighbour's.
@@ -146,13 +156,28 @@ float DE_ShadowBlockerTaps()
 	return ShadowFilterParams.y > 0.5 ? 16.0 : 8.0;
 }
 
+// Search tap i: its direction, and in reach its distance in texels.
+vec2 DE_ShadowBlockerTap(int i, int blockerTaps, float searchTexels, out float reach)
+{
+	float a = float(i) * 2.39996323;
+	reach = sqrt(float(i - 3) / float(blockerTaps - 3)) * searchTexels;
+	if (i < 4)
+	{
+		a = float(i) * 2.09439510 + 0.52359878;
+		reach = i == 0 ? 0.0 : min(2.0, searchTexels);
+	}
+	return vec2(cos(a), sin(a));
+}
+
 // The blocker search, fixed so the penumbra doesn't flicker: tap 0 is the receiver's own texel and taps 1 to 3 a ring
 // 2 texels out, so a caster narrower than the outer taps' spacing still finds its umbra and the texels just outside
 // its edge still find it; the rest are a Vogel disk of searchTexels. slope places the receiver's plane under each tap.
 // x = the blockers' summed depth, y = their count, z = the depth of the centre and ring's blocker nearest the receiver,
 // -1 if they found none. A perspective tile (farPlane > 0) uses planar distances from the light instead of depths.
-vec3 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float searchTexels, float nearPlane, float farPlane)
+// mask has a bit set for each tap that found a blocker.
+vec3 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float searchTexels, float nearPlane, float farPlane, out uint mask)
 {
+	mask = 0u;
 	vec4 rect = Tiles[tile].AtlasRect;
 	float texel = ShadowParams.z;
 	vec2 lowest = rect.xy + vec2(1.5 * texel);
@@ -164,14 +189,9 @@ vec3 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float se
 	{
 		if (i >= blockerTaps)
 			break;
-		float a = float(i) * 2.39996323;
-		float reach = sqrt(float(i - 3) / float(blockerTaps - 3)) * searchTexels;
-		if (i < 4)
-		{
-			a = float(i) * 2.09439510 + 0.52359878;
-			reach = i == 0 ? 0.0 : min(2.0, searchTexels);
-		}
-		vec2 tap = clamp(atlasUV + reach * texel * vec2(cos(a), sin(a)), lowest, highest);
+		float reach;
+		vec2 direction = DE_ShadowBlockerTap(i, blockerTaps, searchTexels, reach);
+		vec2 tap = clamp(atlasUV + reach * texel * direction, lowest, highest);
 		vec2 texelPosition = floor(tap / texel);
 		float stored = texelFetch(u_ShadowAtlas, ivec2(texelPosition), 0).r;
 		if (stored < depth + DE_ShadowReceiverPlane(slope, texelPosition + 0.5 - centre))
@@ -181,10 +201,48 @@ vec3 DE_ShadowBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float se
 			result.y += 1.0;
 			if (i < 4)
 				result.z = max(result.z, found);
+			mask |= 1u << uint(i);
 		}
 	}
 	return result;
 }
+
+#ifdef DE_SHADOW_LAYERED
+// The second layer under the search taps that found a blocker in the first (mask): a depth there that is a blocker
+// too, and whose own penumbra (coneTexels per unit of depth below it, plus 2 texels) reaches the receiver, counts as
+// DE_ShadowBlockers counts.
+vec3 DE_ShadowHiddenBlockers(int tile, vec2 atlasUV, float depth, vec2 slope, float searchTexels, float coneTexels, uint mask)
+{
+	vec4 rect = Tiles[tile].AtlasRect;
+	float texel = ShadowParams.z;
+	vec2 lowest = rect.xy + vec2(1.5 * texel);
+	vec2 highest = rect.xy + rect.zw - vec2(1.5 * texel);
+	vec2 centre = atlasUV / texel;
+	int blockerTaps = int(DE_ShadowBlockerTaps());
+	vec3 hidden = vec3(0.0, 0.0, -1.0);
+	for (int i = 0; i < DE_SHADOW_MAX_BLOCKER_TAPS; ++i)
+	{
+		if (i >= blockerTaps)
+			break;
+		if ((mask & (1u << uint(i))) == 0u)
+			continue;
+		float reach;
+		vec2 direction = DE_ShadowBlockerTap(i, blockerTaps, searchTexels, reach);
+		vec2 tap = clamp(atlasUV + reach * texel * direction, lowest, highest);
+		vec2 texelPosition = floor(tap / texel);
+		float second = texelFetch(u_ShadowLayer, ivec2(texelPosition), 0).r;
+		second = second > 0.0 ? second : 1.0;
+		if (second < depth + DE_ShadowReceiverPlane(slope, texelPosition + 0.5 - centre) && reach <= coneTexels * (depth - second) + 2.0)
+		{
+			hidden.x += second;
+			hidden.y += 1.0;
+			if (i < 4)
+				hidden.z = max(hidden.z, second);
+		}
+	}
+	return hidden;
+}
+#endif
 
 // The blocker the penumbra is measured from: the whole search's average, unless the centre and ring find one nearer the
 // receiver, which covers the point itself. A low caster under the point beside a far caster's wide penumbra would
@@ -227,6 +285,37 @@ float DE_ShadowFilterDisk(int tile, vec2 atlasUV, float depth, vec2 slope, float
 	return lit / float(filterTaps);
 }
 
+#ifdef DE_SHADOW_LAYERED
+// DE_ShadowFilterDisk on the second layer. Its empty texels hold 0, which a hardware comparison would read as a caster,
+// so each tap blends the four texels' own comparisons.
+float DE_ShadowFilterDiskLayer(int tile, vec2 atlasUV, float depth, vec2 slope, float radiusTexels)
+{
+	vec4 rect = Tiles[tile].AtlasRect;
+	float texel = ShadowParams.z;
+	vec2 lowest = rect.xy + vec2(1.5 * texel);
+	vec2 highest = rect.xy + rect.zw - vec2(1.5 * texel);
+	vec2 centre = atlasUV / texel;
+	int filterTaps = ShadowFilterParams.y < 0.5 ? 16 : (ShadowFilterParams.y < 1.5 ? 24 : 32);
+	float rotation = DE_ShadowNoise(vec2(0.0)) * 6.28318531;
+	float lit = 0.0;
+	for (int i = 0; i < DE_SHADOW_MAX_FILTER_TAPS; ++i)
+	{
+		if (i >= filterTaps)
+			break;
+		vec2 tap = clamp(atlasUV + DE_ShadowVogel(i, filterTaps, rotation) * (radiusTexels * texel), lowest, highest);
+		float reference = depth + DE_ShadowReceiverPlane(slope, tap / texel - centre);
+		vec2 position = tap / texel - 0.5;
+		ivec2 corner = ivec2(floor(position));
+		vec2 f = position - vec2(corner);
+		vec4 stored = vec4(texelFetch(u_ShadowLayer, corner + ivec2(0, 1), 0).r, texelFetch(u_ShadowLayer, corner + ivec2(1, 1), 0).r,
+			texelFetch(u_ShadowLayer, corner + ivec2(1, 0), 0).r, texelFetch(u_ShadowLayer, corner, 0).r);
+		vec4 seen = vec4(lessThanEqual(vec4(reference), stored)) + vec4(lessThanEqual(stored, vec4(0.0)));
+		lit += mix(mix(min(seen.w, 1.0), min(seen.z, 1.0), f.x), mix(min(seen.x, 1.0), min(seen.y, 1.0), f.x), f.y);
+	}
+	return lit / float(filterTaps);
+}
+#endif
+
 // PCSS on a cascade (an orthographic tile): a fixed blocker search over MaxPenumbraRadius, then a rotated disk
 // of comparisons whose radius is tan(angle / 2) times the receiver's distance below the blocker (DE_ShadowBlocker),
 // at least 1.5 texels. radiusWorld is that radius before the texel floor, 0 where no blocker was found.
@@ -264,7 +353,8 @@ float SampleShadowTileSoft(int tile, vec3 worldPosition, vec3 normal, out float 
 	if (steep)
 		searchTexels = min(searchTexels, 4.0);
 
-	vec3 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, searchTexels, 0.0, 0.0);
+	uint mask;
+	vec3 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, searchTexels, 0.0, 0.0, mask);
 	if (blocker.y == 0.0)
 		return 1.0;
 
@@ -273,7 +363,27 @@ float SampleShadowTileSoft(int tile, vec3 worldPosition, vec3 normal, out float 
 	float radiusTexels = clamp(radiusWorld / texelWorld, 1.5, searchTexels);
 	if (DE_ShadowUmbra(blocker, radiusTexels))
 		return 0.0;
-	return DE_ShadowFilterDisk(tile, atlasUV, depth, slope, radiusTexels);
+	float lit = DE_ShadowFilterDisk(tile, atlasUV, depth, slope, radiusTexels);
+
+#ifdef DE_SHADOW_LAYERED
+	// A caster hidden under layer 1's adds its own, narrower penumbra, filtered on the second layer; the two are
+	// taken as independent parts of the sun's disk. One about as high as layer 1's (a wall's top under a roof, a face
+	// inside an overlapping box) adds no distinct penumbra and would only square the first, so one more than half as
+	// far from the receiver as layer 1's is left out.
+	if ((ShadowCounts.z & 4) == 0 || lit <= 0.0)
+		return lit;
+	vec3 hidden = DE_ShadowHiddenBlockers(tile, atlasUV, depth, slope, searchTexels, ShadowFilterParams.w / depthPerWorld / texelWorld, mask);
+	if (hidden.y > 0.0)
+	{
+		float hiddenDistance = max(depth - DE_ShadowBlocker(hidden), 0.0);
+		if (hiddenDistance <= 0.5 * max(depth - DE_ShadowBlocker(blocker), 0.0))
+		{
+			radiusWorld = min(ShadowFilterParams.w * hiddenDistance / depthPerWorld, ShadowFilterParams.z);
+			lit *= DE_ShadowFilterDiskLayer(tile, atlasUV, depth, slope, clamp(radiusWorld / texelWorld, 1.5, searchTexels));
+		}
+	}
+#endif
+	return lit;
 }
 
 // PCSS on a point or spot light's tile (a perspective one). Depths compare in the tile's own depth but are measured
@@ -328,7 +438,8 @@ float SampleShadowTileSoftLocal(int tile, vec3 worldPosition, vec3 normal, float
 	if (steep)
 		searchTexels = min(searchTexels, 4.0);
 
-	vec3 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, searchTexels, nearPlane, farPlane);
+	uint mask;
+	vec3 blocker = DE_ShadowBlockers(tile, atlasUV, depth, slope, searchTexels, nearPlane, farPlane, mask);
 	if (blocker.y == 0.0)
 		return 1.0;
 

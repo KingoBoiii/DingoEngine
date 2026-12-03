@@ -76,6 +76,7 @@ namespace
 		ParseChoice(args, "shadow-filter", k_Filters, "pcf, pcss or hard", options.Filter);
 		ParseChoice(args, "soft-quality", k_Qualities, "low, medium or high", options.SoftQuality);
 		ParseNumber(args, "sun-angle", 0.0f, 10.0f, options.SunAngle);
+		ParseFlag(args, "shadow-layer", options.SecondDepthLayer);
 		if (const std::optional<std::string_view> dither = args.Get("dither"); dither && dither->empty())
 			options.DitherStrength = 1.0f;
 		else

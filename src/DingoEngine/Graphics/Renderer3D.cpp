@@ -359,6 +359,12 @@ namespace Dingo
 			.AddAttribute("a_Position", Format::RGB32_FLOAT, offsetof(SkinnedMeshVertex, Position))
 			.AddAttribute("a_Joints", Format::RGBA16_UINT, offsetof(SkinnedMeshVertex, Joints))
 			.AddAttribute("a_Weights", Format::RGBA32_FLOAT, offsetof(SkinnedMeshVertex, Weights));
+		m_SkinnedShadowLayerLayout = VertexLayout()
+			.SetStride(sizeof(SkinnedMeshVertex))
+			.AddAttribute("a_Position", Format::RGB32_FLOAT, offsetof(SkinnedMeshVertex, Position))
+			.AddAttribute("a_Normal", Format::RGB32_FLOAT, offsetof(SkinnedMeshVertex, Normal))
+			.AddAttribute("a_Joints", Format::RGBA16_UINT, offsetof(SkinnedMeshVertex, Joints))
+			.AddAttribute("a_Weights", Format::RGBA32_FLOAT, offsetof(SkinnedMeshVertex, Weights));
 
 		m_Layout = VertexLayout()
 			.SetStride(sizeof(Vertex))
@@ -561,6 +567,19 @@ namespace Dingo
 		DestroyAndDelete(m_ShadowClearMaterial);
 		Internal::UnwatchUnmanagedShader(m_ShadowClearShader);
 		DestroyAndDelete(m_ShadowClearShader);
+		DestroyAndDelete(m_ShadowLayerClearMaterial);
+		Internal::UnwatchUnmanagedShader(m_ShadowLayerClearShader);
+		DestroyAndDelete(m_ShadowLayerClearShader);
+		for (auto& shaders : m_ShadowLayerShaders)
+		{
+			for (Shader*& shader : shaders)
+			{
+				Internal::UnwatchUnmanagedShader(shader);
+				DestroyAndDelete(shader);
+			}
+		}
+		DestroyAndDelete(m_ShadowLayer);
+		DestroyAndDelete(m_ShadowLayerFar);
 		InvalidateShadowCache();
 		m_ShadowTileCache.reset();
 		m_ShadowCasterRecords.clear();
@@ -789,7 +808,7 @@ namespace Dingo
 				Internal::MaterialAccess::SetSceneUniformBuffer(material, m_SceneUniformBuffer);
 				Internal::MaterialAccess::SetSkinUniformBuffer(material, nullptr);
 				Internal::MaterialAccess::SetSkinPaletteBuffer(material, nullptr);
-				Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler);
+				Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler, m_ShadowLayer ? m_ShadowLayer->GetDepthAttachment() : m_PlaceholderShadowAtlas);
 				Internal::MaterialAccess::SetEnvironmentResources(material, m_IblIrradiance, m_IblSpecular, Internal::GetBrdfLut(), Renderer::GetClampSampler());
 				Internal::MaterialAccess::SetVolumetricResources(material, m_VolumetricIntegrated, Renderer::GetClampSampler());
 				Internal::MaterialAccess::SetObjectBuffer(material, m_ObjectBuffer);
@@ -2018,7 +2037,7 @@ namespace Dingo
 			Internal::MaterialAccess::SetSceneUniformBuffer(material, m_SceneUniformBuffer);
 			Internal::MaterialAccess::SetSkinUniformBuffer(material, nullptr);
 			Internal::MaterialAccess::SetSkinPaletteBuffer(material, nullptr);
-			Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler);
+			Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler, m_ShadowLayer ? m_ShadowLayer->GetDepthAttachment() : m_PlaceholderShadowAtlas);
 			Internal::MaterialAccess::SetEnvironmentResources(material, m_IblIrradiance, m_IblSpecular, Internal::GetBrdfLut(), Renderer::GetClampSampler());
 			Internal::MaterialAccess::SetVolumetricResources(material, m_VolumetricIntegrated, Renderer::GetClampSampler());
 			Internal::MaterialAccess::SetObjectBuffer(material, m_ObjectBuffer);
@@ -2550,7 +2569,7 @@ namespace Dingo
 		EnsureSkinBuffers(mesh);
 
 		Internal::MaterialAccess::SetSceneUniformBuffer(material, m_SceneUniformBuffer);
-		Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler);
+		Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler, m_ShadowLayer ? m_ShadowLayer->GetDepthAttachment() : m_PlaceholderShadowAtlas);
 		Internal::MaterialAccess::SetEnvironmentResources(material, m_IblIrradiance, m_IblSpecular, Internal::GetBrdfLut(), Renderer::GetClampSampler());
 		Internal::MaterialAccess::SetVolumetricResources(material, m_VolumetricIntegrated, Renderer::GetClampSampler());
 		Internal::MaterialAccess::SetObjectBuffer(material, m_ObjectBuffer);
@@ -3816,19 +3835,29 @@ namespace Dingo
 		}
 	}
 
-	Material* Renderer3D::GetShadowMaterial(ShadowVariant variant, uint32_t shadowGroups)
+	Material* Renderer3D::GetShadowMaterial(ShadowVariant variant, uint32_t shadowGroups, ShadowPass pass)
 	{
 		const bool skinned = variant == ShadowVariant::Skinned;
 		const bool instanced = variant == ShadowVariant::Instanced;
-		std::unordered_map<uint32_t, Material*>& materials = skinned ? m_SkinnedShadowMaterials : instanced ? m_InstancedShadowMaterials : m_ShadowMaterials;
+		const size_t index = static_cast<size_t>(variant);
+		std::unordered_map<uint32_t, Material*>& materials = pass != ShadowPass::Atlas
+			? m_ShadowLayerMaterials[pass == ShadowPass::Layer ? 1 : 0][index]
+			: (skinned ? m_SkinnedShadowMaterials : instanced ? m_InstancedShadowMaterials : m_ShadowMaterials);
 		Material*& material = materials[shadowGroups];
 		if (!material)
 		{
+			constexpr const char* names[3][3] = {
+				{ "Renderer3D_Shadow", "Renderer3D_SkinnedShadow", "Renderer3D_InstancedShadow" },
+				{ "Renderer3D_ShadowLayerFar", "Renderer3D_SkinnedShadowLayerFar", "Renderer3D_InstancedShadowLayerFar" },
+				{ "Renderer3D_ShadowLayer", "Renderer3D_SkinnedShadowLayer", "Renderer3D_InstancedShadowLayer" } };
+			Shader* shader = pass != ShadowPass::Atlas ? m_ShadowLayerShaders[pass == ShadowPass::Layer ? 1 : 0][index]
+				: skinned ? m_SkinnedShadowShader : instanced ? m_InstancedShadowShader : m_ShadowShader;
 			material = Material::Create(MaterialParams()
-				.SetDebugName(skinned ? "Renderer3D_SkinnedShadow" : instanced ? "Renderer3D_InstancedShadow" : "Renderer3D_Shadow")
-				.SetShader(skinned ? m_SkinnedShadowShader : instanced ? m_InstancedShadowShader : m_ShadowShader)
+				.SetDebugName(names[static_cast<size_t>(pass)][index])
+				.SetShader(shader)
 				.SetCullMode(CullMode::None)
 				.SetBlendMode(BlendMode::Opaque)
+				.SetDepthCompare(pass == ShadowPass::Atlas ? DepthCompare::Less : DepthCompare::Greater)
 				.SetDepthBias(m_Params.Shadows.DepthBias, m_Params.Shadows.SlopeBias));
 			material->SetUniform(glm::uvec4(shadowGroups, 0u, 0u, 0u));
 		}
@@ -3837,7 +3866,52 @@ namespace Dingo
 			Internal::MaterialAccess::SetSkinPaletteBuffer(material, m_SkinPaletteBuffer);
 		if (instanced)
 			Internal::MaterialAccess::SetInstanceBuffers(material, m_InstanceBuffer, m_InstanceDrawBuffer);
+		if (pass == ShadowPass::Layer)
+			Internal::MaterialAccess::SetShadowResources(material, nullptr, m_ShadowAtlas->GetDepthAttachment(), nullptr, m_ShadowLayerFar->GetDepthAttachment());
 		return material;
+	}
+
+	uint64_t Renderer3D::ShadowLayerGenerations() const
+	{
+		uint64_t generations = Internal::ShadowCombine(0x4C41594552ull, m_ShadowLayerClearShader ? m_ShadowLayerClearShader->GetGeneration() : 0);
+		for (const auto& shaders : m_ShadowLayerShaders)
+		{
+			for (const Shader* shader : shaders)
+				generations = Internal::ShadowCombine(generations, shader ? shader->GetGeneration() : 0);
+		}
+		return generations;
+	}
+
+	// The layer's shaders are made all at once the first time it is wanted, so their generations, which a cascade's key
+	// holds, don't change again on the scene after.
+	bool Renderer3D::ShadowLayerWanted()
+	{
+		const Renderer3DShadowSettings& settings = m_Params.Shadows;
+		if (m_ShadowLight < 0 || settings.Filter != ShadowFilter::PCSS || m_ShadowSourceTangent <= 0.0f || !settings.SecondDepthLayer || !m_ShadowLayerEnabled)
+			return false;
+		if (!m_ShadowLayerClearShader)
+		{
+			m_ShadowLayerClearShader = Internal::CreateEngineShader(ShaderParams().SetName("Renderer3DShadowLayerClear").AddDefine("DE_SHADOW_CLEAR"), "Renderer3D_ShadowLayer.glsl");
+			Internal::WatchUnmanagedShader(m_ShadowLayerClearShader);
+			constexpr const char* variants[3] = { nullptr, "DE_SKINNED", "DE_INSTANCED" };
+			for (size_t pass = 0; pass < 2; ++pass)
+			{
+				for (size_t variant = 0; variant < 3; ++variant)
+				{
+					ShaderParams params = ShaderParams().SetName(pass == 0 ? "Renderer3DShadowLayerFar" : "Renderer3DShadowLayer");
+					if (pass == 0)
+						params.AddDefine("DE_SHADOW_LAYER_FAR");
+					if (variants[variant])
+						params.AddDefine(variants[variant]);
+					Shader*& shader = m_ShadowLayerShaders[pass][variant];
+					shader = Internal::CreateEngineShader(params, "Renderer3D_ShadowLayer.glsl");
+					Internal::WatchUnmanagedShader(shader);
+				}
+			}
+		}
+		if (m_ShadowLayerBroken && ShadowLayerGenerations() != m_ShadowLayerBrokenGenerations)
+			m_ShadowLayerBroken = false;
+		return !m_ShadowLayerBroken;
 	}
 
 	void Renderer3D::DestroyShadowMaterials()
@@ -3852,12 +3926,22 @@ namespace Dingo
 		m_ShadowMaterials.clear();
 		m_SkinnedShadowMaterials.clear();
 		m_InstancedShadowMaterials.clear();
+		for (auto& passMaterials : m_ShadowLayerMaterials)
+		{
+			for (auto& materials : passMaterials)
+			{
+				for (auto& [groups, material] : materials)
+					DestroyAndDelete(material);
+				materials.clear();
+			}
+		}
 	}
 
 	bool Renderer3D::PrepareShadows()
 	{
 		m_ShadowData = ShadowData();
 		m_ShadowViewCount = 0;
+		m_ShadowLayerSeed = 0;
 		if (!m_HasCasters)
 			return false;
 		if (!GraphicsContext::Get().SupportsClipDistance())
@@ -3874,18 +3958,63 @@ namespace Dingo
 		Internal::ShadowAtlasAllocator allocator(settings.AtlasSize);
 		m_CascadeInterval = 1;
 		m_CascadeReused.fill(false);
+		m_ShadowLayerSeed = ShadowLayerWanted() ? Internal::ShadowCombine(ShadowLayerGenerations(), 1) : 0;
 		const bool cascades = m_ShadowLight >= 0 && PrepareCascades(allocator);
 		PrepareLocalShadows(allocator);
 		if (m_ShadowViewCount == 0)
 			return false;
 
+		// The buddy allocator places the cascades first, inside the atlas's top-left square of their side; the layer
+		// holds that square texel for texel.
+		const uint32_t cascadeCount = cascades ? static_cast<uint32_t>(m_ShadowData.ShadowCounts.x) : 0u;
+		const uint32_t layerSide = settings.CascadeCount == 1 ? settings.CascadeResolution : settings.CascadeResolution * 2;
+		for (uint32_t view = 0; view < cascadeCount; ++view)
+		{
+			const ShadowViewRect& rect = m_ShadowViewRects[view];
+			if (rect.Corner.x + rect.Size > layerSide || rect.Corner.y + rect.Size > layerSide)
+				m_ShadowLayerSeed = 0;
+		}
+		if (cascadeCount == 0)
+			m_ShadowLayerSeed = 0;
+		m_ShadowLayerScale = settings.AtlasSize / layerSide;
+
 		m_ShadowData.ShadowCounts.z = (cascades && settings.DebugCascades ? 1 : 0) | (cascades && settings.DebugPenumbra ? 2 : 0);
+		if (m_ShadowLayerSeed != 0)
+			m_ShadowData.ShadowCounts.z |= 4;
 		m_ShadowData.ShadowFilterParams = glm::vec4(static_cast<float>(settings.Filter), static_cast<float>(settings.SoftQuality),
 			settings.MaxPenumbraRadius, cascades ? m_ShadowSourceTangent : 0.0f);
 		m_ShadowData.ShadowParams.y = settings.NormalBias;
 		m_ShadowData.ShadowParams.z = 1.0f / static_cast<float>(settings.AtlasSize);
 		m_Statistics.ShadowViews = m_ShadowViewCount;
 		EnsureShadowResources();
+		if (m_ShadowLayerSeed != 0)
+		{
+			for (auto [target, name] : { std::pair{ &m_ShadowLayerFar, "Renderer3D_ShadowLayerFar" }, std::pair{ &m_ShadowLayer, "Renderer3D_ShadowLayer" } })
+			{
+				if (!*target)
+				{
+					*target = Framebuffer::Create(FramebufferParams()
+						.SetDebugName(name)
+						.SetWidth(static_cast<int32_t>(layerSide))
+						.SetHeight(static_cast<int32_t>(layerSide))
+						.SetDepthSampleable(true));
+				}
+				else if ((*target)->GetWidth() != layerSide)
+				{
+					(*target)->Resize(layerSide, layerSide);
+				}
+			}
+			if (!m_ShadowLayerFar || !m_ShadowLayerFar->GetDepthAttachment() || !m_ShadowLayer || !m_ShadowLayer->GetDepthAttachment())
+			{
+				DE_CORE_WARN("Renderer3D: could not make the second shadow depth layer ({0} x {0} D32, twice); PCSS reads one layer.", layerSide);
+				DestroyAndDelete(m_ShadowLayerFar);
+				DestroyAndDelete(m_ShadowLayer);
+				m_ShadowLayerSeed = 0;
+				m_ShadowData.ShadowCounts.z &= ~4;
+				m_ShadowLayerBroken = true;
+				m_ShadowLayerBrokenGenerations = ShadowLayerGenerations();
+			}
+		}
 		return true;
 	}
 
@@ -4068,7 +4197,7 @@ namespace Dingo
 			return false;
 		if (store.LightDirection != lightDirection || store.Resolution != resolution)
 			return false;
-		if (!m_ShadowTileCache->IsCached(corner, resolution, store.Key))
+		if (store.LayerSeed != m_ShadowLayerSeed || !m_ShadowTileCache->IsCached(corner, resolution, store.Key))
 			return false;
 
 		// The slice's sphere must sit inside the kept tile clear of its edge, where the lit pass's normal offset still samples it.
@@ -4330,6 +4459,9 @@ namespace Dingo
 			}
 		}
 
+		if (m_LayerViewCount > 0)
+			drawn = DrawShadowLayer(skinnedCasts) && drawn;
+
 		if (m_ShadowCacheEnabled)
 		{
 			if (!drawn)
@@ -4347,6 +4479,74 @@ namespace Dingo
 		}
 
 		Renderer::EndGpuTimer();
+	}
+
+	// The dirty cascades again, with the casters layer 1 just drew: into the far target, then into the layer, which reads
+	// it and layer 1. On a failure the layer is cleared to 1, which is never a caster, so PCSS reads as a single layer
+	// until a layer shader changes.
+	bool Renderer3D::DrawShadowLayer(bool skinnedCasts)
+	{
+		if (!m_ShadowLayerClearMaterial)
+		{
+			m_ShadowLayerClearMaterial = Material::Create(MaterialParams()
+				.SetDebugName("Renderer3D_ShadowLayerClear")
+				.SetShader(m_ShadowLayerClearShader)
+				.SetCullMode(CullMode::None)
+				.SetBlendMode(BlendMode::Opaque)
+				.SetDepthCompare(DepthCompare::Always));
+		}
+		Internal::MaterialAccess::SetSceneUniformBuffer(m_ShadowLayerClearMaterial, m_ShadowViewsBuffer);
+
+		bool drawn = m_ShadowLayerClearShader->IsValid();
+		for (ShadowPass pass : { ShadowPass::LayerFar, ShadowPass::Layer })
+		{
+			Internal::RenderTargetScope scope(pass == ShadowPass::Layer ? m_ShadowLayer : m_ShadowLayerFar);
+			Renderer::Draw(m_ShadowLayerClearMaterial, 6, m_LayerViewCount);
+			for (const ChunkDraw& draw : m_ChunkDraws)
+			{
+				if (draw.Key.Shadows == ShadowCasting::Off)
+					continue;
+
+				if (draw.Group != ~0u)
+				{
+					const InstanceGroup& group = m_InstanceGroups[draw.Group];
+					Material* layerMaterial = GetShadowMaterial(ShadowVariant::Instanced, draw.Key.ShadowGroups, pass);
+					drawn = drawn && layerMaterial->GetShader()->IsValid();
+					SetInstanceDraw(layerMaterial, group.FirstRecord, m_LayerViewCount);
+					Renderer::DrawIndexed(layerMaterial, m_MeshLayout, group.Mesh->m_StaticVertexBuffer, group.Mesh->m_StaticIndexBuffer,
+						group.Mesh->GetIndexCount(), group.Count * m_LayerViewCount);
+					continue;
+				}
+
+				Material* layerMaterial = GetShadowMaterial(ShadowVariant::Static, draw.Key.ShadowGroups, pass);
+				drawn = drawn && layerMaterial->GetShader()->IsValid();
+				Renderer::DrawIndexed(layerMaterial, m_Layout, draw.VertexBuffer ? draw.VertexBuffer : m_ArenaVertexBuffer,
+					draw.IndexBuffer ? draw.IndexBuffer : m_ArenaIndexBuffer, draw.IndexCount, m_LayerViewCount, draw.FirstIndex);
+			}
+
+			if (skinnedCasts)
+			{
+				for (const SkinnedSubmission& submission : m_SkinnedSubmissions)
+				{
+					if (!SkinnedShadowDrawn(submission))
+						continue;
+
+					Material* layerMaterial = GetShadowMaterial(ShadowVariant::Skinned, submission.ShadowGroups, pass);
+					drawn = drawn && layerMaterial->GetShader()->IsValid();
+					Internal::MaterialAccess::SetDrawConstants(layerMaterial, glm::uvec4(m_SkinnedInstances[submission.Instance].PaletteBase, 0u, 0u, 0u));
+					Renderer::DrawIndexed(layerMaterial, m_SkinnedShadowLayerLayout, submission.Mesh->m_SkinVertexBuffer, submission.Mesh->m_SkinIndexBuffer, submission.Mesh->GetIndexCount(), m_LayerViewCount);
+				}
+			}
+		}
+
+		if (!drawn)
+		{
+			DE_CORE_WARN("Renderer3D: a second shadow depth layer shader did not compile; PCSS reads one layer until it does.");
+			Renderer::Clear(m_ShadowLayer, glm::vec4(0.0f));
+			m_ShadowLayerBroken = true;
+			m_ShadowLayerBrokenGenerations = ShadowLayerGenerations();
+		}
+		return drawn;
 	}
 
 	bool Renderer3D::SkinnedShadowDrawn(const SkinnedSubmission& submission) const
@@ -4402,6 +4602,7 @@ namespace Dingo
 	{
 		DE_PROFILE_SCOPE("Renderer3D::ResolveShadowCache");
 		m_DrawViewCount = 0;
+		m_LayerViewCount = 0;
 		const uint32_t views = m_ShadowViewCount;
 
 		std::array<Internal::ShadowKeyBuilder, k_MaxShadowTiles> builders;
@@ -4415,7 +4616,8 @@ namespace Dingo
 			seed = Internal::ShadowCombine(seed, m_ShadowClearShader ? m_ShadowClearShader->GetGeneration() : 0);
 			for (uint32_t view = 0; view < views; ++view)
 			{
-				uint64_t tile = Internal::ShadowHashWords(&m_ShadowViews.Views[view], sizeof(ShadowViewData), seed);
+				const bool cascade = view < static_cast<uint32_t>(std::max(m_ShadowData.ShadowCounts.x, 0));
+				uint64_t tile = Internal::ShadowHashWords(&m_ShadowViews.Views[view], sizeof(ShadowViewData), cascade ? Internal::ShadowCombine(seed, m_ShadowLayerSeed) : seed);
 				tile = Internal::ShadowCombine(tile, (static_cast<uint64_t>(m_ShadowViewRects[view].Corner.x) << 40) ^ (static_cast<uint64_t>(m_ShadowViewRects[view].Corner.y) << 20) ^ m_ShadowViewRects[view].Size);
 				builders[view] = Internal::ShadowKeyBuilder(tile);
 			}
@@ -4468,6 +4670,7 @@ namespace Dingo
 					else
 					{
 						store.Key = m_ShadowViewKeys[view];
+						store.LayerSeed = m_ShadowLayerSeed;
 						store.KeyKnown = true;
 					}
 				}
@@ -4477,9 +4680,15 @@ namespace Dingo
 				continue;
 			m_ShadowDrawViews.Views[m_DrawViewCount] = m_ShadowViews.Views[view];
 			m_ShadowDrawSource[m_DrawViewCount] = view;
+			if (m_ShadowLayerSeed != 0 && view < static_cast<uint32_t>(m_ShadowData.ShadowCounts.x))
+			{
+				m_ShadowDrawViews.Views[m_DrawViewCount].Casters.y = m_ShadowLayerScale;
+				++m_LayerViewCount;
+			}
 			++m_DrawViewCount;
 		}
 		m_Statistics.ShadowViewsDrawn = m_DrawViewCount;
+		m_Statistics.ShadowLayerViewsDrawn = m_LayerViewCount;
 		m_Statistics.ShadowTilesCached = views - m_DrawViewCount;
 	}
 

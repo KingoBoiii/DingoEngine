@@ -53,6 +53,7 @@ turbidity and sun disc, the dust motes, and the GPU timers `Shadows`, `Renderer3
 | `--shadow-filter=pcf\|pcss\|hard` | Starts with that shadow filter (default `pcf`) |
 | `--soft-quality=low\|medium\|high` | PCSS taps (default `medium`) |
 | `--sun-angle=<deg>` | The sun's angular size, 0 to 10 (default 1.5); PCSS softens faster with a larger sun, 8 shows it plainly |
+| `--shadow-layer=on\|off` | PCSS second depth layer for blocker search (default `on`) |
 
 The engine's own flags apply too (`--graphics=vulkan|dx11|dx12`, `--window=WxH`, ...).
 

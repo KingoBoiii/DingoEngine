@@ -54,6 +54,7 @@ namespace Dingo
 		Renderer3DShadowSettings shadows = renderer.GetShadowSettings();
 		shadows.Filter = options.Filter;
 		shadows.SoftQuality = options.SoftQuality;
+		shadows.SecondDepthLayer = options.SecondDepthLayer;
 		renderer.SetShadowSettings(shadows);
 
 		m_Panel.SetVisible(!options.Freeze);

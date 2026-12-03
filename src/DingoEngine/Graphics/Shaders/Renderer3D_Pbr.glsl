@@ -4,8 +4,8 @@
 // display-space values. Resources
 // sit where the five material slots (bindings 2 to 11) leave room: ShadowData 12, its sampler 13, the
 // environment sampler 14, the irradiance coefficients 15, the atlas 16, DE_ObjectData 17, DE_InstanceData 18,
-// DE_SkinPalette 19, the environment's specular cube 20, BRDF table 21 and the froxel fog volume 22 (read with
-// the environment sampler); 23 up is reserved.
+// DE_SkinPalette 19, the environment's specular cube 20, BRDF table 21, the froxel fog volume 22 (read with
+// the environment sampler) and the second shadow depth layer 23; 24 up is reserved.
 //
 // PbrMaterialData mirrors Internal::PbrMaterialData (PbrShaders.h).
 
@@ -22,6 +22,7 @@
 #define DE_SHADOW_DATA_BINDING 12
 #define DE_SHADOW_SAMPLER_BINDING 13
 #define DE_SHADOW_ATLAS_BINDING 16
+#define DE_SHADOW_LAYER_BINDING 23
 #define DE_OBJECT_DATA_BINDING 17
 #include <DingoEngine/Renderer3DScene.glsl>
 #include <DingoEngine/Shadows.glsl>

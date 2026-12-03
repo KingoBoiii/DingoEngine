@@ -233,6 +233,16 @@ namespace Dingo
 		float MaxPenumbraRadius = 0.5f;
 		/// Tints PCSS shadows by their penumbra: blue at the narrowest, red at MaxPenumbraRadius.
 		bool DebugPenumbra = false;
+		/// Under PCSS with a sun SourceAngle above 0, keeps a second depth layer for the cascades: per
+		/// texel, the lowest caster between the first one and the farthest casting surface facing the
+		/// light, so a caster hidden under a higher one still gets its own, narrower penumbra. Only
+		/// shadow casters count: a receiver that doesn't cast (ShadowCasting::Off) gets no help from it.
+		/// Two D32 textures the size of the cascades' square (2 * CascadeResolution, or
+		/// CascadeResolution for one cascade): 32 MB at the defaults, 512 MB at most, made the first
+		/// time it is used, and two more depth passes over the cascades' casters whenever a cascade
+		/// redraws. Read only by the engine's lit and PBR shaders and custom shaders that define
+		/// DE_SHADOW_LAYER_BINDING (docs/shadows.md).
+		bool SecondDepthLayer = true;
 	};
 
 	/// Settings for Renderer3D::Create.
@@ -723,6 +733,7 @@ namespace Dingo
 			/// between its turns (Renderer3DShadowSettings::CascadeUpdateInterval) reuses its tile.
 			uint32_t ShadowViewsDrawn = 0;
 			uint32_t ShadowTilesCached = 0; ///< the tiles that were kept (ShadowViews - ShadowViewsDrawn), cascades between their turns included
+			uint32_t ShadowLayerViewsDrawn = 0; ///< cascades drawn into the second depth layer (Renderer3DShadowSettings::SecondDepthLayer)
 			uint32_t ShadowCascades = 0; ///< of which cascades
 			uint32_t ShadowedLights = 0; ///< point and spot lights drawn with a shadow
 			/// Casting point and spot lights drawn without one: past MaxShadowedLocalLights, or no
@@ -1701,7 +1712,7 @@ namespace Dingo
 		{
 			glm::mat4 ViewProjection{ 1.0f };
 			glm::vec4 Tile{ 0.0f }; // xy = the tile's centre in atlas clip space, zw = its scale
-			glm::uvec4 Casters{ 0xFFFFFFFFu, 0u, 0u, 0u }; // x = the light's ShadowCasterGroups
+			glm::uvec4 Casters{ 0xFFFFFFFFu, 0u, 0u, 0u }; // x = the light's ShadowCasterGroups, y = the atlas's size over the second layer's (cascade draw copies)
 		};
 		struct ShadowViews
 		{
@@ -1748,6 +1759,25 @@ namespace Dingo
 		bool m_ShadowCacheEnabled = true;
 		Shader* m_ShadowClearShader = nullptr;
 		Material* m_ShadowClearMaterial = nullptr;
+		// The second depth layer (Renderer3D_ShadowLayer.glsl). A cascade's layer-2 texels are drawn whenever its layer-1
+		// tile is, and m_ShadowLayerSeed, folded into a cascade's key, tells the cache whether they were.
+		Framebuffer* m_ShadowLayer = nullptr;
+		Framebuffer* m_ShadowLayerFar = nullptr; // the farthest light-facing surface, which the layer pass leaves out
+		// By pass (far, layer), then ShadowVariant.
+		std::array<std::array<Shader*, 3>, 2> m_ShadowLayerShaders{};
+		std::array<std::array<std::unordered_map<uint32_t, Material*>, 3>, 2> m_ShadowLayerMaterials;
+		Shader* m_ShadowLayerClearShader = nullptr;
+		Material* m_ShadowLayerClearMaterial = nullptr;
+		VertexLayout m_SkinnedShadowLayerLayout;
+		uint64_t m_ShadowLayerSeed = 0; // 0 when this scene draws no layer
+		uint32_t m_ShadowLayerScale = 1; // the atlas's size over the layer's
+		uint32_t m_LayerViewCount = 0;  // the dirty cascades, the leading entries of m_ShadowDrawViews
+		bool m_ShadowLayerEnabled = true; // Renderer3DAccess, for the test's A/B
+		bool m_ShadowLayerBroken = false;
+		uint64_t m_ShadowLayerBrokenGenerations = 0;
+		bool ShadowLayerWanted();
+		uint64_t ShadowLayerGenerations() const;
+		bool DrawShadowLayer(bool skinnedCasts);
 		// What a cascade past the first last drew with, per scene of the frame: a cascade between its turns
 		// reuses the view and tile it drew, while those still cover the view and the atlas still holds them.
 		struct CascadeStore
@@ -1759,6 +1789,7 @@ namespace Dingo
 			uint32_t Resolution = 0;
 			uint64_t Frame = 0;
 			uint64_t Key = 0;
+			uint64_t LayerSeed = 0;
 			bool Valid = false;
 			bool KeyKnown = false;
 		};
@@ -1885,7 +1916,8 @@ namespace Dingo
 		std::unordered_map<uint32_t, Material*> m_SkinnedShadowMaterials;
 		std::unordered_map<uint32_t, Material*> m_InstancedShadowMaterials;
 		enum class ShadowVariant { Static, Skinned, Instanced };
-		Material* GetShadowMaterial(ShadowVariant variant, uint32_t shadowGroups);
+		enum class ShadowPass { Atlas, LayerFar, Layer };
+		Material* GetShadowMaterial(ShadowVariant variant, uint32_t shadowGroups, ShadowPass pass = ShadowPass::Atlas);
 		void DestroyShadowMaterials();
 	};
 

@@ -166,6 +166,8 @@ namespace Dingo
 			bool PointSlab = false; // a thin sheet in the point scene whose shadow starts just past the floor's -y/+x cube-face boundary
 			bool Corner = false; // Dustlight's room corner and its 15:00 sun in place of the sun scene
 			bool Ledge = false; // a 5.3 m block, a low rail and the floor beside them under Dustlight's 10:00 sun, in place of the sun scene
+			int Hidden = 0; // a slab over a rail under the same sun, in place of the sun scene: 1 the rail as it is, 2 mirrored, 3 in 8 instanced pieces
+			float HiddenShift = 0.0f; // that rail, moved along x
 		};
 		CacheVariant m_Variant;
 		float m_SunSourceAngle = 1.5f; // --shadow-angle=<degrees>, the sun's DirectionalLight::SourceAngle
@@ -187,6 +189,10 @@ namespace Dingo
 		Renderer3DShadowSettings m_FilterProbeSaved;
 		float m_FilterProbeSavedAngle = 0.0f;
 		std::array<std::vector<float>, 3> m_FilterProbeAnswers;
+
+		// The second depth layer's checks, one frame after the filter probes.
+		bool m_LayerChecksPending = false;
+		void RunLayerChecks();
 	};
 
 }

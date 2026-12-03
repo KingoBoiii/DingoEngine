@@ -121,6 +121,7 @@ namespace
 				changed = true;
 			}
 			changed |= ImGui::SliderFloat("Max penumbra", &settings.MaxPenumbraRadius, 0.05f, 2.0f, "%.2f m");
+			changed |= ImGui::Checkbox("Second depth layer", &settings.SecondDepthLayer);
 			changed |= ImGui::Checkbox("Tint by penumbra", &settings.DebugPenumbra);
 		}
 		if (changed)

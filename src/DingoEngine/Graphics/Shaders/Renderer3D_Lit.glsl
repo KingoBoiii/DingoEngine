@@ -2,7 +2,7 @@
 // that vertex stage only applies the camera. With DE_SKINNED the GPU skins each vertex with the
 // joint palette its instance has in the scene's skin arena (Skinning.glsl), one draw per mesh; with DE_INSTANCED it places each copy
 // of a repeated mesh from its record (Instancing.glsl), one draw per mesh. The fragment stage is shared. The
-// fragment stage takes the scene's shadows from Shadows.glsl at bindings 5 to 7. A static vertex
+// fragment stage takes the scene's shadows from Shadows.glsl at bindings 5 to 7 and 14. A static vertex
 // names its mesh's DE_ObjectData record, which holds a SurfaceOverride; 0 is none, the material's own.
 //
 // CameraData mirrors Renderer3D::CameraData. Its first three members are a frozen prefix that
@@ -28,6 +28,7 @@ layout(std140, binding = 1) uniform MaterialData
 layout(binding = 2) uniform texture2D u_Albedo;
 layout(binding = 3) uniform sampler u_AlbedoSampler;
 
+#define DE_SHADOW_LAYER_BINDING 14
 #include <DingoEngine/Shadows.glsl>
 #include <DingoEngine/Volumetrics.glsl>
 

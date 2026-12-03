@@ -21,7 +21,7 @@ namespace Dingo
 		}
 
 		// Produce a cache key from a vertex layout, a framebuffer, a cull mode and the shared buffers.
-		size_t MakeCacheKey(const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, bool objectBuffer,
+		size_t MakeCacheKey(const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, const Texture* shadowLayer, bool objectBuffer,
 			bool instanceBuffer, const GraphicsBuffer* instanceDrawBuffer, bool skinPalette, const GraphicsBuffer* environmentSh, const Texture* environmentSpecular,
 			const Texture* environmentBrdf, const Sampler* environmentSampler,
 			const Texture* volumetricFog, const Sampler* volumetricSampler)
@@ -54,6 +54,8 @@ namespace Dingo
 			HashCombine(seed, static_cast<size_t>(shadowBuffer ? shadowBuffer->GetId() : 0));
 			HashCombine(seed, static_cast<size_t>(shadowAtlas ? shadowAtlas->GetId() : 0));
 			HashCombine(seed, static_cast<size_t>(shadowSampler ? shadowSampler->GetId() : 0));
+			if (shadowLayer)
+				HashCombine(seed, static_cast<size_t>(shadowLayer->GetId()));
 			HashCombine(seed, static_cast<size_t>(layout.Stride));
 			HashCombine(seed, layout.Attributes.size());
 			for (const auto& attr : layout.Attributes)
@@ -329,11 +331,12 @@ namespace Dingo
 		m_VolumetricSampler = sampler;
 	}
 
-	void Material::SetShadowResources(GraphicsBuffer* shadowData, Texture* atlas, Sampler* sampler)
+	void Material::SetShadowResources(GraphicsBuffer* shadowData, Texture* atlas, Sampler* sampler, Texture* layer)
 	{
 		m_ShadowDataBuffer = shadowData;
 		m_ShadowAtlas = atlas;
 		m_ShadowSampler = sampler;
+		m_ShadowLayer = layer;
 	}
 
 	/**************************************************
@@ -385,6 +388,7 @@ namespace Dingo
 		const int32_t shadowDataBinding = (m_ShadowDataBuffer && shader) ? shader->FindUniformBufferBinding(k_ShadowDataBlockName) : -1;
 		const int32_t shadowAtlasBinding = (m_ShadowAtlas && shader) ? shader->FindTextureBinding(k_ShadowAtlasName) : -1;
 		const int32_t shadowSamplerBinding = (m_ShadowSampler && shader) ? shader->FindSamplerBinding(k_ShadowSamplerName) : -1;
+		const int32_t shadowLayerBinding = (m_ShadowLayer && shader) ? shader->FindTextureBinding(k_ShadowLayerName) : -1;
 		const int32_t objectBinding = (m_ObjectBuffer && shader) ? shader->FindStorageBufferBinding(k_ObjectDataBlockName) : -1;
 		const int32_t instanceBinding = (m_InstanceBuffer && shader) ? shader->FindStorageBufferBinding(k_InstanceDataBlockName) : -1;
 		const int32_t instanceDrawBinding = (m_InstanceDrawBuffer && shader) ? shader->FindUniformBufferBinding(k_InstanceDrawBlockName) : -1;
@@ -399,6 +403,7 @@ namespace Dingo
 
 		const size_t key = MakeCacheKey(layout, framebuffer, cullMode, m_SceneUniformBuffer, m_SkinUniformBuffer,
 			shadowDataBinding >= 0 ? m_ShadowDataBuffer : nullptr, shadowAtlasBinding >= 0 ? m_ShadowAtlas : nullptr, shadowSamplerBinding >= 0 ? m_ShadowSampler : nullptr,
+			shadowLayerBinding >= 0 ? m_ShadowLayer : nullptr,
 			objectBinding >= 0, instanceBinding >= 0, instanceDrawBinding >= 0 ? m_InstanceDrawBuffer : nullptr,
 			skinPaletteBinding >= 0, environmentBound ? m_EnvironmentSh : nullptr, environmentBound ? m_EnvironmentSpecular : nullptr,
 			environmentBound ? m_EnvironmentBrdf : nullptr, environmentBound ? m_EnvironmentSampler : nullptr,
@@ -449,6 +454,8 @@ namespace Dingo
 			renderPass->SetTexture(static_cast<uint32_t>(shadowAtlasBinding), m_ShadowAtlas);
 		if (shadowSamplerBinding >= 0)
 			renderPass->SetSampler(static_cast<uint32_t>(shadowSamplerBinding), m_ShadowSampler);
+		if (shadowLayerBinding >= 0)
+			renderPass->SetTexture(static_cast<uint32_t>(shadowLayerBinding), m_ShadowLayer);
 		if (objectBinding >= 0)
 			renderPass->SetStorageBuffer(static_cast<uint32_t>(objectBinding), m_ObjectBuffer);
 		if (instanceBinding >= 0)
