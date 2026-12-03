@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: Phase 1 built on `feat/output-dither` (2026-12-03), awaiting PR and owner GPU look. O1–O10 taken as written (owner: "Execute plan").
 
 # Output dither: break up banding in the 8-bit image
 
@@ -113,6 +113,20 @@ Dustlight (`examples/Dustlight`): "Dither" checkbox and "Strength" slider in the
 - Static spatial pattern: no temporal averaging, and it does not follow moving content. A game that composites its own 8-bit layers over the result after `End` (the 2D overlay) is not dithered.
 - Adds up to 1 step of error (2 at strength 2), none at pure black or white, and visible grain at strength above ~1.5; it cannot restore bands already baked into an 8-bit source texture.
 - Screenshot or video capture compression can partly remove the grain.
+
+## As built (2026-12-03)
+
+- `TextureFormat` has no BGRA or sRGB values, so the swap chain reports its format through a new `virtual TextureFormat Internal::SwapChain::GetColorFormat()` (default RGBA8_UNORM, the D3D11/D3D12 format). `VulkanSwapChain` returns RGBA8_UNORM for an RGBA8/BGRA8 UNORM surface and `Unknown` for the sRGB fallback, so `GetDitherStep(Unknown)` = 0 covers O7. The HDR output plan extends `GetColorFormat` and `GetDitherStep` instead of a new enum.
+- `GetDitherAmplitude`: a NaN or infinite `Strength` falls back to 1 (the default, as `FiniteOr` elsewhere in `PostProcess.cpp`); a non-finite step gives 0.
+- `Dither.glsl`: a lowbias32-style integer hash; six salted 24-bit uniforms per pixel (two per channel). No include guard, like `ToneMapping.glsl`.
+- Scene files: `DitherSettings` joins the serializer's `Fields` list (`PostProcess.Settings.Dither {Enabled, Strength}`; `PostProcessSettings`/`PostProcessComponent` size asserts 76 → 84). Older files without the key load with dither off. SceneDebug shows a "Dither" row.
+- F4 "Post chain" shows "N dithered" in the Scenes line; "skipped" is not shown, since the panel doesn't see the settings (Post Test's panel does).
+- Tests deviate in two places: the banding block is 4 px wide over 16 identical rows, not 16 px (no 16-px block of the 256-px ramp is off by more than 0.4/255 undithered, so the check would assert nothing); the dither + FXAA flat set is decided from the undithered chain (from the dithered image only pure black and white would count as flat).
+- Verified 2026-12-03, Debug: 372 unit tests pass; `--test=post` (34 pass) and `--test=antialias` (39 pass) on Vulkan, DX11 and DX12 with identical counts, no VUIDs or D3D12 debug-layer items. Control with `Dither()` returning `color`: the banding, ramp-changed, half-step patch and AA "dither changes pixels" checks fail; the dither + FXAA flat check still passes (expected, it compares two equally undithered images).
+
+- Pre-push review (engine-reviewer, 2026-12-03): no High. Fixed: M1 (the dither + FXAA check now also requires ≥ 5000 flat pixels that carry noise; it fails under the control), M2 (Scene Files round-trips `Dither`), L1 (gradient material 16 writes a frame), L2 (a swap chain set explicitly as the render target reads `GetSwapChainColorFormat`, not its empty attachment list), L3 (`GetDitherStep(R8)` = 1/255), L4 (docs: FXAA's intermediate is dithered whatever the target's format; `AntiAliasingSettings` note), L6 (separate FXAA-only and MSAA-only counters). Left as designed: L5, the O10 fade below one amplitude keeps values under ~0.25/255 at 0, so the darkest step keeps a hard edge; the alternative is full noise unless `c <= 0 || c >= 1`. Owner kept L5 as built (2026-12-03).
+- After the fixes: unit tests pass; `post` 34, `antialias` 39, `files` 66 pass on Vulkan, DX11 and DX12.
+- Dustlight also takes `--dither[=strength]` (0 to 2), for hands-free captures. Release Vulkan, `--freeze --time=18.4`: strength 1 changes 71% of pixels by at most 2/255 and turns the lantern glow's contour rings into grain (visible with contrast ×8); strength 2 changes 93% by at most 3/255.
 
 ## Review (2026-12-02)
 

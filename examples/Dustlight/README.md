@@ -45,6 +45,7 @@ density, the lantern, the procedural sky's turbidity and sun disc, the dust mote
 | `--time=<hours>` | Starts at that time of day (0 to 24; the sun is up from 7 to 18) |
 | `--view=1\|2\|3` | Starts at that camera preset |
 | `--no-raymarch` | Starts with the raymarch volume off |
+| `--dither=<strength>` | Starts with output dither on at that strength (0 to 2; `--dither` alone is 1) |
 | `--freeze` | Fixed step, holds the picture after a short settle and hides the panel, for captures |
 
 The engine's own flags apply too (`--graphics=vulkan|dx11|dx12`, `--window=WxH`, ...).

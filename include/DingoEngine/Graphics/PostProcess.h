@@ -62,6 +62,22 @@ namespace Dingo
 		float Radius = 1.0f;
 	};
 
+	/// Noise added just before the tone-mapped image is rounded to 8 bits, so smooth gradients (sky,
+	/// fog, vignettes) show fine grain instead of bands. A static pattern keyed on the output pixel:
+	/// the same settings give the same bytes every frame. Pure black and pure white stay exact.
+	/// Applied by the tone map, so it needs PostProcessSettings::Enabled; skipped when the tone map
+	/// writes a floating-point target (nothing to hide) or an sRGB swap chain (its dark steps are
+	/// far finer than one 8-bit step). With FXAA on the tone map writes an 8-bit intermediate, so it
+	/// always dithers. PostProcessStack::Statistics::DitheredScenes counts the scenes
+	/// it was applied to.
+	struct DitherSettings
+	{
+		bool Enabled = false; ///< Off by default; the output is then exactly what it was without this setting.
+		/// Peak noise in 8-bit steps, clamped to 0..2; 1 is the usual amount, 0 adds none, and grain
+		/// starts to show past about 1.5.
+		float Strength = 1.0f;
+	};
+
 	/// Darkens creases, corners and the ground under things, from the scene's depth: Scalable
 	/// Ambient Obscurance (McGuire, Mara and Luebke 2012), 12 taps a pixel and a depth-aware blur.
 	/// It multiplies the whole HDR colour after the opaque 3D pass, since a forward renderer can't
@@ -117,7 +133,9 @@ namespace Dingo
 	/// target in the render target's own colour format and is filtered into the render target, so
 	/// away from edges the frame equals the one without it (see PostProcessStack for the one
 	/// exception, an sRGB swap chain). With the chain on, the tone map is written to an 8-bit
-	/// image first, so the output is clamped to 0..1 even for a floating-point render target.
+	/// image first, so the output is clamped to 0..1 even for a floating-point render target, and
+	/// PostProcessSettings::Dither then applies to that image. Alone it leaves Dither ignored, so
+	/// pixels away from edges stay exact.
 	struct AntiAliasingSettings
 	{
 		AntiAliasingMode Mode = AntiAliasingMode::None; ///< Off by default.
@@ -144,6 +162,9 @@ namespace Dingo
 		/// its own, with Enabled false, but then without ambient occlusion, bloom, raymarched fog
 		/// volumes or soft particles: those need the HDR chain.
 		AntiAliasingSettings AntiAliasing;
+		/// Applied by the tone map, last before its 8-bit write, so FXAA runs on the dithered
+		/// image. Ignored with Enabled false: anti-aliasing alone never rounds from float.
+		DitherSettings Dither;
 	};
 
 	/// The 3D pass's post chain. Begin redirects the draws that follow into a scene target (RGBA16F
@@ -240,6 +261,9 @@ namespace Dingo
 			uint32_t BloomScenes = 0; ///< Of Scenes, the ones that bloomed.
 			uint32_t AmbientOcclusionScenes = 0; ///< Of Scenes, the ones with ambient occlusion.
 			uint32_t AntiAliasedScenes = 0; ///< Of Scenes, the ones that were anti-aliased.
+			/// Of Scenes, the ones whose tone map added dither noise: not those with it off, nor
+			/// those whose destination made it skip (floating point, sRGB).
+			uint32_t DitheredScenes = 0;
 			/// The last scene's anti-aliasing mode, None before any ran.
 			AntiAliasingMode AntiAliasing = AntiAliasingMode::None;
 			/// The samples a pixel the last scene used: 1 unless it was multisampled, and then the count

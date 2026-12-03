@@ -12,7 +12,8 @@ namespace Dingo
 	// Anti-aliasing (PostProcessSettings::AntiAliasing, FXAA and MSAA) on a tilted white box and a
 	// sphere on black. The viewport shows the scene twice side by side, anti-aliasing off on the left
 	// and the panel's mode on the right. Start with --aa=fxaa (the default), --aa=off (nothing on the
-	// right either) or --aa=msaa2|msaa4|msaa8, and --aa-quality=low|medium|high.
+	// right either) or --aa=msaa2|msaa4|msaa8, --aa-quality=low|medium|high, and --dither (output
+	// dither on both halves, with the HDR chain).
 	//
 	// On start it checks by readback, on the scene drawn into 8-bit targets: with the HDR chain off
 	// FXAA leaves every pixel whose neighbourhood is flat exactly as it was and changes the edge
@@ -27,6 +28,9 @@ namespace Dingo
 	//
 	// The same holds for MSAA (AA-only through a hardware resolve, and in the HDR chain through the
 	// weighted resolve), where the depth restore, the viewport and the 2D quad are checked too, and:
+	// output dither (PostProcessSettings::Dither) with FXAA after the tone map leaves the pixels that
+	// are flat without it exactly as the dithered chain without FXAA has them and still filters the
+	// edges, and with FXAA alone or MSAA alone it is ignored, byte for byte;
 	// ambient occlusion still darkens a crease, a 1-pixel line far brighter than white has no dark
 	// halo and keeps intermediate edge pixels, a request for 2x, 4x or 8x runs at the nearest count
 	// the device supports, and Renderer2D refuses a multisampled texture.
@@ -73,6 +77,10 @@ namespace Dingo
 		Framebuffer* m_NoneMode = nullptr;
 		Framebuffer* m_HdrPlain = nullptr;
 		Framebuffer* m_HdrFxaa = nullptr;
+		Framebuffer* m_HdrDither = nullptr;
+		Framebuffer* m_HdrDitherFxaa = nullptr;
+		Framebuffer* m_FxaaDither = nullptr;
+		Framebuffer* m_MsaaDither = nullptr;
 		Framebuffer* m_SplitTarget = nullptr;
 		Framebuffer* m_DepthTarget = nullptr;
 		Framebuffer* m_EcsPlain = nullptr;
@@ -100,6 +108,10 @@ namespace Dingo
 		std::vector<uint8_t> m_HdrPlainPixels;
 		std::vector<uint8_t> m_EcsPlainPixels;
 		std::vector<uint8_t> m_FxaaPixels;
+		std::vector<uint8_t> m_HdrDitherPixels;
+		std::vector<uint8_t> m_FxaaMediumPixels;
+		std::vector<uint8_t> m_MsaaFourPixels;
+		uint32_t m_DitherScenes[4] = {};
 		uint32_t m_EcsBaseline = 0;
 
 		Scene* m_EntityScene = nullptr;

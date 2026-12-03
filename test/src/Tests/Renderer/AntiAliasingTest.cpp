@@ -76,6 +76,13 @@ namespace Dingo
 			return settings;
 		}
 
+		PostProcessSettings Dithered(PostProcessSettings settings)
+		{
+			settings.Dither.Enabled = true;
+			settings.Dither.Strength = 1.0f;
+			return settings;
+		}
+
 		PostProcessSettings MsaaOnly(uint32_t samples)
 		{
 			PostProcessSettings settings;
@@ -118,11 +125,13 @@ namespace Dingo
 			uint32_t Edge = 0;         // the pixels that aren't flat
 			uint32_t EdgeFiltered = 0; // of those, the ones that changed by more than 4/255
 			uint32_t AlphaChanged = 0;
+			uint32_t FlatNoisy = 0;    // with flatFrom: of the flat pixels, the ones whose filtered colour isn't flatFrom's
 			uint32_t OutOfRange = 0;   // pixels with a channel outside the min..max of the plain 3x3 neighbourhood (by the tolerance)
 			bool Valid = false;
 		};
 
-		Comparison Compare(const std::vector<uint8_t>& plain, const std::vector<uint8_t>& filtered, uint32_t width, int flatTolerance, int rangeTolerance = -1)
+		// flatFrom, when given, is the image whose 3x3 neighbourhoods decide which pixels are flat.
+		Comparison Compare(const std::vector<uint8_t>& plain, const std::vector<uint8_t>& filtered, uint32_t width, int flatTolerance, int rangeTolerance = -1, const std::vector<uint8_t>* flatFrom = nullptr)
 		{
 			Comparison result;
 			if (rangeTolerance < 0)
@@ -145,7 +154,7 @@ namespace Dingo
 					for (int dy = -1; dy <= 1 && flat; ++dy)
 						for (int dx = -1; dx <= 1 && flat; ++dx)
 							for (int c = 0; c < 4; ++c)
-								flat = flat && at(plain, x + dx, y + dy, c) == at(plain, x, y, c);
+								flat = flat && at(flatFrom ? *flatFrom : plain, x + dx, y + dy, c) == at(flatFrom ? *flatFrom : plain, x, y, c);
 
 					for (int c = 0; c < 4; ++c)
 					{
@@ -176,6 +185,17 @@ namespace Dingo
 					{
 						++result.Flat;
 						result.FlatChanged += worst > flatTolerance ? 1 : 0;
+						if (flatFrom)
+						{
+							for (int c = 0; c < 3; ++c)
+							{
+								if (at(filtered, x, y, c) != at(*flatFrom, x, y, c))
+								{
+									++result.FlatNoisy;
+									break;
+								}
+							}
+						}
 					}
 					else
 					{
@@ -243,6 +263,11 @@ namespace Dingo
 				}
 			}
 		}
+		if (args.Get("dither"))
+		{
+			m_Hdr = true;
+			m_Settings.Dither.Enabled = true;
+		}
 		if (auto quality = args.Get("aa-quality"))
 		{
 			for (int i = 0; i < 3; ++i)
@@ -260,6 +285,10 @@ namespace Dingo
 		m_NoneMode = MakeTarget("AntiAliasingTest mode None", k_SceneWidth, k_SceneHeight, true);
 		m_HdrPlain = MakeTarget("AntiAliasingTest HDR plain", k_SceneWidth, k_SceneHeight, true);
 		m_HdrFxaa = MakeTarget("AntiAliasingTest HDR FXAA", k_SceneWidth, k_SceneHeight, true);
+		m_HdrDither = MakeTarget("AntiAliasingTest HDR dither", k_SceneWidth, k_SceneHeight, true);
+		m_HdrDitherFxaa = MakeTarget("AntiAliasingTest HDR dither FXAA", k_SceneWidth, k_SceneHeight, true);
+		m_FxaaDither = MakeTarget("AntiAliasingTest FXAA with dither set", k_SceneWidth, k_SceneHeight, true);
+		m_MsaaDither = MakeTarget("AntiAliasingTest MSAA with dither set", k_SceneWidth, k_SceneHeight, true);
 		m_SplitTarget = MakeTarget("AntiAliasingTest split", 2 * k_SplitSize, k_SplitSize, true);
 		m_DepthTarget = MakeTarget("AntiAliasingTest caller depth", k_DepthSize, k_DepthSize, true);
 		m_EcsPlain = MakeTarget("AntiAliasingTest ECS plain", k_SceneWidth, k_SceneHeight, true);
@@ -488,6 +517,8 @@ namespace Dingo
 		{
 			readBack(m_Fxaa[i], [this, i](const TexturePixels& pixels)
 			{
+				if (i == 1)
+					m_FxaaMediumPixels = pixels.Data;
 				const Comparison result = Compare(m_PlainPixels, pixels.Data, k_SceneWidth, 0);
 				Check(result.Valid && result.Flat > 1000 && result.FlatChanged == 0 && result.EdgeFiltered > 50 && result.AlphaChanged == 0 && result.OutOfRange == 0,
 					std::format("FXAA {} with the chain off leaves flat pixels exactly as they were and filters the edges within their neighbourhood range, alpha kept ({} of {} flat pixels changed, {} of {} edge pixels filtered, {} alpha changed, {} out of range)",
@@ -507,6 +538,34 @@ namespace Dingo
 			Check(result.Valid && result.Flat > 1000 && result.FlatChanged == 0 && result.EdgeFiltered > 50 && result.AlphaChanged == 0 && result.OutOfRange == 0,
 				std::format("FXAA after the tone map leaves flat pixels within 1/255 of the chain without it and filters the edges ({} of {} flat pixels changed, {} of {} edge pixels filtered, {} out of range)",
 					result.FlatChanged, result.Flat, result.EdgeFiltered, result.Edge, result.OutOfRange));
+		});
+
+		readBack(m_HdrDither, [this](const TexturePixels& pixels)
+		{
+			m_HdrDitherPixels = pixels.Data;
+			int worst = 0;
+			uint32_t differing = 0;
+			const size_t count = (std::min)(pixels.Data.size(), m_HdrPlainPixels.size());
+			for (size_t i = 0; i < count; ++i)
+			{
+				const int difference = std::abs(static_cast<int>(pixels.Data[i]) - static_cast<int>(m_HdrPlainPixels[i]));
+				worst = (std::max)(worst, difference);
+				differing += difference > 0 ? 1 : 0;
+			}
+			Check(count > 0 && count == m_HdrPlainPixels.size() && differing > 1000 && worst <= 2 && m_DitherScenes[0] == 1,
+				std::format("dither in the HDR chain changes the lit pixels by at most 2/255 ({} channels differ, worst {}/255) and counts one dithered scene ({})", differing, worst, m_DitherScenes[0]));
+		});
+		readBack(m_HdrDitherFxaa, [this](const TexturePixels& pixels)
+		{
+			const Comparison result = Compare(m_HdrDitherPixels, pixels.Data, k_SceneWidth, 0, 1, &m_HdrPlainPixels);
+			Check(result.Valid && result.Flat > 1000 && result.FlatChanged == 0 && result.FlatNoisy >= 5000 && result.EdgeFiltered > 50 && result.AlphaChanged == 0 && result.OutOfRange == 0 && m_DitherScenes[1] == 1,
+				std::format("dither with FXAA after the tone map leaves flat pixels exactly as the dithered chain without FXAA has them, noise kept, and filters the edges ({} of {} flat pixels changed, {} of them carry noise, {} of {} edge pixels filtered, {} out of range, {} dithered scenes)",
+					result.FlatChanged, result.Flat, result.FlatNoisy, result.EdgeFiltered, result.Edge, result.OutOfRange, m_DitherScenes[1]));
+		});
+		readBack(m_FxaaDither, [this](const TexturePixels& pixels)
+		{
+			Check(!pixels.Data.empty() && pixels.Data == m_FxaaMediumPixels && m_DitherScenes[2] == 0,
+				std::format("FXAA alone ignores Dither.Enabled: the image is byte-identical to the same without it ({} dithered scenes)", m_DitherScenes[2]));
 		});
 
 		auto checkSplit = [this](const TexturePixels& pixels, const char* prefix)
@@ -608,6 +667,15 @@ namespace Dingo
 				Check(result.Valid && result.Flat > 1000 && result.FlatChanged == 0 && result.EdgeFiltered > 50 && result.AlphaChanged == 0 && result.OutOfRange == 0,
 					std::format("MSAA {}x ({}x) with the chain off leaves flat pixels as they were and smooths the edges within their neighbourhood range ({} of {} flat pixels changed, {} of {} edge pixels filtered, {} alpha changed, {} out of range)",
 						requested, picked, result.FlatChanged, result.Flat, result.EdgeFiltered, result.Edge, result.AlphaChanged, result.OutOfRange));
+			});
+		}
+		if (m_MsaaPicked[1] >= 2)
+		{
+			readBack(m_MsaaAa[1], [this](const TexturePixels& pixels) { m_MsaaFourPixels = pixels.Data; });
+			readBack(m_MsaaDither, [this](const TexturePixels& pixels)
+			{
+				Check(!pixels.Data.empty() && pixels.Data == m_MsaaFourPixels && m_DitherScenes[3] == 0,
+					std::format("MSAA alone ignores Dither.Enabled: the image is byte-identical to the same without it ({} dithered scenes)", m_DitherScenes[3]));
 			});
 		}
 		if (!fellBack)
@@ -745,6 +813,17 @@ namespace Dingo
 			DrawInto(m_NoneMode, noneMode);
 			DrawInto(m_HdrPlain, HdrChain(false));
 			DrawInto(m_HdrFxaa, HdrChain(true));
+			{
+				const uint32_t before = post.GetStatistics().DitheredScenes;
+				DrawInto(m_HdrDither, Dithered(HdrChain(false)));
+				m_DitherScenes[0] = post.GetStatistics().DitheredScenes - before;
+				DrawInto(m_HdrDitherFxaa, Dithered(HdrChain(true)));
+				m_DitherScenes[1] = post.GetStatistics().DitheredScenes - before - m_DitherScenes[0];
+				DrawInto(m_FxaaDither, Dithered(AntiAliasingOnly(FxaaQuality::Medium)));
+				m_DitherScenes[2] = post.GetStatistics().DitheredScenes - before - m_DitherScenes[0] - m_DitherScenes[1];
+				DrawInto(m_MsaaDither, Dithered(MsaaOnly(4)));
+				m_DitherScenes[3] = post.GetStatistics().DitheredScenes - before - m_DitherScenes[0] - m_DitherScenes[1] - m_DitherScenes[2];
+			}
 
 			DrawSplitCase(m_SplitTarget, AntiAliasingOnly(FxaaQuality::Medium), "");
 			DrawDepthCase(m_DepthTarget, AntiAliasingOnly(FxaaQuality::Medium));
@@ -827,6 +906,7 @@ namespace Dingo
 		right.Enabled = m_Hdr;
 		right.Tone.Operator = ToneMapOperator::None;
 		PostProcessSettings left;
+		left.Dither = m_Settings.Dither;
 		left.Enabled = m_Hdr;
 		left.Tone.Operator = ToneMapOperator::None;
 
@@ -858,6 +938,10 @@ namespace Dingo
 		DestroyAndDelete(m_NoneMode);
 		DestroyAndDelete(m_HdrPlain);
 		DestroyAndDelete(m_HdrFxaa);
+		DestroyAndDelete(m_HdrDither);
+		DestroyAndDelete(m_HdrDitherFxaa);
+		DestroyAndDelete(m_FxaaDither);
+		DestroyAndDelete(m_MsaaDither);
 		DestroyAndDelete(m_SplitTarget);
 		DestroyAndDelete(m_DepthTarget);
 		DestroyAndDelete(m_EcsPlain);
@@ -885,6 +969,9 @@ namespace Dingo
 		m_HdrPlainPixels.clear();
 		m_EcsPlainPixels.clear();
 		m_FxaaPixels.clear();
+		m_HdrDitherPixels.clear();
+		m_FxaaMediumPixels.clear();
+		m_MsaaFourPixels.clear();
 		delete m_EntityScene;
 		m_EntityScene = nullptr;
 		m_Checks.clear();
@@ -917,6 +1004,7 @@ namespace Dingo
 		if (ImGui::Combo("Quality", &quality, k_QualityNames, 3))
 			m_Settings.AntiAliasing.Fxaa = k_Qualities[quality];
 		ImGui::Checkbox("HDR chain on (both halves)", &m_Hdr);
+		ImGui::Checkbox("Dither (needs the HDR chain, both halves)", &m_Settings.Dither.Enabled);
 		ImGui::Checkbox("Spin", &m_Spin);
 		ImGui::TextWrapped("Left: no anti-aliasing. Right: the mode above.");
 

@@ -53,6 +53,10 @@ namespace
 		ParseNumber(args, "env", 0, 3, options.Environment);
 		ParseNumber(args, "view", 1, 3, options.View);
 		ParseNumber(args, "time", 0.0f, 24.0f, options.TimeHours);
+		if (const std::optional<std::string_view> dither = args.Get("dither"); dither && dither->empty())
+			options.DitherStrength = 1.0f;
+		else
+			ParseNumber(args, "dither", 0.0f, 2.0f, options.DitherStrength);
 		return options;
 	}
 }

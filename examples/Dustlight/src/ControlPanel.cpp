@@ -158,6 +158,8 @@ namespace Dingo
 			ImGui::SliderFloat("Bloom intensity", &post.Bloom.Intensity, 0.0f, 1.0f);
 			ImGui::SliderFloat("Bloom threshold", &post.Bloom.Threshold, 0.5f, 4.0f);
 			AntiAliasingCombo(post.AntiAliasing);
+			ImGui::Checkbox("Dither", &post.Dither.Enabled);
+			ImGui::SliderFloat("Dither strength", &post.Dither.Strength, 0.0f, 2.0f);
 		}
 
 		ImGui::SeparatorText("Volumetrics");

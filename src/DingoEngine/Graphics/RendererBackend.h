@@ -25,6 +25,7 @@ namespace Dingo::Internal
 		static bool IsSwapChainFramebuffer(const Framebuffer* framebuffer) { return Renderer::IsSwapChainFramebuffer(framebuffer); }
 		static uint64_t GetSwapChainResizeGeneration() { return Renderer::GetSwapChainResizeGeneration(); }
 		static SwapChain* GetSwapChain();
+		static TextureFormat GetSwapChainColorFormat();
 	};
 
 }
