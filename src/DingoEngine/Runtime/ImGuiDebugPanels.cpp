@@ -406,6 +406,25 @@ namespace Dingo::Internal
 		Renderer3DShadowSettings shadowSettings = mutableRenderer3D.GetShadowSettings();
 		if (ImGui::Checkbox("Tint by cascade", &shadowSettings.DebugCascades))
 			mutableRenderer3D.SetShadowSettings(shadowSettings);
+		int filter = static_cast<int>(shadowSettings.Filter);
+		if (ImGui::Combo("Filter", &filter, "PCF\0PCSS\0Hard\0"))
+		{
+			shadowSettings.Filter = static_cast<ShadowFilter>(filter);
+			mutableRenderer3D.SetShadowSettings(shadowSettings);
+		}
+		if (shadowSettings.Filter == ShadowFilter::PCSS)
+		{
+			int quality = static_cast<int>(shadowSettings.SoftQuality);
+			if (ImGui::Combo("Soft quality", &quality, "Low (8/16 taps)\0Medium (16/24 taps)\0High (16/32 taps)\0"))
+			{
+				shadowSettings.SoftQuality = static_cast<ShadowSoftQuality>(quality);
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+			}
+			if (ImGui::SliderFloat("Max penumbra radius", &shadowSettings.MaxPenumbraRadius, 0.01f, 4.0f, "%.2f m", ImGuiSliderFlags_Logarithmic))
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+			if (ImGui::Checkbox("Tint by penumbra", &shadowSettings.DebugPenumbra))
+				mutableRenderer3D.SetShadowSettings(shadowSettings);
+		}
 		int cascadeInterval = static_cast<int>(shadowSettings.CascadeUpdateInterval);
 		if (ImGui::SliderInt("Cascade update interval", &cascadeInterval, 1, static_cast<int>(Renderer3D::k_MaxCascadeUpdateInterval)))
 		{

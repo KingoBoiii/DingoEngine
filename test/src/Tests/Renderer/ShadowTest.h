@@ -43,6 +43,12 @@ namespace Dingo
 	// stopped moving redraws nothing and draws the same picture, its shadows still darken the floor, and
 	// moving the camera 40 m redraws every cascade, and a camera that then pans 3 cm a frame redraws at most two
 	// cascades a frame and draws the picture a cache-off frame draws, within a small tolerance.
+	//
+	// Last, the shadow filters are checked with the sun's SourceAngle set per check: PCSS at an angle of 0 draws
+	// the PCF picture to the byte, PCSS at 8 degrees has a narrower penumbra where the box's shadow meets
+	// its base than at the far tip (and a wider one than PCF there), the grazed plane still doesn't shadow itself,
+	// Hard has no values between lit and shadowed, the sun probes read the same under all three, and the
+	// ECS DirectionalLightComponent's SourceAngle reaches the renderer.
 	class ShadowTest : public GraphicsTest
 	{
 	public:
@@ -80,6 +86,9 @@ namespace Dingo
 		void RunCacheChecks();
 		void UpdateIntervalChecks();
 		void UpdateProbeChecks();
+		void RunFilterChecks();
+		void CheckFilterPixels(const std::array<std::vector<uint8_t>, 11>& images);
+		void UpdateFilterProbeChecks();
 		void DrawBudgetSecondFrame();
 		void CheckFadePixels();
 		void DrawFloorTiles(Framebuffer* target, Material* material, const PerspectiveCamera& camera);
@@ -146,8 +155,10 @@ namespace Dingo
 			bool PointNudged = false;
 			int SpotCaster = 0; // 0: the lit box; 1: a shadows-only box; 2: a shadows-only sphere
 			float SphereShift = 0.0f; // the sun scene's sphere, moved along x
+			bool Cube = false; // a floating 0.1 m cube in the sun scene
 		};
 		CacheVariant m_Variant;
+		float m_SunSourceAngle = 1.5f; // --shadow-angle=<degrees>, the sun's DirectionalLight::SourceAngle
 		std::vector<Framebuffer*> m_CacheTargets;
 
 		// The cascade interval checks, a step a frame once the probe checks are done; -1 when not running.
@@ -158,6 +169,13 @@ namespace Dingo
 		std::array<std::vector<uint8_t>, 4> m_IntervalPixels;
 		int m_IntervalRead = 0;
 		int m_IntervalPanRead = 0;
+
+		// The filter checks' probe phase: the sun probes issued under PCF, PCSS and Hard in turn.
+		int m_FilterProbeLeft = 0;
+		int m_FilterProbePhase = 0;
+		Renderer3DShadowSettings m_FilterProbeSaved;
+		float m_FilterProbeSavedAngle = 0.0f;
+		std::array<std::vector<float>, 3> m_FilterProbeAnswers;
 	};
 
 }

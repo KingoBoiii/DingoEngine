@@ -9,7 +9,9 @@
 // DirectionalShadow(worldPosition, normal) is 1 where the shadowed directional light reaches the
 // point and 0 where something stands between, ShadowStrength of the way; 1 when the scene casts no
 // shadow (ShadowCounts.x == 0). LocalLightShadow(light, worldPosition, normal) is the same for point
-// or spot light `light`, in the order CameraData lists them; 1 for a light without a shadow.
+// or spot light `light`, in the order CameraData lists them; 1 for a light without a shadow. Both filter as
+// ShadowFilterParams.x says (Renderer3DShadowSettings::Filter); a shader that defines DE_SHADOW_PCF_ONLY before
+// including this keeps PCF whatever it says, and needs no gl_FragCoord or samplerless texelFetch.
 
 #ifndef DE_SHADOW_DATA_BINDING
 #define DE_SHADOW_DATA_BINDING 5
@@ -39,10 +41,11 @@ struct LocalShadow
 
 layout(std140, binding = DE_SHADOW_DATA_BINDING) uniform ShadowData
 {
-	ivec4 ShadowCounts;  // x = cascades, y = the directional light that casts them (-1 none), z = tint by cascade, w = shadowed local lights
+	ivec4 ShadowCounts;  // x = cascades, y = the directional light that casts them (-1 none), z = debug tints (1 by cascade, 2 by penumbra), w = shadowed local lights
 	vec4 ShadowOrigin;   // xyz = where the view's depth is measured from (the camera)
 	vec4 ShadowForward;  // xyz = the view direction, w = the blend band at a cascade's end, as a fraction of it
 	vec4 ShadowParams;   // x = shadow strength, y = normal offset in texels, z = one atlas texel in UV, w = where shadows end
+	vec4 ShadowFilterParams; // x = filter (0 PCF, 1 PCSS, 2 Hard), y = soft quality 0..2, z = the largest penumbra radius in world units, w = tan of half the sun's angle
 	ShadowTile Tiles[MAX_SHADOW_TILES]; // the cascades first
 	LocalShadow LocalShadows[MAX_SHADOW_LOCAL_LIGHTS];
 };
@@ -77,6 +80,140 @@ float SampleShadowTile(int tile, vec3 worldPosition)
 	return lit * 0.25;
 }
 
+// The PCSS and Hard filters read raw depth with texelFetch, which a compute stage or a shader that must keep the
+// PCF answer (the shadow probes) compiles out with DE_SHADOW_PCF_ONLY.
+#ifndef DE_SHADOW_PCF_ONLY
+#extension GL_EXT_samplerless_texture_functions : require
+
+const int DE_SHADOW_MAX_BLOCKER_TAPS = 16;
+const int DE_SHADOW_MAX_FILTER_TAPS = 32;
+
+// Interleaved gradient noise, the same every frame: nothing temporal hides noise that moves.
+float DE_ShadowNoise(vec2 offset)
+{
+	vec2 pixel = gl_FragCoord.xy + offset;
+	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
+vec2 DE_ShadowVogel(int i, int count, float rotation)
+{
+	float a = float(i) * 2.39996323 + rotation;
+	return sqrt((float(i) + 0.5) / float(count)) * vec2(cos(a), sin(a));
+}
+
+bool DE_ShadowProject(int tile, vec3 worldPosition, out vec2 atlasUV, out float depth)
+{
+	atlasUV = vec2(0.0);
+	depth = 0.0;
+	vec4 clip = Tiles[tile].ViewProjection * vec4(worldPosition, 1.0);
+	if (clip.w <= 0.0)
+		return false;
+	vec3 ndc = clip.xyz / clip.w;
+	vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+	if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0 || ndc.z >= 1.0)
+		return false;
+	atlasUV = Tiles[tile].AtlasRect.xy + uv * Tiles[tile].AtlasRect.zw;
+	depth = ndc.z;
+	return true;
+}
+
+// One depth texel against the point: 0 or 1, no filtering at all (a comparison tap would still blend 2 x 2 texels).
+float SampleShadowTileHard(int tile, vec3 worldPosition)
+{
+	vec2 atlasUV;
+	float depth;
+	if (!DE_ShadowProject(tile, worldPosition, atlasUV, depth))
+		return 1.0;
+	vec4 rect = Tiles[tile].AtlasRect;
+	float texel = ShadowParams.z;
+	vec2 inside = clamp(atlasUV, rect.xy + vec2(0.5 * texel), rect.xy + rect.zw - vec2(0.5 * texel));
+	float stored = texelFetch(u_ShadowAtlas, ivec2(inside / texel), 0).r;
+	return depth < stored ? 1.0 : 0.0;
+}
+
+// PCSS on a cascade (an orthographic tile): a fixed blocker search over MaxPenumbraRadius, then a rotated disk
+// of comparisons whose radius is tan(angle / 2) times the receiver's distance below the average blocker, at
+// least 1.5 texels. radiusWorld is that radius before the texel floor, 0 where no blocker was found.
+float SampleShadowTileSoft(int tile, vec3 worldPosition, vec3 normal, out float radiusWorld)
+{
+	radiusWorld = 0.0;
+	vec2 atlasUV;
+	float depth;
+	if (!DE_ShadowProject(tile, worldPosition, atlasUV, depth))
+		return 1.0;
+
+	mat4 m = Tiles[tile].ViewProjection;
+	vec3 row0 = vec3(m[0][0], m[1][0], m[2][0]);
+	vec3 row1 = vec3(m[0][1], m[1][1], m[2][1]);
+	vec3 row2 = vec3(m[0][2], m[1][2], m[2][2]);
+	float depthPerWorld = length(row2);
+	vec4 rect = Tiles[tile].AtlasRect;
+	float texel = ShadowParams.z;
+	float texelWorld = Tiles[tile].Params.y;
+
+	// The receiver's plane in the tile: each tap compares against the surface's own depth there, not the centre's,
+	// or a wide kernel on a slope finds the slope as its own blocker. Limited to a slope of 4, plus one texel of
+	// slack for the texels a tap's footprint spans. A receiver steeper than that would find itself past a few texels,
+	// so its kernel stays narrow.
+	vec3 planeNormal = vec3(dot(row0, normal) / dot(row0, row0), dot(row1, normal) / dot(row1, row1), dot(row2, normal) / depthPerWorld / depthPerWorld);
+	float nz = abs(planeNormal.z) < 1e-6 ? 1e-6 : planeNormal.z;
+	float slopeLimit = 4.0 * texelWorld * depthPerWorld;
+	vec2 fullSlope = -planeNormal.xy / nz * vec2(2.0, -2.0) * (texel / rect.z);
+	vec2 slope = clamp(fullSlope, vec2(-slopeLimit), vec2(slopeLimit));
+	float slack = abs(slope.x) + abs(slope.y);
+	bool steep = max(abs(fullSlope.x), abs(fullSlope.y)) > slopeLimit;
+
+	vec2 lowest = rect.xy + vec2(1.5 * texel);
+	vec2 highest = rect.xy + rect.zw - vec2(1.5 * texel);
+	vec2 centre = atlasUV / texel;
+	// Every blocker lies between the tile's near plane (depth 0) and the receiver, so none can widen the penumbra past
+	// tan(angle / 2) times that distance: the search covers no more, which keeps it dense for a small sun.
+	float searchWorld = min(ShadowFilterParams.z, ShadowFilterParams.w * depth / depthPerWorld);
+	float searchTexels = max(min(searchWorld / texelWorld, rect.z / texel / 16.0), 1.5);
+	if (steep)
+		searchTexels = min(searchTexels, 4.0);
+
+	int blockerTaps = ShadowFilterParams.y > 0.5 ? 16 : 8;
+	float blockerSum = 0.0;
+	float blockers = 0.0;
+	for (int i = 0; i < DE_SHADOW_MAX_BLOCKER_TAPS; ++i)
+	{
+		if (i >= blockerTaps)
+			break;
+		// Tap 0 is the receiver's own texel, so a caster narrower than the tap spacing still finds its umbra.
+		float a = float(i) * 2.39996323;
+		vec2 offset = sqrt(float(i) / float(blockerTaps)) * vec2(cos(a), sin(a));
+		vec2 tap = clamp(atlasUV + offset * (searchTexels * texel), lowest, highest);
+		vec2 texelPosition = floor(tap / texel);
+		float stored = texelFetch(u_ShadowAtlas, ivec2(texelPosition), 0).r;
+		if (stored < depth + dot(slope, texelPosition + 0.5 - centre) - slack)
+		{
+			blockerSum += stored;
+			blockers += 1.0;
+		}
+	}
+	if (blockers == 0.0)
+		return 1.0;
+
+	float distanceWorld = max(depth - blockerSum / blockers, 0.0) / depthPerWorld;
+	radiusWorld = min(ShadowFilterParams.w * distanceWorld, ShadowFilterParams.z);
+	float radiusTexels = clamp(radiusWorld / texelWorld, 1.5, searchTexels);
+
+	int filterTaps = ShadowFilterParams.y < 0.5 ? 16 : (ShadowFilterParams.y < 1.5 ? 24 : 32);
+	float rotation = DE_ShadowNoise(vec2(0.0)) * 6.28318531;
+	float lit = 0.0;
+	for (int i = 0; i < DE_SHADOW_MAX_FILTER_TAPS; ++i)
+	{
+		if (i >= filterTaps)
+			break;
+		vec2 tap = clamp(atlasUV + DE_ShadowVogel(i, filterTaps, rotation) * (radiusTexels * texel), lowest, highest);
+		float reference = depth + dot(slope, tap / texel - centre) - slack;
+		lit += textureLod(sampler2DShadow(u_ShadowAtlas, u_ShadowSampler), vec3(tap, reference), 0.0);
+	}
+	return lit / float(filterTaps);
+}
+#endif
+
 float ShadowDepth(vec3 worldPosition)
 {
 	return dot(worldPosition - ShadowOrigin.xyz, ShadowForward.xyz);
@@ -101,6 +238,27 @@ float DirectionalShadow(vec3 worldPosition, vec3 normal)
 	int cascade = ShadowCascadeIndex(depth);
 	if (cascade < 0)
 		return 1.0;
+
+#ifndef DE_SHADOW_PCF_ONLY
+	// A sun without a size keeps PCF under PCSS. These filters take one cascade per pixel, dithered across the
+	// blend band, instead of mixing two: half the cost there, and Hard stays 0 or 1.
+	bool hard = ShadowFilterParams.x > 1.5;
+	if (hard || (ShadowFilterParams.x > 0.5 && ShadowFilterParams.w > 0.0))
+	{
+		int chosen = cascade;
+		float end = Tiles[cascade].Params.x;
+		float start = cascade > 0 ? Tiles[cascade - 1].Params.x : 0.0;
+		float band = (end - start) * ShadowForward.w;
+		if (band > 0.0 && depth > end - band && DE_ShadowNoise(vec2(17.0, 59.0)) < (depth - (end - band)) / band)
+			chosen = cascade + 1;
+		if (chosen >= ShadowCounts.x)
+			return 1.0;
+		vec3 position = worldPosition + normal * (ShadowParams.y * Tiles[chosen].Params.y);
+		float radius;
+		float lit = hard ? SampleShadowTileHard(chosen, position) : SampleShadowTileSoft(chosen, position, normal, radius);
+		return mix(1.0, lit, ShadowParams.x);
+	}
+#endif
 
 	// Pushed off the surface by a few of the cascade's texels, which removes acne where slope bias
 	// alone would need too much.
@@ -262,9 +420,32 @@ float LocalLightShadow(int light, vec3 worldPosition, vec3 normal)
 
 	// A perspective texel grows with the distance from the light.
 	float texel = Tiles[tile].Params.y * length(fromLight);
-	float shadow = SampleShadowTile(tile, worldPosition + normal * (ShadowParams.y * texel));
+	vec3 position = worldPosition + normal * (ShadowParams.y * texel);
+#ifndef DE_SHADOW_PCF_ONLY
+	if (ShadowFilterParams.x > 1.5)
+		return mix(1.0, SampleShadowTileHard(tile, position), record.z);
+#endif
+	float shadow = SampleShadowTile(tile, position);
 	return mix(1.0, shadow, record.z);
 }
+
+#ifndef DE_SHADOW_PCF_ONLY
+// For the penumbra debug view: blue where PCSS filters a shadow at its narrowest, red at MaxPenumbraRadius, white
+// where no blocker was found or PCSS is off.
+vec3 ShadowPenumbraTint(vec3 worldPosition, vec3 normal)
+{
+	if (ShadowCounts.x <= 0 || ShadowFilterParams.x < 0.5 || ShadowFilterParams.x > 1.5 || ShadowFilterParams.w <= 0.0)
+		return vec3(1.0);
+	int cascade = ShadowCascadeIndex(ShadowDepth(worldPosition));
+	if (cascade < 0)
+		return vec3(1.0);
+	float radius;
+	SampleShadowTileSoft(cascade, worldPosition + normal * (ShadowParams.y * Tiles[cascade].Params.y), normal, radius);
+	if (radius <= 0.0)
+		return vec3(1.0);
+	return mix(vec3(0.45, 0.65, 1.0), vec3(1.0, 0.4, 0.25), clamp(radius / ShadowFilterParams.z, 0.0, 1.0));
+}
+#endif
 
 // Red, green, blue and yellow by cascade, for the debug view.
 vec3 ShadowCascadeTint(vec3 worldPosition)

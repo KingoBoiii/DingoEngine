@@ -109,8 +109,10 @@ void main()
 
 	vec3 finalColor = albedo * lighting + specular * specularStrength;
 	finalColor += emissiveColor * emissiveStrength;
-	if (ShadowCounts.z != 0)
+	if ((ShadowCounts.z & 1) != 0)
 		finalColor *= ShadowCascadeTint(v_WorldPosition);
+	if ((ShadowCounts.z & 2) != 0)
+		finalColor *= ShadowPenumbraTint(v_WorldPosition, normal);
 	if (VolumeParams.x > 0.5)
 	{
 		vec4 volume = DE_SampleVolumetricFog(ViewProjection, VolumeParams, VolumeGrid, v_WorldPosition);

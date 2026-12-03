@@ -250,6 +250,8 @@ namespace Dingo
 		float VolumetricIntensity = 1.0f;
 		/// See DirectionalLight::ShadowCascadeUpdateInterval; 0 takes the renderer's setting.
 		uint32_t ShadowCascadeUpdateInterval = 0;
+		/// See DirectionalLight::SourceAngle: degrees, how fast a PCSS shadow softens away from its caster.
+		float SourceAngle = 1.5f;
 
 		// The special members touch Ambient; only a game's own use of it should warn.
 		DE_SUPPRESS_DEPRECATED_BEGIN
@@ -461,6 +463,7 @@ namespace Dingo
 		bool SunCastShadows = false; ///< As DirectionalLightComponent::CastShadows, for the sun while it is up.
 		float SunShadowStrength = 1.0f; ///< As DirectionalLightComponent::ShadowStrength.
 		float SunVolumetricIntensity = 1.0f; ///< As DirectionalLightComponent::VolumetricIntensity.
+		float SunSourceAngle = 1.5f; ///< As DirectionalLightComponent::SourceAngle, for the sun.
 
 		glm::vec3 MoonColor{ 0.55f, 0.65f, 1.0f }; ///< RGB colour of the moonlight, multiplied by MoonIntensity and the phase.
 		float MoonIntensity = 0.12f; ///< Brightness of a full moon above the horizon; 0 switches the moon's light off.
@@ -469,6 +472,7 @@ namespace Dingo
 		/// and not a new moon. Only one directional light gets shadows, so the sun keeps them while it still casts.
 		bool MoonCastShadows = false;
 		float MoonShadowStrength = 1.0f; ///< As DirectionalLightComponent::ShadowStrength, for the moon.
+		float MoonSourceAngle = 1.5f; ///< As DirectionalLightComponent::SourceAngle, for the moon.
 		/// Lit fraction of the moon's cycle, 0 to 1: 0 and 1 are new (no light, dark disc), 0.5 is full. It scales the light.
 		float MoonPhase = 0.5f;
 		/// Angular radius of the moon's disc in degrees, 0 to 10; 0 draws no disc (the light stays).

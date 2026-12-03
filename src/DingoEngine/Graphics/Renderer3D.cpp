@@ -2670,6 +2670,7 @@ namespace Dingo
 				m_ShadowStrength = shadowStrength;
 				m_ShadowCascadeInterval = light.ShadowCascadeUpdateInterval;
 				m_ShadowCasterGroups = light.ShadowCasterGroups;
+				m_ShadowSourceTangent = std::tan(glm::radians(std::clamp(FiniteOr(light.SourceAngle, 0.0f), 0.0f, 20.0f)) * 0.5f);
 			}
 			else if (!m_SecondShadowLightWarned)
 			{
@@ -3132,6 +3133,7 @@ namespace Dingo
 		m_SceneLightSubmitted = false;
 		m_DroppedLights = 0;
 		m_ShadowLight = -1;
+		m_ShadowSourceTangent = 0.0f;
 		m_ShadowCasterGroups = 0xFFFFFFFFu;
 		m_LastSubmittedLight = {};
 		m_ShadowProbes.clear();
@@ -3756,12 +3758,17 @@ namespace Dingo
 		clamped.NormalBias = std::max(FiniteOr(settings.NormalBias, 1.5f), 0.0f);
 		clamped.LocalShadowResolution = FloorPowerOfTwo(std::clamp(settings.LocalShadowResolution, 128u, clamped.AtlasSize / 2));
 		clamped.CascadeUpdateInterval = std::clamp(settings.CascadeUpdateInterval, 1u, k_MaxCascadeUpdateInterval);
+		if (static_cast<uint32_t>(settings.Filter) > static_cast<uint32_t>(ShadowFilter::Hard))
+			clamped.Filter = ShadowFilter::PCF;
+		if (static_cast<uint32_t>(settings.SoftQuality) > static_cast<uint32_t>(ShadowSoftQuality::High))
+			clamped.SoftQuality = ShadowSoftQuality::Medium;
+		clamped.MaxPenumbraRadius = std::clamp(FiniteOr(settings.MaxPenumbraRadius, 0.5f), 0.01f, 4.0f);
 
 		// The biases are baked into the shadow pipelines.
 		const bool biasChanged = clamped.DepthBias != m_Params.Shadows.DepthBias || clamped.SlopeBias != m_Params.Shadows.SlopeBias;
 		const Renderer3DShadowSettings& old = m_Params.Shadows;
-		// Every setting but these three decides which tiles exist or what they hold; NormalBias and DebugCascades only reach
-		// the lit shader, and the update interval only decides which scenes redraw a cascade.
+		// A setting not compared here only reaches the lit shader (NormalBias, the filter and the debug tints) or, for the
+		// update interval, only decides which scenes redraw a cascade.
 		const bool tilesChanged = clamped.AtlasSize != old.AtlasSize || clamped.CascadeCount != old.CascadeCount ||
 			clamped.CascadeResolution != old.CascadeResolution || clamped.MaxDistance != old.MaxDistance || clamped.SplitLambda != old.SplitLambda ||
 			clamped.CascadeBlend != old.CascadeBlend || clamped.DepthBias != old.DepthBias || clamped.SlopeBias != old.SlopeBias ||
@@ -3870,7 +3877,9 @@ namespace Dingo
 		if (m_ShadowViewCount == 0)
 			return false;
 
-		m_ShadowData.ShadowCounts.z = cascades && settings.DebugCascades ? 1 : 0;
+		m_ShadowData.ShadowCounts.z = (cascades && settings.DebugCascades ? 1 : 0) | (cascades && settings.DebugPenumbra ? 2 : 0);
+		m_ShadowData.ShadowFilterParams = glm::vec4(static_cast<float>(settings.Filter), static_cast<float>(settings.SoftQuality),
+			settings.MaxPenumbraRadius, cascades ? m_ShadowSourceTangent : 0.0f);
 		m_ShadowData.ShadowParams.y = settings.NormalBias;
 		m_ShadowData.ShadowParams.z = 1.0f / static_cast<float>(settings.AtlasSize);
 		m_Statistics.ShadowViews = m_ShadowViewCount;

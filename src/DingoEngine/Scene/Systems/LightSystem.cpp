@@ -262,7 +262,7 @@ namespace Dingo::Internal::LightSystem
 		DE_SUPPRESS_DEPRECATED_BEGIN
 		auto submitDirectional = [&](const DirectionalLightComponent& light, float legacyAmbient)
 		{
-			const bool accepted = renderer.SubmitLight(DirectionalLight{ light.Direction, light.Color, light.Intensity * std::max(1.0f - legacyAmbient, 0.0f), light.CastShadows, light.ShadowStrength, light.ShadowCasterGroups, light.VolumetricIntensity, light.ShadowCascadeUpdateInterval });
+			const bool accepted = renderer.SubmitLight(DirectionalLight{ light.Direction, light.Color, light.Intensity * std::max(1.0f - legacyAmbient, 0.0f), light.CastShadows, light.ShadowStrength, light.ShadowCasterGroups, light.VolumetricIntensity, light.ShadowCascadeUpdateInterval, light.SourceAngle });
 			if (accepted && std::isfinite(legacyAmbient))
 				ambient += glm::vec3(legacyAmbient);
 		};

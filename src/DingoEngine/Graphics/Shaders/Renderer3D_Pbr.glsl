@@ -238,8 +238,10 @@ void main()
 	lighting = max(lighting, PbrAmbientFloor.rgb * baseColor * occlusion);
 
 	vec3 finalColor = LinearToSrgb(lighting + emissive);
-	if (ShadowCounts.z != 0)
+	if ((ShadowCounts.z & 1) != 0)
 		finalColor *= ShadowCascadeTint(v_WorldPosition);
+	if ((ShadowCounts.z & 2) != 0)
+		finalColor *= ShadowPenumbraTint(v_WorldPosition, geometricNormal);
 	finalColor = ApplySceneFog(finalColor);
 
 	float alpha = PbrFlags.y != 0 ? v_Color.a * PbrBaseColor.a * albedoSample.a : v_Color.a;

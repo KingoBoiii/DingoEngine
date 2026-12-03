@@ -277,6 +277,7 @@ namespace
 		sun.ShadowCasterGroups = 0xFFFFFFF0u;
 		sun.VolumetricIntensity = 0.55f;
 		sun.ShadowCascadeUpdateInterval = 3;
+		sun.SourceAngle = 3.5f;
 		s.Sun.AddComponent<DirectionalLightComponent>(sun);
 		AmbientLightComponent ambient;
 		ambient.Color = { 0.4f, 0.5f, 0.6f };
@@ -355,6 +356,8 @@ namespace
 		cycle.SunCastShadows = !cycle.SunCastShadows;
 		cycle.SunShadowStrength = 0.71f;
 		cycle.SunVolumetricIntensity = 0.61f;
+		cycle.SunSourceAngle = 4.25f;
+		cycle.MoonSourceAngle = 2.75f;
 		cycle.MoonColor = { 0.7f, 0.8f, 1.0f };
 		cycle.MoonIntensity = 0.33f;
 		cycle.MoonVolumetricIntensity = 0.43f;
@@ -775,7 +778,7 @@ namespace Dingo
 			DE_SUPPRESS_DEPRECATED_END
 			return sameAmbient && x.Direction == y.Direction && x.Color == y.Color && x.Intensity == y.Intensity && x.CastShadows == y.CastShadows
 				&& x.ShadowStrength == y.ShadowStrength && x.ShadowCasterGroups == y.ShadowCasterGroups && x.VolumetricIntensity == y.VolumetricIntensity
-				&& x.ShadowCascadeUpdateInterval == y.ShadowCascadeUpdateInterval;
+				&& x.ShadowCascadeUpdateInterval == y.ShadowCascadeUpdateInterval && x.SourceAngle == y.SourceAngle;
 		}), "fields: DirectionalLight with the deprecated Ambient");
 		Check(ComponentsMatch<AmbientLightComponent>(a.Sun, twinOf(a.Sun), [](const AmbientLightComponent& x, const AmbientLightComponent& y)
 		{ return x.Color == y.Color && x.Intensity == y.Intensity; }), "fields: AmbientLight");
@@ -798,7 +801,7 @@ namespace Dingo
 		Check(ComponentsMatch<DayNightCycleComponent>(a.Environment, twinOf(a.Environment), [](const DayNightCycleComponent& x, const DayNightCycleComponent& y)
 		{ return x.TimeOfDay == y.TimeOfDay && x.DayLength == y.DayLength && x.PathYaw == y.PathYaw && x.PathTilt == y.PathTilt && x.SunColor == y.SunColor
 			&& x.SunIntensity == y.SunIntensity && x.SunCastShadows == y.SunCastShadows && x.SunShadowStrength == y.SunShadowStrength
-			&& x.SunVolumetricIntensity == y.SunVolumetricIntensity && x.MoonColor == y.MoonColor && x.MoonIntensity == y.MoonIntensity
+			&& x.SunVolumetricIntensity == y.SunVolumetricIntensity && x.SunSourceAngle == y.SunSourceAngle && x.MoonSourceAngle == y.MoonSourceAngle && x.MoonColor == y.MoonColor && x.MoonIntensity == y.MoonIntensity
 			&& x.MoonVolumetricIntensity == y.MoonVolumetricIntensity && x.MoonCastShadows == y.MoonCastShadows && x.MoonShadowStrength == y.MoonShadowStrength
 			&& x.MoonPhase == y.MoonPhase && x.MoonDiscRadius == y.MoonDiscRadius && x.MoonDiscIntensity == y.MoonDiscIntensity
 			&& x.StarIntensity == y.StarIntensity && x.StarDensity == y.StarDensity && x.NightAmbientColor == y.NightAmbientColor

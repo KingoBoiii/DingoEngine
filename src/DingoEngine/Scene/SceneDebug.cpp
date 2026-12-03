@@ -663,6 +663,7 @@ namespace Dingo
 					Add(section, "Shadow strength", Text(light->ShadowStrength));
 					Add(section, "Caster groups", Hex(light->ShadowCasterGroups));
 					Add(section, "Cascade interval", light->ShadowCascadeUpdateInterval == 0 ? std::string("renderer default") : std::to_string(light->ShadowCascadeUpdateInterval));
+					Add(section, "Source angle", std::format("{:.2f} deg", light->SourceAngle));
 				}
 
 				if (const AmbientLightComponent* light = registry.try_get<AmbientLightComponent>(handle))
@@ -768,9 +769,9 @@ namespace Dingo
 					Add(section, "Enabled", Text(cycle->Enabled));
 					Add(section, "Time of day", std::format("{:.2f} h, day {:.1f} s", cycle->TimeOfDay, cycle->DayLength));
 					Add(section, "Path", std::format("yaw {:.1f}, tilt {:.1f} deg", cycle->PathYaw, cycle->PathTilt));
-					Add(section, "Sun", std::format("intensity {:.2f}, shadows {}", cycle->SunIntensity, Text(cycle->SunCastShadows)));
+					Add(section, "Sun", std::format("intensity {:.2f}, shadows {}, angle {:.2f} deg", cycle->SunIntensity, Text(cycle->SunCastShadows), cycle->SunSourceAngle));
 					Add(section, "Moon", std::format("intensity {:.3f}, phase {:.2f}, disc {:.1f} deg at {:.1f}", cycle->MoonIntensity, cycle->MoonPhase, cycle->MoonDiscRadius, cycle->MoonDiscIntensity));
-					Add(section, "Moon shadows", std::format("{}, strength {:.2f}", Text(cycle->MoonCastShadows), cycle->MoonShadowStrength));
+					Add(section, "Moon shadows", std::format("{}, strength {:.2f}, angle {:.2f} deg", Text(cycle->MoonCastShadows), cycle->MoonShadowStrength, cycle->MoonSourceAngle));
 					Add(section, "Stars", std::format("intensity {:.2f}, density {:.2f}", cycle->StarIntensity, cycle->StarDensity));
 					Add(section, "Night ambient", std::format("{} x {:.3f}", Text(cycle->NightAmbientColor), cycle->NightAmbientIntensity));
 				}

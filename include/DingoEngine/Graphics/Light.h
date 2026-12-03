@@ -42,6 +42,10 @@ namespace Dingo
 		/// Renderer3DShadowSettings::CascadeUpdateInterval, whose default of 1 renders them every
 		/// frame. See there for the trade-off.
 		uint32_t ShadowCascadeUpdateInterval = 0;
+		/// The angle the light's source spans in the sky, in degrees, clamped to 0..20: how fast a
+		/// ShadowFilter::PCSS shadow widens away from its caster. The real sun spans about 0.53; the
+		/// default is wider so the softening shows at game scales. 0 keeps PCF.
+		float SourceAngle = 1.5f;
 	};
 
 	/// How a PointLight's brightness falls off with distance; see PointLight::FalloffMode.

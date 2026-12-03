@@ -156,6 +156,27 @@ namespace Dingo
 		RaymarchResolution VolumeRaymarchResolution = RaymarchResolution::Half;
 	};
 
+	/// How a lit surface filters its shadow map; see Renderer3DShadowSettings::Filter.
+	enum class ShadowFilter
+	{
+		/// 4 x 4 texels of hardware comparisons: a fixed, narrow penumbra (the default).
+		PCF,
+		/// Percentage-closer soft shadows: a penumbra that is hard where a shadow touches its caster
+		/// and widens with the distance to it, sized by the light (DirectionalLight::SourceAngle). A
+		/// light whose size is 0 keeps PCF.
+		PCSS,
+		/// One depth texel per point and no filtering: crisp, aliased edges.
+		Hard
+	};
+
+	/// Taps a PCSS shadow takes: blocker search / filter, 8 / 16 (Low), 16 / 24 (Medium) and 16 / 32 (High).
+	enum class ShadowSoftQuality
+	{
+		Low,    ///< 8 blocker and 16 filter taps.
+		Medium, ///< 16 blocker and 24 filter taps.
+		High    ///< 16 blocker and 32 filter taps.
+	};
+
 	/// Cascaded shadow maps for the first directional light with CastShadows. Every shadow view of
 	/// a scene renders into one depth atlas, every batch once for all of them (instanced), before
 	/// the scene's lit draws sample it. A scene whose lights cast nothing renders exactly as
@@ -201,6 +222,17 @@ namespace Dingo
 		/// cascades past the first are fitted 15% wider so the view can move inside them. A light's
 		/// DirectionalLight::ShadowCascadeUpdateInterval overrides this for its own shadows.
 		uint32_t CascadeUpdateInterval = 1;
+		/// How lit surfaces filter their shadows. PCSS applies to the directional light's cascades;
+		/// point and spot lights keep PCF under it. Hard applies to every light. The shadow probes
+		/// (Renderer3D::AddShadowProbe) always answer with PCF. Changing it redraws no tile.
+		ShadowFilter Filter = ShadowFilter::PCF;
+		/// Taps of a PCSS shadow; see ShadowSoftQuality.
+		ShadowSoftQuality SoftQuality = ShadowSoftQuality::Medium;
+		/// The widest PCSS penumbra, as a radius in world units at the receiver, clamped to 0.01..4.
+		/// It is also how far around a point PCSS looks for casters, capped at 1/16 of the tile.
+		float MaxPenumbraRadius = 0.5f;
+		/// Tints PCSS shadows by their penumbra: blue at the narrowest, red at MaxPenumbraRadius.
+		bool DebugPenumbra = false;
 	};
 
 	/// Settings for Renderer3D::Create.
@@ -1655,11 +1687,12 @@ namespace Dingo
 			glm::vec4 ShadowOrigin{ 0.0f };
 			glm::vec4 ShadowForward{ 0.0f };         // w = cascade blend fraction
 			glm::vec4 ShadowParams{ 0.0f };          // x = strength, y = normal bias in texels, z = atlas texel in UV, w = max distance
+			glm::vec4 ShadowFilterParams{ 0.0f };    // x = filter, y = soft quality, z = max penumbra radius, w = tan of half the sun's angle
 			ShadowTileData Tiles[k_MaxShadowTiles];  // the cascades first
 			LocalShadowData LocalShadows[k_MaxLocalLights]; // by local light slot
 		};
-		static_assert(sizeof(ShadowTileData) == 96 && sizeof(LocalShadowData) == 32 && offsetof(ShadowData, Tiles) == 64 &&
-			offsetof(ShadowData, LocalShadows) == 64 + 96 * k_MaxShadowTiles && sizeof(ShadowData) == 64 + 96 * k_MaxShadowTiles + 32 * k_MaxLocalLights,
+		static_assert(sizeof(ShadowTileData) == 96 && sizeof(LocalShadowData) == 32 && offsetof(ShadowData, Tiles) == 80 &&
+			offsetof(ShadowData, LocalShadows) == 80 + 96 * k_MaxShadowTiles && sizeof(ShadowData) == 80 + 96 * k_MaxShadowTiles + 32 * k_MaxLocalLights,
 			"ShadowData must match the std140 block in Shadows.glsl");
 
 		// std140, mirrored by ShadowViews in Renderer3D_Shadow.glsl: view i renders tile i.
@@ -1735,6 +1768,7 @@ namespace Dingo
 		uint32_t m_CascadeInterval = 1;
 		int32_t m_ShadowLight = -1; // the directional light (submission index) that casts this scene
 		float m_ShadowStrength = 1.0f;
+		float m_ShadowSourceTangent = 0.0f; // tan of half the casting sun's SourceAngle
 		uint32_t m_ShadowCascadeInterval = 0;
 		uint32_t m_ShadowCasterGroups = 0xFFFFFFFFu;
 		bool m_SecondShadowLightWarned = false;
