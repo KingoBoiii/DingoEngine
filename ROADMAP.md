@@ -841,51 +841,112 @@ tests 282/282. Build Windows and Build Linux, with their smoke tests, passed on 
 
 ---
 
-## v1.4.0 — Scene files and prefabs
-**Status**: planned (not released).
+## v1.4.0 — Scene Files, Soft Shadows and a Performance Pass
+**Status**: release in progress.
 
-A minor release that makes a level data: a scene saves to a JSON `.dscene` file and loads back, an entity tree
-saves as a `.dprefab` and spawns any number of times, and the game's own components and scripts take part by
-name. Everything is additive; a game that never calls `SceneSerializer` is unchanged.
-[Scene files and prefabs](docs/scene-files.md).
+A minor release. A level becomes data: scenes save to `.dscene` files and entity trees to `.dprefab`
+prefabs. Shadows gain opt-in PCSS soft shadows and a hard filter, fog shafts gain soft shadows, and the
+tone map gains output dither. A performance pass makes shadows, fog, animation and physics read-back
+cheaper, and the engine is layered by folder with layer-owned events. New API is additive and off by
+default; the behaviour changes a game may notice are listed under **For games**.
 
-**Scene files**
+**Scene files and prefabs** ([#379](https://github.com/KingoBoiii/DingoEngine/pull/379))
 
 - `SceneSerializer::Save`/`Load` (and `ToSaveData`/`FromSaveData`) write every entity with its UUID, name,
-  parent, joint, active flag and built-in components. Keys are sorted, so saving a loaded scene again gives the
-  same bytes. A field the file lacks keeps its default; an unknown field, component or enum name warns once.
-
-**Resource references**
-
+  parent, joint, active flag and built-in components to a JSON `.dscene`. Keys are sorted, so saving a
+  loaded scene again gives the same bytes. A missing field keeps its default; an unknown field, component
+  or enum name warns once.
 - `SceneResources` names what components point at: `asset:<path>` (and `asset:<path>#<n>` for a model's
-  submesh), `box:` and `sphere:` primitive meshes, and `res:<name>` for objects the game registers.
-  An unresolved reference leaves a null field with one warning instead of losing the entity.
+  submesh), `box:` and `sphere:` primitive meshes, and `res:<name>` for objects the game registers. An
+  unresolved reference leaves a null field with one warning instead of losing the entity.
+- `SceneSerializer::RegisterComponent<T>` and `RegisterScript<T>` put a game's own components and scripts in
+  scene files by name, with `SceneReadContext::MapEntity` for entity references.
+- `.dprefab` is an asset type. `SavePrefab` writes a subtree; `Scene::Instantiate(prefab, resources,
+  PrefabPlacement)` spawns it with fresh UUIDs and internal references remapped. Prefabs hot-reload in
+  place; existing instances are untouched.
+- A `.dscene` in a `.dpak` loads through the virtual file system; a loose one keeps its `.tmp`/`.bak`
+  recovery, and `*.bak`/`*.tmp` are never packed. Also `AssetManager::FindHandle` and
+  `AudioEngine::GetBusName`. [Scene files and prefabs](docs/scene-files.md).
+- **DungeonCrawler3D**: the level is a `.dscene` shell plus `floor`, `wall`, `player`, `skeleton` and
+  `treasure` prefabs, with new `--check` (23 checks) and `--hot-reload` flags.
 
-**Game components and scripts**
+**Shadows**
 
-- `SceneSerializer::RegisterComponent<T>` and `RegisterScript<T>` put a game component or a script in scene
-  files by name, with `SceneReadContext::MapEntity` for entity references.
+- **PCSS and hard shadows** ([#380](https://github.com/KingoBoiii/DingoEngine/pull/380)): `Renderer3DShadowSettings::Filter` picks `PCF` (default, unchanged),
+  `PCSS` (contact-hardening penumbrae sized by the light) or `Hard` (one depth texel), with `SoftQuality`,
+  `MaxPenumbraRadius` and `DebugPenumbra`. Lights gain a size: `DirectionalLight::SourceAngle` (and
+  `SunSourceAngle`/`MoonSourceAngle` on the day/night cycle), `PointLight`/`SpotLight::SourceRadius`, all
+  saved in scene files. Under PCSS a `SecondDepthLayer` (on by default, 32 MB at default settings, made on
+  first use) gives a caster hidden under a higher one its own penumbra. PCSS costs about 0.05–0.13 ms over
+  PCF in Release Dustlight. Dustlight gains `--shadow-filter`, `--soft-quality`, `--sun-angle`,
+  `--shadow-layer` and a Shadows panel. Follow-ups: [#382](https://github.com/KingoBoiii/DingoEngine/issues/382), [#383](https://github.com/KingoBoiii/DingoEngine/issues/383). [Shadows](docs/shadows.md).
+- **Shadow tile cache** ([#374](https://github.com/KingoBoiii/DingoEngine/pull/374)): atlas tiles whose light and casters didn't change are kept
+  instead of redrawn (Candlewick `Shadows` GPU median 0.065 → 0.011 ms). `CascadeUpdateInterval` (1–4,
+  default 1) and a per-light `ShadowCascadeUpdateInterval` redraw far sun cascades less often;
+  `InvalidateShadowCache` forces a redraw.
+- **Four-tap PCF** ([#372](https://github.com/KingoBoiii/DingoEngine/pull/372)): PCF takes four bilinear taps over the same 4×4 texel footprint.
 
-**Prefabs**
+**Volumetrics**
 
-- `.dprefab` is an asset type. `SavePrefab` writes a subtree, and `Scene::Instantiate(prefab, resources,
-  PrefabPlacement)` spawns it with fresh UUIDs, references inside the prefab remapped, a placement for the
-  root, bodies built at once in a running scene and scripts attached parent-first.
+- **Soft shadows in fog** ([#367](https://github.com/KingoBoiii/DingoEngine/pull/367), [#365](https://github.com/KingoBoiii/DingoEngine/issues/365)): `VolumetricFog::ShadowSoftness` and `FogVolume::ShadowSoftness`
+  (world-space radius, default 0 = the old path) soften the sun's shadow in the in-scatter, so a window
+  bar draws a soft streak through a light shaft instead of a hard dark line. [Volumetrics](docs/volumetrics.md).
+- **Raymarch early-out** ([#371](https://github.com/KingoBoiii/DingoEngine/pull/371)): the fog volume raymarch stops once the ray is effectively opaque.
 
-**Packing and hot reload**
+**Post-processing**
 
-- A `.dscene` in a `.dpak` is read through the virtual file system and shadows a loose one; a loose scene keeps
-  its `.tmp`/`.bak` recovery, and `*.bak` and `*.tmp` files are never packed. A `.dprefab` is hot-reload
-  watched: the `Prefab` pointer stays, the id changes, existing instances are untouched.
+- **Output dither** ([#381](https://github.com/KingoBoiii/DingoEngine/pull/381)): `PostProcessSettings::Dither { Enabled = false, Strength = 1 }` adds
+  one 8-bit step of triangular noise before the tone map rounds to 8 bits, so dark gradients turn from
+  bands into fine grain. `Statistics::DitheredScenes`; Dustlight `--dither[=strength]`.
+  [Post-processing](docs/post-processing.md).
 
-**DungeonCrawler3D showcase**
+**Performance**
 
-- The level is a shell `.dscene` plus `floor`, `wall`, `player`, `skeleton` and `treasure` prefabs that the
-  generator instantiates. Walls are spawned in C++ for speed, with `wall.dprefab` kept as the reference.
-  `--hot-reload` and `--check` are new flags.
+- SH irradiance is rotated once per environment change in a compute pass instead of per pixel ([#375](https://github.com/KingoBoiii/DingoEngine/pull/375)).
+- Animators evaluate in parallel on a job pool from 80 animators up, bit-identical to the serial order
+  (Release Vulkan, 1024 foxes: `Scene::OnUpdate` 2.82 → 0.55 ms) ([#376](https://github.com/KingoBoiii/DingoEngine/pull/376)).
+- `Physics3D::GetPositionAndRotation` reads a body back without Jolt's body lock; physics sync uses it ([#373](https://github.com/KingoBoiii/DingoEngine/pull/373)).
+- Restore barriers after buffer writes are batched (a D3D12-only saving) ([#377](https://github.com/KingoBoiii/DingoEngine/pull/377)).
+- Scripts run in entity index order from a kept sorted run instead of resorting every frame ([#378](https://github.com/KingoBoiii/DingoEngine/pull/378)).
 
-**Test**: `--test=files`, `--test=prefabs` and `--test=pack` in the test app, the unit-test doctests, and
-`DungeonCrawler3D --check`.
+**Engine layering** ([#368](https://github.com/KingoBoiii/DingoEngine/pull/368))
+
+- Each engine folder is a layer that includes only from its own layer or lower ones, enforced by
+  `scripts/check-layers.py` in `lint.yml`. `Application`, `Settings` and `EntryPoint` move to `Runtime/`;
+  forwarding headers keep `DingoEngine/Core/Application.h` and `Core/Settings.h` working until 2.0.
+- Layer-owned events: public `PostEvent(std::unique_ptr<Event>)`, callable from any thread, plus
+  `DE_CUSTOM_EVENT_CLASS(name)`, `EventType::Custom` and `Event::GetTypeId()`. Posted events reach every
+  layer at fixed drain points; window and input events stay immediate.
+  [Application and layers](docs/application-and-layers.md).
+
+**Fixes**
+
+- `CopyTexture` restores its source to its prior state, not `initialState` (a D3D12 state bug between two
+  draws into one framebuffer) ([#364](https://github.com/KingoBoiii/DingoEngine/pull/364), [#361](https://github.com/KingoBoiii/DingoEngine/issues/361)).
+- `ReadPixels`, `ReadSubresource` and `ResolveTexture` no longer abort on Vulkan for a texture no frame has
+  touched yet ([#366](https://github.com/KingoBoiii/DingoEngine/pull/366), [#363](https://github.com/KingoBoiii/DingoEngine/issues/363)).
+
+**CI**: setup downloads retry, with a PyPI fallback for `python3-xlib` ([#369](https://github.com/KingoBoiii/DingoEngine/pull/369)); the Vulkan SDK
+version is pinned and premake cached; a `layers` job in `lint.yml`; the Linux smoke test runs
+`DungeonCrawler3D --check` loose and packed.
+
+**For games**
+
+- **Behaviour changes**: PCF shadow edges differ by at most 24/255 on under 1% of pixels (#372). A script
+  attached during an update first runs next frame, and a nested `ForEach` no longer sees it; scripts run
+  in entity index order (#378). [Scenes and ECS](docs/scenes-and-ecs.md).
+- **Source break, narrow**: an event class declared inside a function with `DE_EVENT_CLASS_TYPE` no longer
+  compiles; namespace-scope event classes are unaffected (#368). A class implementing `Physics3D` must add
+  `GetPositionAndRotation` (#373).
+- Include paths: prefer `DingoEngine/Runtime/Application.h` and `Runtime/Settings.h`; the `Core/` ones
+  forward until 2.0.
+- No `headstone` issues are closed by this release.
+
+**Test**: the owner ran each PR's GPU cases on Windows (MSVC, Debug) on the RX 7900 XTX on Vulkan with
+validation, DX11 and DX12 with the debug layer, 0 failures and 0 VUIDs: #364, #366, #367, #368, #371,
+#372, #374, #375, #376, #377 (every test case), #379, #380 (Shadow Test 96 checks, plus Release Dustlight
+with the second depth layer) and #381. #378 ran its cases on the same three backends in its own session;
+#373 ran the unit tests only.
 
 ---
 
