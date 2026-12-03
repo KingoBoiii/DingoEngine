@@ -223,6 +223,7 @@ namespace
 		point.VolumetricIntensity = 0.45f;
 		point.FalloffMode = LightFalloffMode::GroundPlane;
 		point.CoreRadius = 0.21f;
+		point.SourceRadius = 0.37f;
 		s.Lamp.AddComponent<PointLightComponent>(point);
 		s.Lamp.SetParent(s.Rig, false);
 
@@ -239,6 +240,7 @@ namespace
 		spot.ShadowStrength = 0.77f;
 		spot.ShadowCasterGroups = 0xF0u;
 		spot.VolumetricIntensity = 0.35f;
+		spot.SourceRadius = 0.29f;
 		s.Bulb.AddComponent<SpotLightComponent>(spot);
 		s.Bulb.SetParent(s.Lamp, false);
 		s.Bulb.SetActive(false);
@@ -785,11 +787,11 @@ namespace Dingo
 		Check(ComponentsMatch<PointLightComponent>(a.Lamp, twinOf(a.Lamp), [](const PointLightComponent& x, const PointLightComponent& y)
 		{ return x.Color == y.Color && x.Intensity == y.Intensity && x.Range == y.Range && x.Enabled == y.Enabled && x.CastShadows == y.CastShadows
 			&& x.ShadowStrength == y.ShadowStrength && x.ShadowCasterGroups == y.ShadowCasterGroups && x.VolumetricIntensity == y.VolumetricIntensity
-			&& x.FalloffMode == y.FalloffMode && x.CoreRadius == y.CoreRadius; }), "fields: PointLight");
+			&& x.FalloffMode == y.FalloffMode && x.CoreRadius == y.CoreRadius && x.SourceRadius == y.SourceRadius; }), "fields: PointLight");
 		Check(ComponentsMatch<SpotLightComponent>(a.Bulb, twinOf(a.Bulb), [](const SpotLightComponent& x, const SpotLightComponent& y)
 		{ return x.Color == y.Color && x.Intensity == y.Intensity && x.Range == y.Range && x.InnerConeAngle == y.InnerConeAngle && x.OuterConeAngle == y.OuterConeAngle
 			&& x.Direction == y.Direction && x.Enabled == y.Enabled && x.CastShadows == y.CastShadows && x.ShadowStrength == y.ShadowStrength
-			&& x.ShadowCasterGroups == y.ShadowCasterGroups && x.VolumetricIntensity == y.VolumetricIntensity; }), "fields: SpotLight");
+			&& x.ShadowCasterGroups == y.ShadowCasterGroups && x.VolumetricIntensity == y.VolumetricIntensity && x.SourceRadius == y.SourceRadius; }), "fields: SpotLight");
 		Check(ComponentsMatch<FogComponent>(a.Environment, twinOf(a.Environment), [](const FogComponent& x, const FogComponent& y)
 		{
 			const Fog& p = x.Settings;

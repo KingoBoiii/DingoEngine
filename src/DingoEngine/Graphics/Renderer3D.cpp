@@ -268,11 +268,11 @@ namespace
 		return glm::dot(offset, offset) <= radius * radius;
 	}
 
-	// A tile wider than its cone by two texels on each side, so the 4 x 4 texel PCF kernel near the cone's
-	// edge (or a cube face's) reads depth that was rendered.
-	float TileHalfAngleTangent(float coneTangent, uint32_t size)
+	// A tile wider than its cone by `guard` texels on each side, so a kernel near the cone's edge (or a cube
+	// face's) reads depth that was rendered: 2 for the 4 x 4 texel PCF kernel.
+	float TileHalfAngleTangent(float coneTangent, uint32_t size, uint32_t guard)
 	{
-		return coneTangent * static_cast<float>(size) / static_cast<float>(size - 4);
+		return coneTangent * static_cast<float>(size) / static_cast<float>(size - 2 * guard);
 	}
 
 	void FillObjectRecord(const Dingo::SurfaceOverride& surface, glm::vec4& emissive, glm::vec4& surfaceParams)
@@ -2708,6 +2708,7 @@ namespace Dingo
 		candidate->ShadowCasterGroups = light.ShadowCasterGroups;
 		candidate->ShadowStrength = glm::clamp(FiniteOr(light.ShadowStrength, 1.0f), 0.0f, 1.0f);
 		candidate->VolumetricIntensity = std::max(FiniteOr(light.VolumetricIntensity, 1.0f), 0.0f);
+		candidate->SourceRadius = std::clamp(FiniteOr(light.SourceRadius, 0.0f), 0.0f, light.Range);
 		if constexpr (std::is_same_v<LightType, SpotLight>)
 		{
 			// Past 75 degrees one perspective view would need too wide a field of view.
@@ -3768,7 +3769,8 @@ namespace Dingo
 		const bool biasChanged = clamped.DepthBias != m_Params.Shadows.DepthBias || clamped.SlopeBias != m_Params.Shadows.SlopeBias;
 		const Renderer3DShadowSettings& old = m_Params.Shadows;
 		// A setting not compared here only reaches the lit shader (NormalBias, the filter and the debug tints) or, for the
-		// update interval, only decides which scenes redraw a cascade.
+		// update interval, only decides which scenes redraw a cascade. The filter also sets a local light's guard band,
+		// which its tiles' keys see.
 		const bool tilesChanged = clamped.AtlasSize != old.AtlasSize || clamped.CascadeCount != old.CascadeCount ||
 			clamped.CascadeResolution != old.CascadeResolution || clamped.MaxDistance != old.MaxDistance || clamped.SplitLambda != old.SplitLambda ||
 			clamped.CascadeBlend != old.CascadeBlend || clamped.DepthBias != old.DepthBias || clamped.SlopeBias != old.SlopeBias ||
@@ -4177,6 +4179,7 @@ namespace Dingo
 			const float nearPlane = std::max(0.05f, range * 0.002f);
 			const uint32_t baseSize = light.ShadowFaces == 6 ? settings.LocalShadowResolution / 2 : settings.LocalShadowResolution;
 			const uint32_t wanted = std::max(baseSize >> tier, 64u);
+			const bool soft = settings.Filter == ShadowFilter::PCSS && light.SourceRadius > 0.0f;
 
 			const uint32_t firstTile = m_ShadowViewCount;
 			bool complete = true;
@@ -4209,10 +4212,14 @@ namespace Dingo
 					up = std::abs(direction.y) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
 					tangent = std::tan(glm::radians(light.OuterConeAngle));
 				}
-				const float halfTangent = TileHalfAngleTangent(tangent, size);
+				// A PCSS kernel reaches up to size / 16 texels (Shadows.glsl) past a point that the normal offset may
+				// already have pushed NormalBias texels (times up to sqrt 3, a face's corner) over the face's edge; the
+				// guard band must hold both, or a cube's seam shows and a cone's rim clamps.
+				const uint32_t guard = soft ? size / 16 + 2 + static_cast<uint32_t>(std::ceil(settings.NormalBias * 1.75f)) : 2;
+				const float halfTangent = TileHalfAngleTangent(tangent, size, guard);
 				const glm::mat4 projection = glm::perspectiveRH_ZO(2.0f * std::atan(halfTangent), 1.0f, nearPlane, range);
 				const glm::mat4 view = glm::lookAt(position, position + direction, up);
-				AddShadowTile(projection * view, corner, size, glm::vec4(0.0f, 2.0f * halfTangent / static_cast<float>(size), 1.0f, 0.0f), light.ShadowCasterGroups);
+				AddShadowTile(projection * view, corner, size, glm::vec4(0.0f, 2.0f * halfTangent / static_cast<float>(size), 1.0f, nearPlane), light.ShadowCasterGroups);
 			}
 
 			if (!complete)
@@ -4229,8 +4236,8 @@ namespace Dingo
 			}
 
 			const float fade = shadowCutoff > 0.0f ? BudgetFade(light.Priority, shadowCutoff, fadeBand) : 1.0f;
-			m_ShadowData.LocalShadows[slot].Record = glm::vec4(static_cast<float>(firstTile), static_cast<float>(light.ShadowFaces), light.ShadowStrength * fade, 0.0f);
-			m_ShadowData.LocalShadows[slot].Position = glm::vec4(position, 0.0f);
+			m_ShadowData.LocalShadows[slot].Record = glm::vec4(static_cast<float>(firstTile), static_cast<float>(light.ShadowFaces), light.ShadowStrength * fade, light.SourceRadius);
+			m_ShadowData.LocalShadows[slot].Position = glm::vec4(position, range);
 			++shadowed;
 		}
 

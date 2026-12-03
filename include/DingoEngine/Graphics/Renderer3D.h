@@ -222,9 +222,9 @@ namespace Dingo
 		/// cascades past the first are fitted 15% wider so the view can move inside them. A light's
 		/// DirectionalLight::ShadowCascadeUpdateInterval overrides this for its own shadows.
 		uint32_t CascadeUpdateInterval = 1;
-		/// How lit surfaces filter their shadows. PCSS applies to the directional light's cascades;
-		/// point and spot lights keep PCF under it. Hard applies to every light. The shadow probes
-		/// (Renderer3D::AddShadowProbe) always answer with PCF. Changing it redraws no tile.
+		/// How lit surfaces filter their shadows. PCSS and Hard apply to every light. The shadow probes
+		/// (Renderer3D::AddShadowProbe) always answer with PCF. Changing it redraws no cascade; a point
+		/// or spot light with a SourceRadius redraws its tiles once, since PCSS widens their guard band.
 		ShadowFilter Filter = ShadowFilter::PCF;
 		/// Taps of a PCSS shadow; see ShadowSoftQuality.
 		ShadowSoftQuality SoftQuality = ShadowSoftQuality::Medium;
@@ -965,6 +965,7 @@ namespace Dingo
 			uint32_t ShadowFaces = 1;    // 1: a spot light's single view; 6: a cube around the light
 			float OuterConeAngle = 0.0f; // degrees, for a spot light's view
 			float VolumetricIntensity = 1.0f;
+			float SourceRadius = 0.0f;   // world units, clamped to 0..Range
 		};
 
 		// std140, mirrored by CameraData in Renderer3D_Lit.glsl. The first three members are a
@@ -1674,12 +1675,12 @@ namespace Dingo
 		{
 			glm::mat4 ViewProjection{ 1.0f };
 			glm::vec4 AtlasRect{ 0.0f }; // xy = top-left in atlas UV, zw = size
-			glm::vec4 Params{ 0.0f };    // x = a cascade's end depth along the view; y = a texel in world units, times the distance from the light when z = 1 (perspective)
+			glm::vec4 Params{ 0.0f };    // x = a cascade's end depth along the view; y = a texel in world units, times the distance from the light when z = 1 (perspective); w = a perspective tile's near plane
 		};
 		struct LocalShadowData
 		{
-			glm::vec4 Record{ -1.0f, 0.0f, 0.0f, 0.0f }; // x = first tile (-1 = none), y = tiles (1 or 6), z = strength
-			glm::vec4 Position{ 0.0f };                  // xyz = the light's position
+			glm::vec4 Record{ -1.0f, 0.0f, 0.0f, 0.0f }; // x = first tile (-1 = none), y = tiles (1 or 6), z = strength, w = source radius
+			glm::vec4 Position{ 0.0f };                  // xyz = the light's position, w = its range (the tiles' far plane)
 		};
 		struct ShadowData
 		{

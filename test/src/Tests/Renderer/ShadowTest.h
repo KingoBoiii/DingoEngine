@@ -48,7 +48,13 @@ namespace Dingo
 	// the PCF picture to the byte, PCSS at 8 degrees has a narrower penumbra where the box's shadow meets
 	// its base than at the far tip (and a wider one than PCF there), the grazed plane still doesn't shadow itself,
 	// Hard has no values between lit and shadowed, the sun probes read the same under all three, and the
-	// ECS DirectionalLightComponent's SourceAngle reaches the renderer.
+	// ECS DirectionalLightComponent's SourceAngle reaches the renderer. The spot and point lights get the same with SourceRadius:
+	// radius 0 draws the PCF picture, a spot's penumbra is narrower at the base of its box's shadow than at the far end,
+	// a floating 0.1 m cube keeps its shadow under both lights (PCSS at Low quality and a radius that keeps the penumbra under the shadow's half-width: umbra within 0.08 of PCF and
+	// under 0.75 of lit, and at least as many penumbra pixels as PCF), and a point light's penumbra from a sheet whose shadow
+	// starts 10 cm past the floor's -y/+x cube-face boundary reaches across it (the floor 5 cm short of the boundary is at least
+	// 20/255 darker than 20 cm further out) and is continuous there (the change over the 4 cm around the boundary is at most the
+	// 4 cm either side plus 4/255).
 	class ShadowTest : public GraphicsTest
 	{
 	public:
@@ -86,8 +92,9 @@ namespace Dingo
 		void RunCacheChecks();
 		void UpdateIntervalChecks();
 		void UpdateProbeChecks();
+		static constexpr size_t k_FilterImageCount = 21;
 		void RunFilterChecks();
-		void CheckFilterPixels(const std::array<std::vector<uint8_t>, 11>& images);
+		void CheckFilterPixels(const std::array<std::vector<uint8_t>, k_FilterImageCount>& images);
 		void UpdateFilterProbeChecks();
 		void DrawBudgetSecondFrame();
 		void CheckFadePixels();
@@ -156,9 +163,11 @@ namespace Dingo
 			int SpotCaster = 0; // 0: the lit box; 1: a shadows-only box; 2: a shadows-only sphere
 			float SphereShift = 0.0f; // the sun scene's sphere, moved along x
 			bool Cube = false; // a floating 0.1 m cube in the sun scene
+			bool PointSlab = false; // a thin sheet in the point scene whose shadow starts just past the floor's -y/+x cube-face boundary
 		};
 		CacheVariant m_Variant;
 		float m_SunSourceAngle = 1.5f; // --shadow-angle=<degrees>, the sun's DirectionalLight::SourceAngle
+		float m_LocalSourceRadius = 0.1f; // --shadow-radius=<m>, the casting spot's and point's SourceRadius
 		std::vector<Framebuffer*> m_CacheTargets;
 
 		// The cascade interval checks, a step a frame once the probe checks are done; -1 when not running.

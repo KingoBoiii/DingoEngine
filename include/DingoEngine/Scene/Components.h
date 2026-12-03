@@ -293,6 +293,7 @@ namespace Dingo
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
 		LightFalloffMode FalloffMode = LightFalloffMode::Spherical; ///< See PointLight::FalloffMode.
 		float CoreRadius = 0.0f; ///< See PointLight::CoreRadius.
+		float SourceRadius = 0.1f; ///< See PointLight::SourceRadius.
 
 		/// A white light of intensity 1 and range 10.
 		PointLightComponent() = default;
@@ -326,6 +327,7 @@ namespace Dingo
 		float ShadowStrength = 1.0f; ///< How dark its shadows are, 0 (none) to 1 (full).
 		uint32_t ShadowCasterGroups = 0xFFFFFFFFu; ///< See DirectionalLight.
 		float VolumetricIntensity = 1.0f; ///< See DirectionalLight::VolumetricIntensity.
+		float SourceRadius = 0.1f; ///< See PointLight::SourceRadius.
 
 		/// A white 20/30 degree cone of intensity 1 and range 10, aimed along the entity's -Z.
 		SpotLightComponent() = default;
@@ -642,14 +644,15 @@ namespace Dingo
 	{
 		return PointLight{ .Position = transform.Position, .Color = Color, .Intensity = Intensity, .Range = Range,
 			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity,
-			.FalloffMode = FalloffMode, .CoreRadius = CoreRadius };
+			.FalloffMode = FalloffMode, .CoreRadius = CoreRadius, .SourceRadius = SourceRadius };
 	}
 
 	inline SpotLight SpotLightComponent::ToLight(const Transform3DComponent& transform) const
 	{
 		return SpotLight{ .Position = transform.Position, .Direction = transform.Rotation * Direction, .Color = Color,
 			.Intensity = Intensity, .Range = Range, .InnerConeAngle = InnerConeAngle, .OuterConeAngle = OuterConeAngle,
-			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity };
+			.CastShadows = CastShadows, .ShadowStrength = ShadowStrength, .ShadowCasterGroups = ShadowCasterGroups, .VolumetricIntensity = VolumetricIntensity,
+			.SourceRadius = SourceRadius };
 	}
 
 	/// A renderable mesh drawn by Renderer3D at the entity's Transform3D, tinted by

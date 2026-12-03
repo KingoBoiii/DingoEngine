@@ -153,7 +153,9 @@ namespace Dingo
 
 		enum FilterImage : size_t
 		{
-			SunPcf, SunPcssNoAngle, SunPcss, SunHard, AcnePcss, EcsPcf, EcsPcssNoAngle, EcsPcss, CubePcf, CubePcss15, CubePcss8
+			SunPcf, SunPcssNoAngle, SunPcss, SunHard, AcnePcss, EcsPcf, EcsPcssNoAngle, EcsPcss, CubePcf, CubePcss15, CubePcss8,
+			SpotPcf, SpotPcssNoRadius, SpotPcss, PointPcf, PointPcssNoRadius, PointSeam,
+			SpotCubePcf, SpotCubePcss, PointCubePcf, PointCubePcss
 		};
 
 		constexpr float k_FilterAngle = 8.0f;
@@ -164,6 +166,23 @@ namespace Dingo
 		const glm::vec3 k_TipEdge{ -1.15f, 0.0f, 0.11f };
 		const glm::vec3 k_CubeFoot{ 0.0f, 0.0f, 3.0f };
 		constexpr float k_CubeHeight = 0.6f;
+		constexpr float k_LocalFilterRadius = 0.5f;
+		// The spot box's shadow edge on the floor runs z = (x + 3) / 7 from its contact with the base out to x = 1.67.
+		const glm::vec3 k_SpotContactEdge{ 0.575f, 0.0f, 0.5107f };
+		const glm::vec3 k_SpotTipEdge{ 1.5f, 0.0f, 0.6429f };
+		// The point sheet's shadow starts at x = 2.1 on the floor and runs along z from 0 to 1, 0.1 m past the line
+		// x = 2 where the -y and +x cube faces meet: a kernel on the -y side reaches into the +x face.
+		// A floating 0.1 m cube 0.6 m up, and where its shadow lands on the floor.
+		const glm::vec3 k_SpotCube{ 2.1f, 0.6f, 0.0f };
+		const glm::vec3 k_SpotCubeShadow{ 3.0f, 0.0f, 0.0f };
+		const glm::vec3 k_PointCube{ 0.7f, 0.6f, 0.56f };
+		const glm::vec3 k_PointCubeShadow{ 1.0f, 0.0f, 0.8f };
+		// Light radii that keep each cube's penumbra (R (d - b) / b at its shadow: 0.053 m and 0.026 m) under its shadow's half-width.
+		constexpr float k_SpotCubeRadius = 0.3f;
+		constexpr float k_PointCubeRadius = 0.06f;
+		constexpr float k_SeamNear = 1.95f;
+		constexpr float k_SeamLit = 1.75f;
+		constexpr float k_SeamDarkening = 20.0f / 255.0f;
 
 		struct EdgeProfile
 		{
@@ -240,6 +259,8 @@ namespace Dingo
 			settings.Filter = ShadowFilter::PCSS;
 		if (auto angle = args.Get("shadow-angle"))
 			m_SunSourceAngle = std::strtof(std::string(*angle).c_str(), nullptr);
+		if (auto radius = args.Get("shadow-radius"))
+			m_LocalSourceRadius = std::strtof(std::string(*radius).c_str(), nullptr);
 		renderer.SetShadowSettings(settings);
 
 		m_Camera = CameraFor(m_Mode, m_AspectRatio);
@@ -412,8 +433,11 @@ namespace Dingo
 				spot.InnerConeAngle = 25.0f;
 				spot.OuterConeAngle = 40.0f;
 				spot.CastShadows = shadows;
+				spot.SourceRadius = m_LocalSourceRadius;
 				renderer.SubmitLight(spot);
 				const ShadowProbeLight spotLight = renderer.GetLastSubmittedLight();
+				if (m_Variant.Cube)
+					renderer.SubmitMesh(box, Box(k_SpotCube, glm::vec3(0.1f)), { 0.8f, 0.8f, 0.8f, 1.0f });
 				renderer.SubmitMesh(m_Variant.SpotCaster == 2 ? renderer.GetSphereMesh() : box, Box({ 0.0f, 0.5f, 0.0f }, glm::vec3(1.0f)), { 0.8f, 0.4f, 0.3f, 1.0f }, nullptr, m_Variant.SpotCaster == 0 ? ShadowCasting::On : ShadowCasting::ShadowsOnly);
 				if (probes)
 				{
@@ -445,11 +469,16 @@ namespace Dingo
 				point.Intensity = 1.5f;
 				point.Range = 12.0f;
 				point.CastShadows = shadows;
+				point.SourceRadius = m_LocalSourceRadius;
 				renderer.SubmitLight(point);
 				if (probes)
 					renderer.AddShadowProbe(renderer.GetLastSubmittedLight(), k_PointBehind, k_PointBehindKey);
 				for (const glm::vec2 offset : { glm::vec2(1, 0), glm::vec2(-1, 0), glm::vec2(0, 1), glm::vec2(0, -1) })
 					renderer.SubmitMesh(box, Box({ offset.x * k_PillarRing, 0.6f, offset.y * k_PillarRing }, { 0.6f, 1.2f, 0.6f }), { 0.4f, 0.5f, 0.8f, 1.0f });
+				if (m_Variant.Cube)
+					renderer.SubmitMesh(box, Box(k_PointCube, glm::vec3(0.1f)), { 0.8f, 0.8f, 0.8f, 1.0f });
+				if (m_Variant.PointSlab)
+					renderer.SubmitMesh(box, Box({ 1.25f, 0.975f, 0.25f }, { 0.3f, 0.05f, 0.5f }), { 0.4f, 0.5f, 0.8f, 1.0f });
 				renderer.SubmitMesh(renderer.GetSphereMesh(), Box(k_PointPosition, glm::vec3(0.2f)), glm::vec4(1.0f), nullptr, ShadowCasting::Off);
 			}
 			else
@@ -943,6 +972,12 @@ namespace Dingo
 			const SpotLight light = casting.ToLight(Transform3DComponent());
 			Check(light.CastShadows && light.ShadowStrength == 0.5f && light.ShadowCasterGroups == 6u && !component.ToLight(Transform3DComponent()).CastShadows,
 				"SpotLightComponent::ToLight carries CastShadows, ShadowStrength and ShadowCasterGroups");
+			casting.SourceRadius = 0.37f;
+			PointLightComponent pointCasting;
+			pointCasting.SourceRadius = 0.21f;
+			Check(casting.ToLight(Transform3DComponent()).SourceRadius == 0.37f && pointCasting.ToLight(Transform3DComponent()).SourceRadius == 0.21f
+					&& component.ToLight(Transform3DComponent()).SourceRadius == SpotLight().SourceRadius,
+				"SpotLightComponent::ToLight and PointLightComponent::ToLight carry SourceRadius");
 		}
 
 		// Shadow slots go by rank even when every light fits the budget: ten casting spot lights in a
@@ -1224,6 +1259,7 @@ namespace Dingo
 
 		const Renderer3DShadowSettings original = renderer.GetShadowSettings();
 		const float originalAngle = m_SunSourceAngle;
+		const float originalRadius = m_LocalSourceRadius;
 		DirectionalLightComponent& component = m_EntitySun.GetComponent<DirectionalLightComponent>();
 		const float originalComponentAngle = component.SourceAngle;
 
@@ -1235,7 +1271,7 @@ namespace Dingo
 			renderer.SetShadowSettings(settings);
 		};
 
-		std::array<Framebuffer*, 11> targets{};
+		std::array<Framebuffer*, k_FilterImageCount> targets{};
 		for (Framebuffer*& target : targets)
 		{
 			m_CacheTargets.push_back(MakeTarget("ShadowTest filters"));
@@ -1263,6 +1299,43 @@ namespace Dingo
 		m_SunSourceAngle = k_FilterAngle;
 		DrawInto(targets[AcnePcss], Mode::Acne, true, acneCamera);
 
+		const PerspectiveCamera spotCamera = CameraFor(Mode::Spot, aspect);
+		const PerspectiveCamera pointCamera = CameraFor(Mode::Point, aspect);
+		auto drawLocal = [&](FilterImage image, Mode mode, ShadowFilter filter, float radius)
+		{
+			setFilter(filter);
+			m_LocalSourceRadius = radius;
+			DrawInto(targets[image], mode, true, mode == Mode::Spot ? spotCamera : pointCamera);
+		};
+		drawLocal(SpotPcf, Mode::Spot, ShadowFilter::PCF, 0.0f);
+		drawLocal(SpotPcssNoRadius, Mode::Spot, ShadowFilter::PCSS, 0.0f);
+		drawLocal(SpotPcss, Mode::Spot, ShadowFilter::PCSS, k_LocalFilterRadius);
+		drawLocal(PointPcf, Mode::Point, ShadowFilter::PCF, 0.0f);
+		drawLocal(PointPcssNoRadius, Mode::Point, ShadowFilter::PCSS, 0.0f);
+		m_Variant.PointSlab = true;
+		drawLocal(PointSeam, Mode::Point, ShadowFilter::PCSS, k_LocalFilterRadius);
+		m_Variant.PointSlab = false;
+
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = ShadowSoftQuality::Low;
+			settings.MaxPenumbraRadius = 0.5f;
+			renderer.SetShadowSettings(settings);
+		}
+		m_Variant.Cube = true;
+		drawLocal(SpotCubePcf, Mode::Spot, ShadowFilter::PCF, 0.0f);
+		drawLocal(SpotCubePcss, Mode::Spot, ShadowFilter::PCSS, k_SpotCubeRadius);
+		drawLocal(PointCubePcf, Mode::Point, ShadowFilter::PCF, 0.0f);
+		drawLocal(PointCubePcss, Mode::Point, ShadowFilter::PCSS, k_PointCubeRadius);
+		m_Variant.Cube = false;
+		m_LocalSourceRadius = originalRadius;
+		{
+			Renderer3DShadowSettings settings = renderer.GetShadowSettings();
+			settings.SoftQuality = original.SoftQuality;
+			settings.MaxPenumbraRadius = original.MaxPenumbraRadius;
+			renderer.SetShadowSettings(settings);
+		}
+
 		auto drawEntities = [&](FilterImage image, ShadowFilter filter, float angle)
 		{
 			setFilter(filter);
@@ -1279,8 +1352,8 @@ namespace Dingo
 
 		struct Reads
 		{
-			std::array<std::vector<uint8_t>, 11> Images;
-			int Pending = 11;
+			std::array<std::vector<uint8_t>, k_FilterImageCount> Images;
+			int Pending = static_cast<int>(k_FilterImageCount);
 		};
 		const auto reads = std::make_shared<Reads>();
 		const std::weak_ptr<int> alive = m_Alive;
@@ -1304,11 +1377,13 @@ namespace Dingo
 			answers.clear();
 	}
 
-	void ShadowTest::CheckFilterPixels(const std::array<std::vector<uint8_t>, 11>& images)
+	void ShadowTest::CheckFilterPixels(const std::array<std::vector<uint8_t>, k_FilterImageCount>& images)
 	{
 		const float aspect = static_cast<float>(k_CheckWidth) / static_cast<float>(k_CheckHeight);
 		const glm::mat4 sunViewProjection = CameraFor(Mode::Sun, aspect).GetViewProjectionMatrix();
 		const glm::mat4 acneViewProjection = CameraFor(Mode::Acne, aspect).GetViewProjectionMatrix();
+		const glm::mat4 spotViewProjection = CameraFor(Mode::Spot, aspect).GetViewProjectionMatrix();
+		const glm::mat4 pointViewProjection = CameraFor(Mode::Point, aspect).GetViewProjectionMatrix();
 
 		Check(!images[SunPcf].empty() && images[SunPcf] == images[SunPcssNoAngle],
 			"PCSS with a sun SourceAngle of 0 draws the PCF picture to the byte");
@@ -1345,6 +1420,69 @@ namespace Dingo
 				std::format("PCSS keeps the shadow of a floating 0.1 m cube: umbra {:.3f} at 1.5 degrees and {:.3f} at 8, PCF {:.3f}, lit floor {:.3f} (each under 0.75 of lit, within 0.08 of PCF)",
 					umbra[1], umbra[2], umbra[0], lit.g));
 		}
+
+		Check(!images[SpotPcf].empty() && images[SpotPcf] == images[SpotPcssNoRadius],
+			"PCSS with a spot light SourceRadius of 0 draws the PCF picture to the byte");
+		Check(!images[PointPcf].empty() && images[PointPcf] == images[PointPcssNoRadius],
+			"PCSS with a point light SourceRadius of 0 draws the PCF picture to the byte");
+
+		{
+			const EdgeProfile pcfTip = ProfileEdge(images[SpotPcf], spotViewProjection, k_SpotTipEdge, 0.35f);
+			const EdgeProfile contact = ProfileEdge(images[SpotPcss], spotViewProjection, k_SpotContactEdge, 0.3f);
+			const EdgeProfile tip = ProfileEdge(images[SpotPcss], spotViewProjection, k_SpotTipEdge, 0.35f);
+			Check(contact.Hi - contact.Lo > 0.1f && tip.Hi - tip.Lo > 0.1f && contact.Between + 2 <= tip.Between && tip.Between >= pcfTip.Between + 2,
+				std::format("spot PCSS contact hardening: the penumbra is {} pixels where the box's shadow meets its base and {} at its far end (PCF {} there)",
+					contact.Between, tip.Between, pcfTip.Between));
+		}
+
+		{
+			const auto floorAt = [&](float x, float z)
+			{
+				return PixelAt(images[PointSeam], k_CheckWidth, ToPixel(pointViewProjection, { x, 0.0f, z }, k_CheckWidth, k_CheckHeight)).g;
+			};
+			float darkening = 0.0f;
+			for (const float z : { 0.3f, 0.5f, 0.7f })
+				darkening += (floorAt(k_SeamLit, z) - floorAt(k_SeamNear, z)) / 3.0f;
+			const float shadowed = floorAt(2.4f, 0.5f);
+			const float lit = floorAt(k_SeamLit, 0.5f);
+			Check(shadowed < 0.75f * lit && darkening >= k_SeamDarkening,
+				std::format("PCSS point penumbra reaches across the -y/+x cube-face boundary: the floor 5 cm short of it is {:.3f} darker than 20 cm further out, at least {:.3f} (shadowed {:.3f}, lit {:.3f})",
+					darkening, k_SeamDarkening, shadowed, lit));
+
+			float across = 0.0f, left = 0.0f, right = 0.0f;
+			for (const float z : { 0.3f, 0.5f, 0.7f })
+			{
+				across += std::abs(floorAt(1.98f, z) - floorAt(2.02f, z)) / 3.0f;
+				left += std::abs(floorAt(1.94f, z) - floorAt(1.98f, z)) / 3.0f;
+				right += std::abs(floorAt(2.02f, z) - floorAt(2.06f, z)) / 3.0f;
+			}
+			Check(across <= (std::max)(left, right) + 4.0f / 255.0f,
+				std::format("PCSS point penumbra is continuous across the -y/+x cube-face boundary: the change over the 4 cm around it is {:.3f}, at most the 4 cm either side ({:.3f}, {:.3f}) plus 4/255",
+					across, left, right));
+		}
+
+		const auto checkCube = [&](const char* name, float radius, FilterImage pcf, FilterImage pcss, const glm::mat4& viewProjection, const glm::vec3& shadow)
+		{
+			const auto umbra = [&](FilterImage image)
+			{
+				const glm::ivec2 center = ToPixel(viewProjection, shadow, k_CheckWidth, k_CheckHeight);
+				float darkest = 1.0f;
+				for (int dy = -1; dy <= 1; ++dy)
+					for (int dx = -1; dx <= 1; ++dx)
+						darkest = (std::min)(darkest, PixelAt(images[image], k_CheckWidth, center + glm::ivec2(dx, dy)).g);
+				return darkest;
+			};
+			const float lit = PixelAt(images[pcf], k_CheckWidth, ToPixel(viewProjection, shadow + glm::vec3(0.0f, 0.0f, 0.7f), k_CheckWidth, k_CheckHeight)).g;
+			const float umbraPcf = umbra(pcf);
+			const float umbraPcss = umbra(pcss);
+			const EdgeProfile pcfEdge = ProfileEdge(images[pcf], viewProjection, shadow, 0.25f);
+			const EdgeProfile pcssEdge = ProfileEdge(images[pcss], viewProjection, shadow, 0.25f);
+			Check(umbraPcss < 0.75f * lit && std::abs(umbraPcss - umbraPcf) <= 0.08f && pcssEdge.Between >= pcfEdge.Between,
+				std::format("PCSS keeps the shadow of a floating 0.1 m cube under a {} light (Low quality, radius {}): umbra {:.3f}, PCF {:.3f}, lit {:.3f}; {} edge pixels between lit and shadowed, PCF {}",
+					name, radius, umbraPcss, umbraPcf, lit, pcssEdge.Between, pcfEdge.Between));
+		};
+		checkCube("spot", k_SpotCubeRadius, SpotCubePcf, SpotCubePcss, spotViewProjection, k_SpotCubeShadow);
+		checkCube("point", k_PointCubeRadius, PointCubePcf, PointCubePcss, pointViewProjection, k_PointCubeShadow);
 
 		const glm::ivec2 block = ToPixel(acneViewProjection, k_AcneBlockShadow, k_CheckWidth, k_CheckHeight);
 		const std::vector<uint8_t>& acneOff = m_AcnePair.OffPixels;
@@ -1712,6 +1850,7 @@ namespace Dingo
 		changed |= ImGui::SliderFloat("Max penumbra radius", &settings.MaxPenumbraRadius, 0.01f, 4.0f);
 		changed |= ImGui::Checkbox("Tint by penumbra", &settings.DebugPenumbra);
 		ImGui::SliderFloat("Sun angle (degrees)", &m_SunSourceAngle, 0.0f, 20.0f);
+		ImGui::SliderFloat("Light radius (m)", &m_LocalSourceRadius, 0.0f, 1.0f);
 		if (changed)
 			renderer.SetShadowSettings(settings);
 

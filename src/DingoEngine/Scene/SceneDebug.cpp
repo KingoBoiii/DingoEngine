@@ -682,6 +682,7 @@ namespace Dingo
 					Add(section, "Range", Text(light->Range));
 					Add(section, "Falloff", light->FalloffMode == LightFalloffMode::GroundPlane ? "GroundPlane" : "Spherical");
 					Add(section, "Core radius", Text(light->CoreRadius));
+					Add(section, "Source radius", Text(light->SourceRadius));
 					Add(section, "Cast shadows", Text(light->CastShadows));
 					Add(section, "Shadow strength", Text(light->ShadowStrength));
 					Add(section, "Caster groups", Hex(light->ShadowCasterGroups));
@@ -698,6 +699,7 @@ namespace Dingo
 					Add(section, "Direction (local)", Text(light->Direction));
 					if (out.Has3D)
 						Add(section, "Direction (world)", Text(out.WorldRotation * light->Direction));
+					Add(section, "Source radius", Text(light->SourceRadius));
 					Add(section, "Cast shadows", Text(light->CastShadows));
 					Add(section, "Shadow strength", Text(light->ShadowStrength));
 					Add(section, "Caster groups", Hex(light->ShadowCasterGroups));

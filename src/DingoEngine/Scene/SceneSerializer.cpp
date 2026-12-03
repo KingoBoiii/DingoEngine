@@ -1493,7 +1493,7 @@ namespace Dingo
 		template<> struct BuiltinSerializer<PointLightComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "PointLight";
-			static_assert(sizeof(PointLightComponent) == 44, "PointLightComponent changed: add the new field to its list below");
+			static_assert(sizeof(PointLightComponent) == 48, "PointLightComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
@@ -1507,13 +1507,14 @@ namespace Dingo
 				io("VolumetricIntensity", c.VolumetricIntensity);
 				io("FalloffMode", c.FalloffMode);
 				io("CoreRadius", c.CoreRadius);
+				io("SourceRadius", c.SourceRadius);
 			}
 		};
 
 		template<> struct BuiltinSerializer<SpotLightComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "SpotLight";
-			static_assert(sizeof(SpotLightComponent) == 56, "SpotLightComponent changed: add the new field to its list below");
+			static_assert(sizeof(SpotLightComponent) == 60, "SpotLightComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
@@ -1528,6 +1529,7 @@ namespace Dingo
 				io("ShadowStrength", c.ShadowStrength);
 				io("ShadowCasterGroups", c.ShadowCasterGroups);
 				io("VolumetricIntensity", c.VolumetricIntensity);
+				io("SourceRadius", c.SourceRadius);
 			}
 		};
 
