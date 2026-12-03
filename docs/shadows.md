@@ -295,7 +295,9 @@ shows the sun only, not point or spot lights.
 - **Second depth layer.** Under `PCSS` the dirty cascades are drawn twice more, into two targets that
   share the atlas's texels over the cascades' square. The first keeps the farthest surface facing the
   light (judged by vertex normals, so a mirrored transform's flipped winding doesn't matter), which is
-  where the light lands. The second keeps the farthest light-facing surface between the atlas's and
+  where the light lands; it also draws the lit, opaque meshes the camera sees that cast no shadow, so
+  a ground left out of the casters still counts, and their records join the cascades' keys (not the
+  local lights'). The second keeps the farthest light-facing surface between the atlas's and
   that one: the lowest caster. A cascade's key holds whether its layer was drawn, so a kept tile's
   layer is never stale.
 - **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
@@ -396,10 +398,14 @@ in a medium take one comparison tap of their shadow slot per sample, and
   hidden caster more than half as far from the receiver as the top one, so faint light can still reach
   past it (Dustlight's alcove keeps about 1200 pixels at 2 to 10 %). Point and spot lights see only the
   nearest caster in each texel. The layer judges facing by vertex normals, so a mesh with inverted
-  normals is left out of it. It finds where the light lands from the shadow casters alone, so a
-  receiver that casts no shadow (`ShadowCasting::Off`, such as Hearthvale's ground), or one with a
-  casting surface below it (an upper floor, a table top), gets no help from it; it is never brighter
-  than with the layer off. With `SecondDepthLayer` off, the sun sees only the nearest caster too.
+  normals is left out of it. It takes where the light lands to be the farthest surface facing the
+  light, among the casters and the lit, opaque meshes the camera sees that cast no shadow
+  (`ShadowCasting::Off`, such as Hearthvale's ground). A receiver with any such surface below it (an
+  upper floor, a table top, or a casting porch on a ground that doesn't cast) gets no help from it; it
+  is never brighter than with the layer off. Skinned meshes that cast no shadow, translucent and unlit
+  meshes don't count as receivers. Since only meshes in view count, the help can appear a frame late
+  at the screen's edge, and with `CascadeUpdateInterval` above 1 a cascade kept on its off-turn keeps
+  the receivers it was drawn with. With `SecondDepthLayer` off, the sun sees only the nearest caster too.
 - `PCSS` relies on `NormalBias` and `SlopeBias` near their defaults on surfaces that rise toward the
   light; lowered well below them, it shows acne on grazing receivers a little before `PCF` does.
 - With `CascadeUpdateInterval` above 1 a moving caster's shadow in a far cascade lags by up to N - 1
