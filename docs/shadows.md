@@ -184,6 +184,7 @@ runtime:
 | `MaxPenumbraRadius` | 0.5 | PCSS only. The widest penumbra radius, in world units, clamped to 0.01 to 4. Local lights are also capped at a sixteenth of their tile. |
 | `DebugCascades` | false | Tints the scene red, green, blue and yellow by cascade (also a checkbox in F4). |
 | `DebugPenumbra` | false | Under `PCSS`, tints the scene by the sun's penumbra radius (also a checkbox in F4). |
+| `SecondDepthLayer` | true | Under `PCSS` with a sun `SourceAngle` above 0, keeps a second depth layer for the cascades so a caster hidden under a higher one keeps its own penumbra; see [Shadow filters](#shadow-filters). Two D32 textures the size of the cascades' square, `2 * CascadeResolution` (32 MB at the defaults; `CascadeResolution` for one cascade), made the first time it is used. Also a checkbox in F4. |
 
 **Acne** (a lit surface striped with its own shadow) means too little bias: raise `NormalBias` first,
 then `SlopeBias`. **Peter-panning** (a shadow detached from the foot of its caster) means too much.
@@ -241,7 +242,23 @@ the kernel at a cube face's edge or the cone's rim reads rendered depth: no seam
 costs a little resolution per tile (37 texels on each side of a 512 px tile at the default
 `NormalBias`), and only while `PCSS` is on and the light has a radius.
 
-Changing the filter redraws no cascade. A point or spot light with a radius redraws its tiles once,
+**Second depth layer.** The atlas holds only the nearest caster in each texel. Under a roof, a
+low caster such as a rail hides under it, so a single layer would measure the rail's shadow from the
+roof: the roof's wide penumbra then reaches lit floor past the rail, and light leaks into the rail's
+umbra with a hard edge. With `SecondDepthLayer` (the default) the sun's cascades keep a second layer:
+per texel, the lowest caster above the receiver. Where the search finds one, its own narrower
+penumbra is filtered too and multiplied into the first. A hidden caster more than half as far from
+the receiver as the top one (a wall's top under its roof) adds no penumbra of its own and is left
+out. A pixel with no hidden caster reads exactly as with the layer off. In Dustlight (view 3 at
+10:00, `High`, 8 degree sun, against a ray-traced reference) pixels lit where the reference is
+dark fall from 3415 to 1197 above 2 % visibility and from 305 to 4 above 10 %. It costs two more
+depth passes over the cascades' casters whenever a cascade redraws (0.20 ms of `Shadows` in
+Dustlight with every cascade redrawn every frame, 0.09 ms of the frame; nothing in a still scene)
+and about 0.01 ms in the lit pass. `Statistics::ShadowLayerViewsDrawn` counts the cascades drawn
+into it.
+
+Changing the filter redraws no cascade, except that switching to `PCSS` with the second layer on
+redraws the cascades once. A point or spot light with a radius redraws its tiles once,
 since the guard band changes. Between two cascades `PCSS` and `Hard` pick one cascade
 per pixel by dither instead of mixing two. [Shadow probes](#is-this-point-in-shadow) and
 [volumetric fog](#volumetric-fog) keep PCF under every filter. `DebugPenumbra` (F4's "Tint by
@@ -275,6 +292,12 @@ shows the sun only, not point or spot lights.
   `PCSS` first searches a Vogel disk for blockers with plain depth reads, then filters a Vogel disk
   (rotated per pixel by static noise) as wide as the penumbra, with a receiver-plane depth bias so a wide
   kernel does not self-shadow; see [Shadow filters](#shadow-filters).
+- **Second depth layer.** Under `PCSS` the dirty cascades are drawn twice more, into two targets that
+  share the atlas's texels over the cascades' square. The first keeps the farthest surface facing the
+  light (judged by vertex normals, so a mirrored transform's flipped winding doesn't matter), which is
+  where the light lands. The second keeps the farthest light-facing surface between the atlas's and
+  that one: the lowest caster. A cascade's key holds whether its layer was drawn, so a kept tile's
+  layer is never stale.
 - **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
   caster only enters it when its bounds reach a cascade or a casting light's view (and the light's
   caster groups), and the bounds of every caster still set each cascade's depth range, culled or
@@ -305,7 +328,13 @@ shader can only be drawn through `Renderer3D`, which provides them.
 The `PCSS` and `Hard` filters read `gl_FragCoord` and use `texelFetch` on the atlas, so the include adds
 `GL_EXT_samplerless_texture_functions` to a fragment shader. A shader that is not a fragment shader, or that
 must keep the `PCF` answer, defines `DE_SHADOW_PCF_ONLY` before the include. `ShadowCounts.z` holds bit
-flags: 1 tints by cascade (`ShadowCascadeTint`), 2 by penumbra (`ShadowPenumbraTint`).
+flags: 1 tints by cascade (`ShadowCascadeTint`), 2 by penumbra (`ShadowPenumbraTint`), 4 means the scene drew the
+second depth layer.
+
+The second depth layer reaches only a shader that asks for it: define `DE_SHADOW_LAYER_BINDING` (a free
+texture binding) before the include and `PCSS` on the sun reads it, bound by name as `u_ShadowLayer`
+(`Material::k_ShadowLayerName`). The lit shader uses 14, the PBR shader 23. Without the define the shader
+reads the atlas alone, as before.
 
 ## Checking it
 
@@ -362,9 +391,15 @@ in a medium take one comparison tap of their shadow slot per sample, and
   camera, so a point off screen answers 1.
 - A light's caster groups don't spare its slot or its tiles, and an excluded mesh still widens the
   cascades' depth range.
-- `PCSS` sees only the nearest caster in each texel. Where a low caster sits hidden under a higher
-  one at the receiver (a sill under a roof, say), the penumbra is measured from the higher one and the
-  corner can show a faint speckle of light.
+- The [second depth layer](#shadow-filters) keeps two casters per texel, the top one and the lowest
+  one, and only for the sun's cascades. A caster between them adds no penumbra of its own, nor does a
+  hidden caster more than half as far from the receiver as the top one, so faint light can still reach
+  past it (Dustlight's alcove keeps about 1200 pixels at 2 to 10 %). Point and spot lights see only the
+  nearest caster in each texel. The layer judges facing by vertex normals, so a mesh with inverted
+  normals is left out of it. It finds where the light lands from the shadow casters alone, so a
+  receiver that casts no shadow (`ShadowCasting::Off`, such as Hearthvale's ground), or one with a
+  casting surface below it (an upper floor, a table top), gets no help from it; it is never brighter
+  than with the layer off. With `SecondDepthLayer` off, the sun sees only the nearest caster too.
 - `PCSS` relies on `NormalBias` and `SlopeBias` near their defaults on surfaces that rise toward the
   light; lowered well below them, it shows acne on grazing receivers a little before `PCF` does.
 - With `CascadeUpdateInterval` above 1 a moving caster's shadow in a far cascade lags by up to N - 1
