@@ -1,4 +1,4 @@
-**Status**: ready (decisions S1–S8 accepted 2026-12-01: all A); Phases 1-5 built (uncommitted in the worktree), awaiting owner review and commit
+**Status**: Done. Phases 1–5 merged in PR #379 (`92fddbd5`, 2026-12-02). S1–S8 all A.
 
 # Scene files and prefabs
 
