@@ -16,6 +16,7 @@
 #include "DingoEngine/Audio/AudioEngine.h"
 
 #include "DingoEngine/Scene/SceneData.h"
+#include "DingoEngine/Scene/TypeName.h"
 #include "DingoEngine/Scene/Systems/AudioSync.h"
 #include "DingoEngine/Scene/Systems/HierarchySystem.h"
 
@@ -1839,7 +1840,7 @@ namespace Dingo
 				if (it != scripts.ByType.end())
 					object["Script"] = scripts.Rows[it->second].Name;
 				else
-					ctx.WarnOnce(std::string("script type ") + type.name() + " has no SceneSerializer::RegisterScript registration and was skipped");
+					ctx.WarnOnce("script type " + Internal::ReadableTypeName(typeid(*script)) + " has no SceneSerializer::RegisterScript registration and was skipped");
 			}
 			ctx.Owner.clear();
 			return object;
