@@ -648,6 +648,7 @@ namespace Dingo
 					Add(section, "Bloom", Text(post->Settings.Bloom.Enabled));
 					Add(section, "Ambient occlusion", Text(post->Settings.AmbientOcclusion.Enabled));
 					Add(section, "Anti-aliasing", post->Settings.AntiAliasing.Mode == AntiAliasingMode::FXAA ? "FXAA" : "Off");
+					Add(section, "Dither", Text(post->Settings.Dither.Enabled));
 				}
 
 				if (const DirectionalLightComponent* light = registry.try_get<DirectionalLightComponent>(handle))

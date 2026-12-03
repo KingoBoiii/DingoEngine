@@ -685,6 +685,12 @@ namespace Dingo
 		return Renderer::s_Data ? Renderer::s_Data->SwapChain : nullptr;
 	}
 
+	TextureFormat Internal::RendererBackend::GetSwapChainColorFormat()
+	{
+		const SwapChain* swapChain = GetSwapChain();
+		return swapChain ? swapChain->GetColorFormat() : TextureFormat::Unknown;
+	}
+
 	Framebuffer* Renderer::GetSwapChainFramebuffer()
 	{
 		DE_CORE_ASSERT(s_Data, "Renderer used after Renderer::Destroy()");

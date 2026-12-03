@@ -4,7 +4,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 
 namespace Dingo
@@ -49,6 +51,11 @@ void main()
 		constexpr uint32_t k_SceneWidth = 320;
 		constexpr uint32_t k_SceneHeight = 240;
 		constexpr uint32_t k_SplitSize = 32;
+		constexpr uint32_t k_RampWidth = 256;
+		constexpr uint32_t k_RampHeight = 16;
+		constexpr uint32_t k_RampBlock = 4;
+		constexpr float k_RampLevels = 10.0f; // the ramp's right edge, in 1/255
+		constexpr uint32_t k_EdgeSize = 32;
 
 		Framebuffer* MakeTarget(const char* name, uint32_t width, uint32_t height, bool depth)
 		{
@@ -126,6 +133,12 @@ void main()
 			m_Settings.Tone.Exposure = std::strtof(std::string(*exposure).c_str(), nullptr);
 		if (args.Get("post-off"))
 			m_Settings.Enabled = false;
+		if (auto dither = args.Get("dither"))
+		{
+			m_Settings.Dither.Enabled = true;
+			if (!dither->empty())
+				m_Settings.Dither.Strength = std::strtof(std::string(*dither).c_str(), nullptr);
+		}
 		if (auto mode = args.Get("post"); (mode && *mode == "bloom") || args.Get("bloom"))
 			m_Settings.Bloom.Enabled = true;
 		if (auto mode = args.Get("post"); mode && *mode == "ao")
@@ -147,6 +160,7 @@ void main()
 		m_GradientMaterial = Material::Create(MaterialParams()
 			.SetDebugName("PostTestGradient")
 			.SetShader(m_GradientShader)
+			.SetUniformWritesPerFrame(16)
 			.SetCullMode(CullMode::None)
 			.SetDepthTest(false)
 			.SetDepthWrite(false)
@@ -187,6 +201,28 @@ void main()
 		m_RoomHazedOccluded = MakeTarget("PostTest room hazed occluded", k_SceneWidth, k_SceneHeight, true);
 		m_SplitTarget = MakeTarget("PostTest split", 2 * k_SplitSize, k_SplitSize, false);
 		m_DepthTarget = MakeTarget("PostTest caller depth", k_SplitSize, k_SplitSize, true);
+
+		m_RampPlain = MakeTarget("PostTest dither ramp plain", k_RampWidth, k_RampHeight, false);
+		m_RampDithered = MakeTarget("PostTest dither ramp dithered", k_RampWidth, k_RampHeight, false);
+		m_RampAgain = MakeTarget("PostTest dither ramp again", k_RampWidth, k_RampHeight, false);
+		m_RampZero = MakeTarget("PostTest dither ramp strength 0", k_RampWidth, k_RampHeight, false);
+		m_RampOff = MakeTarget("PostTest dither ramp off", k_RampWidth, k_RampHeight, false);
+		m_EdgeBlack = MakeTarget("PostTest dither black", k_EdgeSize, k_EdgeSize, false);
+		m_EdgeWhite = MakeTarget("PostTest dither white", k_EdgeSize, k_EdgeSize, false);
+		m_EdgeHalf = MakeTarget("PostTest dither half step", k_EdgeSize, k_EdgeSize, false);
+		m_EdgeFloat = Framebuffer::Create(FramebufferParams()
+			.SetDebugName("PostTest dither float")
+			.SetWidth(static_cast<int32_t>(k_EdgeSize))
+			.SetHeight(static_cast<int32_t>(k_EdgeSize))
+			.SetEnableDepth(false)
+			.AddAttachment({ TextureFormat::RGBA16F }));
+		m_EdgeMaterial = Material::Create(MaterialParams()
+			.SetDebugName("PostTestEdge")
+			.SetShader(m_SpotShader)
+			.SetCullMode(CullMode::None)
+			.SetDepthTest(false)
+			.SetDepthWrite(false)
+			.SetBlendMode(BlendMode::Opaque));
 	}
 
 	PerspectiveCamera PostTest::RoomCamera(float aspect) const
@@ -323,6 +359,189 @@ void main()
 		post.End();
 
 		Renderer::SetRenderTarget(previous);
+	}
+
+	void PostTest::DrawDitherCases()
+	{
+		PostProcessStack& post = Renderer::GetPostProcessStack();
+		PostProcessSettings base = WithOperator(PostProcessSettings(), ToneMapOperator::None);
+		base.Tone.Exposure = 0.0f;
+		PostProcessSettings dithered = base;
+		dithered.Dither.Enabled = true;
+		dithered.Dither.Strength = 1.0f;
+		PostProcessSettings zero = dithered;
+		zero.Dither.Strength = 0.0f;
+		PostProcessSettings off = base;
+		off.Dither.Enabled = false;
+		off.Dither.Strength = 2.0f;
+		PostProcessSettings strong = dithered;
+		strong.Dither.Strength = 2.0f;
+
+		auto ramp = [&](Framebuffer* target, const PostProcessSettings& settings)
+		{
+			const uint32_t before = post.GetStatistics().DitheredScenes;
+			DrawGradient(target, glm::vec3(1.0f), k_RampLevels / 255.0f, settings);
+			return post.GetStatistics().DitheredScenes - before;
+		};
+		auto patch = [&](Framebuffer* target, float value, const PostProcessSettings& settings)
+		{
+			const uint32_t before = post.GetStatistics().DitheredScenes;
+			m_EdgeMaterial->SetUniform(glm::vec4(1.0f, value, 0.0f, 0.0f));
+			DrawSpot(target, settings, m_EdgeMaterial);
+			return post.GetStatistics().DitheredScenes - before;
+		};
+
+		const uint32_t withOff = ramp(m_RampPlain, base);
+		const uint32_t withOn = ramp(m_RampDithered, dithered);
+		ramp(m_RampAgain, dithered);
+		ramp(m_RampZero, zero);
+		const uint32_t withOffStrong = ramp(m_RampOff, off);
+		patch(m_EdgeBlack, 0.0f, strong);
+		patch(m_EdgeWhite, 1.0f, strong);
+		patch(m_EdgeHalf, 0.5f / 255.0f, dithered);
+		const uint32_t intoFloat = patch(m_EdgeFloat, 0.5f / 255.0f, dithered);
+
+		Check(withOn == 1 && withOff == 0 && withOffStrong == 0 && intoFloat == 0,
+			std::format("Statistics::DitheredScenes counts the dithered scene ({} with it on), not one with it off ({}, {} at strength 2) nor one rendered into an RGBA16F target ({})", withOn, withOff, withOffStrong, intoFloat));
+	}
+
+	void PostTest::CheckDither()
+	{
+		const std::weak_ptr<int> alive = m_Alive;
+		auto readBack = [alive](Framebuffer* target, std::function<void(const TexturePixels&)> check)
+		{
+			target->GetAttachment(0)->ReadPixels([alive, check = std::move(check)](const TexturePixels& pixels)
+			{
+				if (!alive.expired())
+					check(pixels);
+			});
+		};
+
+		readBack(m_RampPlain, [this](const TexturePixels& pixels) { m_RampPlainPixels = pixels.Data; });
+		readBack(m_RampOff, [this](const TexturePixels& pixels)
+		{
+			Check(!pixels.Data.empty() && pixels.Data == m_RampPlainPixels, "Dither.Enabled false adds nothing at any strength: the ramp is byte-identical to the one without it");
+		});
+		readBack(m_RampDithered, [this](const TexturePixels& pixels)
+		{
+			m_RampDitherPixels = pixels.Data;
+			const size_t expected = static_cast<size_t>(k_RampWidth) * k_RampHeight * 4;
+			if (pixels.Data.size() != expected || m_RampPlainPixels.size() != expected)
+			{
+				Check(false, "the dither ramps read back");
+				return;
+			}
+			auto value = [](const std::vector<uint8_t>& data, uint32_t x, uint32_t y, int channel)
+			{
+				return static_cast<float>(data[(static_cast<size_t>(y) * k_RampWidth + x) * 4 + channel]);
+			};
+
+			size_t plainLevels = 0;
+			size_t ditheredLevels = 0;
+			for (uint32_t y = 0; y < k_RampHeight; ++y)
+			{
+				std::bitset<256> plain, dithered;
+				for (uint32_t x = 0; x < k_RampWidth; ++x)
+				{
+					plain.set(static_cast<size_t>(value(m_RampPlainPixels, x, y, 0)));
+					dithered.set(static_cast<size_t>(value(pixels.Data, x, y, 0)));
+				}
+				plainLevels = (std::max)(plainLevels, plain.count());
+				ditheredLevels = (std::max)(ditheredLevels, dithered.count());
+			}
+			Check(plainLevels >= 9 && plainLevels <= 11,
+				std::format("the dark 0..{}/255 ramp without dither steps through {} levels a row, at most 11 (the dithered one uses {})", static_cast<int>(k_RampLevels), plainLevels, ditheredLevels));
+
+			int blocks = 0, banded = 0, failing = 0;
+			float worstTracked = 0.0f, worstPlain = 0.0f;
+			for (uint32_t block = 0; block < k_RampWidth / k_RampBlock; ++block)
+			{
+				float exact = 0.0f;
+				for (uint32_t x = block * k_RampBlock; x < (block + 1) * k_RampBlock; ++x)
+					exact += (static_cast<float>(x) + 0.5f) / static_cast<float>(k_RampWidth) * k_RampLevels;
+				exact /= static_cast<float>(k_RampBlock);
+
+				for (int channel = 0; channel < 3; ++channel)
+				{
+					float plainSum = 0.0f, ditherSum = 0.0f;
+					for (uint32_t y = 0; y < k_RampHeight; ++y)
+					{
+						for (uint32_t x = block * k_RampBlock; x < (block + 1) * k_RampBlock; ++x)
+						{
+							plainSum += value(m_RampPlainPixels, x, y, channel);
+							ditherSum += value(pixels.Data, x, y, channel);
+						}
+					}
+					const float samples = static_cast<float>(k_RampBlock * k_RampHeight);
+					const float plainError = std::abs(plainSum / samples - exact);
+					const float ditherError = std::abs(ditherSum / samples - exact);
+					++blocks;
+					worstPlain = (std::max)(worstPlain, plainError);
+					if (plainError > 0.4f)
+					{
+						++banded;
+						worstTracked = (std::max)(worstTracked, ditherError);
+						failing += ditherError > 0.25f ? 1 : 0;
+					}
+				}
+			}
+			Check(banded >= 12 && failing == 0,
+				std::format("dither removes the banding: where the undithered block mean is off the exact ramp by more than 0.4/255 ({} of {} channel blocks, worst {:.2f}) the dithered mean is within 0.25/255 ({} are not, worst {:.2f})",
+					banded, blocks, worstPlain, failing, worstTracked));
+
+			int worst = 0, differing = 0, alphaChanged = 0;
+			for (size_t i = 0; i + 3 < expected; i += 4)
+			{
+				for (int channel = 0; channel < 3; ++channel)
+				{
+					const int difference = std::abs(static_cast<int>(pixels.Data[i + channel]) - static_cast<int>(m_RampPlainPixels[i + channel]));
+					worst = (std::max)(worst, difference);
+					differing += difference > 0 ? 1 : 0;
+				}
+				alphaChanged += pixels.Data[i + 3] != m_RampPlainPixels[i + 3] ? 1 : 0;
+			}
+			Check(differing > 0 && worst <= 2 && alphaChanged == 0,
+				std::format("dither changes the ramp by at most 2/255 a channel and leaves alpha alone ({} channels changed, worst {}/255, {} alpha changed)", differing, worst, alphaChanged));
+		});
+		readBack(m_RampAgain, [this](const TexturePixels& pixels)
+		{
+			Check(!pixels.Data.empty() && pixels.Data == m_RampDitherPixels, "two renders with the same dither settings are byte-identical (a static pattern)");
+		});
+		readBack(m_RampZero, [this](const TexturePixels& pixels)
+		{
+			Check(!pixels.Data.empty() && pixels.Data == m_RampPlainPixels, "dither at strength 0 gives the undithered bytes exactly");
+		});
+
+		readBack(m_EdgeBlack, [this](const TexturePixels& pixels)
+		{
+			uint32_t off = 0;
+			for (size_t i = 0; i + 3 < pixels.Data.size(); i += 4)
+				off += (pixels.Data[i] != 0 || pixels.Data[i + 1] != 0 || pixels.Data[i + 2] != 0 || pixels.Data[i + 3] != 255) ? 1 : 0;
+			Check(pixels.Data.size() == static_cast<size_t>(k_EdgeSize) * k_EdgeSize * 4 && off == 0,
+				std::format("dither at strength 2 leaves flat black exactly 0 ({} of {} pixels moved)", off, k_EdgeSize * k_EdgeSize));
+		});
+		readBack(m_EdgeWhite, [this](const TexturePixels& pixels)
+		{
+			uint32_t off = 0;
+			for (size_t i = 0; i + 3 < pixels.Data.size(); i += 4)
+				off += (pixels.Data[i] != 255 || pixels.Data[i + 1] != 255 || pixels.Data[i + 2] != 255 || pixels.Data[i + 3] != 255) ? 1 : 0;
+			Check(pixels.Data.size() == static_cast<size_t>(k_EdgeSize) * k_EdgeSize * 4 && off == 0,
+				std::format("dither at strength 2 leaves flat white exactly 255 ({} of {} pixels moved)", off, k_EdgeSize * k_EdgeSize));
+		});
+		readBack(m_EdgeHalf, [this](const TexturePixels& pixels)
+		{
+			uint32_t zeros = 0, ones = 0;
+			for (size_t i = 0; i + 3 < pixels.Data.size(); i += 4)
+			{
+				for (int channel = 0; channel < 3; ++channel)
+				{
+					zeros += pixels.Data[i + channel] == 0 ? 1 : 0;
+					ones += pixels.Data[i + channel] == 1 ? 1 : 0;
+				}
+			}
+			Check(zeros > 100 && ones > 100,
+				std::format("a flat patch at half a step moves: dither rounds it to 0 in {} channels and to 1 in {}", zeros, ones));
+		});
 	}
 
 	void PostTest::RunChecks()
@@ -668,6 +887,8 @@ void main()
 			haze.Temporal = false;
 			DrawRoomInto(m_RoomHazed, roomPlain, nullptr, &haze);
 			DrawRoomInto(m_RoomHazedOccluded, roomOccluded, nullptr, &haze);
+
+			DrawDitherCases();
 		}
 
 		if (m_ShowRoom)
@@ -683,7 +904,10 @@ void main()
 		DrawGradient(m_HueStrip, { 1.0f, 0.5f, 0.25f }, k_GradientMax, WithOperator(stripSettings, ToneMapOperator::Soft));
 
 		if (runChecks)
+		{
 			RunChecks();
+			CheckDither();
+		}
 
 		Renderer2D& renderer2D = Application::Get().GetRenderer2D();
 		renderer2D.BeginScene(glm::ortho(-m_AspectRatio, m_AspectRatio, -1.0f, 1.0f, -1.0f, 1.0f));
@@ -692,6 +916,8 @@ void main()
 			Texture* strip = (i < k_OperatorCount ? m_Strips[i] : m_HueStrip)->GetAttachment(0);
 			renderer2D.DrawQuad({ 0.0f, -0.62f - 0.075f * static_cast<float>(i) }, { 1.6f * m_AspectRatio, 0.06f }, strip);
 		}
+		for (int i = 0; i < 2; ++i)
+			renderer2D.DrawQuad({ 0.0f, 0.93f - 0.075f * static_cast<float>(i) }, { 1.0f, 0.06f }, (i == 0 ? m_RampPlain : m_RampDithered)->GetAttachment(0));
 		renderer2D.EndScene();
 	}
 
@@ -716,6 +942,18 @@ void main()
 		DestroyAndDelete(m_SplitTarget);
 		DestroyAndDelete(m_DepthTarget);
 		m_RoomPlainPixels.clear();
+		DestroyAndDelete(m_RampPlain);
+		DestroyAndDelete(m_RampDithered);
+		DestroyAndDelete(m_RampAgain);
+		DestroyAndDelete(m_RampZero);
+		DestroyAndDelete(m_RampOff);
+		DestroyAndDelete(m_EdgeBlack);
+		DestroyAndDelete(m_EdgeWhite);
+		DestroyAndDelete(m_EdgeHalf);
+		DestroyAndDelete(m_EdgeFloat);
+		DestroyAndDelete(m_EdgeMaterial);
+		m_RampPlainPixels.clear();
+		m_RampDitherPixels.clear();
 		DestroyAndDelete(m_GradientMaterial);
 		DestroyAndDelete(m_GradientShader);
 		DestroyAndDelete(m_FlatBloom);
@@ -754,6 +992,8 @@ void main()
 		ImGui::SliderFloat("Bloom threshold", &m_Settings.Bloom.Threshold, 0.0f, 4.0f);
 		ImGui::SliderFloat("Bloom knee", &m_Settings.Bloom.Knee, 0.0f, 1.0f);
 		ImGui::SliderFloat("Bloom radius", &m_Settings.Bloom.Radius, 0.0f, 4.0f);
+		ImGui::Checkbox("Dither", &m_Settings.Dither.Enabled);
+		ImGui::SliderFloat("Dither strength", &m_Settings.Dither.Strength, 0.0f, 2.0f);
 		ImGui::Checkbox("Room (for ambient occlusion)", &m_ShowRoom);
 		ImGui::Checkbox("Ambient occlusion", &m_Settings.AmbientOcclusion.Enabled);
 		ImGui::SliderFloat("AO radius", &m_Settings.AmbientOcclusion.Radius, 0.05f, 2.0f);
@@ -762,9 +1002,10 @@ void main()
 		ImGui::SliderFloat("AO bias", &m_Settings.AmbientOcclusion.Bias, 0.0f, 0.2f);
 		ImGui::Checkbox("AO at half resolution", &m_Settings.AmbientOcclusion.HalfResolution);
 		ImGui::TextWrapped("Strips, top to bottom: None, Soft, ACES and Neutral on a white 0..8 gradient, then Soft on (1, 0.5, 0.25).");
+		ImGui::TextWrapped("Top of the viewport: a 0..10/255 ramp, undithered over dithered (from the checks, the panel doesn't change them).");
 
 		const PostProcessStack::Statistics& stats = Renderer::GetPostProcessStack().GetStatistics();
-		ImGui::Text("Chain: %u scenes last frame, %u targets, %.1f MB", stats.Scenes, stats.SceneTargets, static_cast<double>(stats.TargetBytes) / (1024.0 * 1024.0));
+		ImGui::Text("Chain: %u scenes last frame, %u dithered, %u targets, %.1f MB", stats.Scenes, stats.DitheredScenes, stats.SceneTargets, static_cast<double>(stats.TargetBytes) / (1024.0 * 1024.0));
 
 		GraphicsTest::ImGuiRender();
 

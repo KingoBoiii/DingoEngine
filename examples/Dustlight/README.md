@@ -48,6 +48,7 @@ turbidity and sun disc, the dust motes, and the GPU timers `Shadows`, `Renderer3
 | `--time=<hours>` | Starts at that time of day (0 to 24; the sun is up from 7 to 18) |
 | `--view=1\|2\|3` | Starts at that camera preset |
 | `--no-raymarch` | Starts with the raymarch volume off |
+| `--dither=<strength>` | Starts with output dither on at that strength (0 to 2; `--dither` alone is 1) |
 | `--freeze` | Fixed step, holds the picture after a short settle and hides the panel, for captures |
 | `--shadow-filter=pcf\|pcss\|hard` | Starts with that shadow filter (default `pcf`) |
 | `--soft-quality=low\|medium\|high` | PCSS taps (default `medium`) |

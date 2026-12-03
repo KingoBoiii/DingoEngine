@@ -16,6 +16,7 @@ namespace Dingo
 		ShadowFilter Filter = ShadowFilter::PCF;
 		ShadowSoftQuality SoftQuality = ShadowSoftQuality::Medium;
 		float SunAngle = 1.5f;
+		float DitherStrength = 0.0f;
 	};
 
 	LaunchOptions ParseLaunchOptions(const ApplicationCommandLineArgs& args);

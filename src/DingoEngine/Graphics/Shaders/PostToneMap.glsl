@@ -8,13 +8,15 @@
 #type fragment
 #version 450
 #include <DingoEngine/ToneMapping.glsl>
+#include <DingoEngine/Dither.glsl>
 
 layout(location = 0) in vec2 v_TexCoord;
 
 layout(std140, binding = 0) uniform ToneMapData
 {
-	vec4 Tone;  // x = operator, y = exposure as a multiplier, z = knee, w = white point
-	vec4 Bloom; // x = intensity, 0 while bloom is off (u_Bloom is then black)
+	vec4 Tone;   // x = operator, y = exposure as a multiplier, z = knee, w = white point
+	vec4 Bloom;  // x = intensity, 0 while bloom is off (u_Bloom is then black)
+	vec4 Output; // x = dither amplitude, 0 for none
 };
 
 layout(binding = 1) uniform texture2D u_Scene;
@@ -28,5 +30,7 @@ void main()
 {
 	vec4 scene = texture(sampler2D(u_Scene, u_SceneSampler), v_TexCoord);
 	vec3 light = scene.rgb + texture(sampler2D(u_Bloom, u_BloomSampler), v_TexCoord).rgb * Bloom.x;
-	o_Color = vec4(ToneMap(light * Tone.y, int(Tone.x), Tone.z, Tone.w), scene.a);
+	vec3 color = ToneMap(light * Tone.y, int(Tone.x), Tone.z, Tone.w);
+	// After every colour operation: noise added any earlier would be reshaped by the curve, not by the rounding it hides.
+	o_Color = vec4(Dither(color, gl_FragCoord.xy, Output.x), scene.a);
 }

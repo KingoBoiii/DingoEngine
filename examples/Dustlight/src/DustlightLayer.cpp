@@ -22,6 +22,8 @@ namespace
 		settings.Bloom.Enabled = true;
 		settings.Bloom.Intensity = 0.3f;
 		settings.Bloom.Threshold = 1.0f;
+		settings.Dither.Enabled = GetLaunchOptions().DitherStrength > 0.0f;
+		settings.Dither.Strength = settings.Dither.Enabled ? GetLaunchOptions().DitherStrength : 1.0f;
 		return settings;
 	}
 }

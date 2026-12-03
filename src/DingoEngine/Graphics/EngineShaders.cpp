@@ -6,6 +6,7 @@ namespace
 #include "Renderer3D_Lit.glsl.inl"
 #include "Fullscreen.glsl.inl"
 #include "ToneMapping.glsl.inl"
+#include "Dither.glsl.inl"
 #include "PostToneMap.glsl.inl"
 #include "PostFxaa.glsl.inl"
 #include "PostResolve.glsl.inl"
@@ -60,6 +61,7 @@ namespace
 		{ "Renderer3D_Lit.glsl", View(k_Renderer3D_Lit_glsl) },
 		{ "Fullscreen.glsl", View(k_Fullscreen_glsl) },
 		{ "ToneMapping.glsl", View(k_ToneMapping_glsl) },
+		{ "Dither.glsl", View(k_Dither_glsl) },
 		{ "PostToneMap.glsl", View(k_PostToneMap_glsl) },
 		{ "PostFxaa.glsl", View(k_PostFxaa_glsl) },
 		{ "PostResolve.glsl", View(k_PostResolve_glsl) },

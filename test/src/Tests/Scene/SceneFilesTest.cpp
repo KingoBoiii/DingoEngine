@@ -318,6 +318,8 @@ namespace
 		post.Settings.AntiAliasing.Mode = AntiAliasingMode::MSAA;
 		post.Settings.AntiAliasing.Fxaa = FxaaQuality::High;
 		post.Settings.AntiAliasing.MsaaSamples = 8u;
+		post.Settings.Dither.Enabled = true;
+		post.Settings.Dither.Strength = 1.5f;
 		s.Environment.AddComponent<PostProcessComponent>(post);
 
 		FogComponent fog;
@@ -537,6 +539,11 @@ namespace
 		return a.Mode == b.Mode && a.Fxaa == b.Fxaa && a.MsaaSamples == b.MsaaSamples;
 	}
 
+	bool SameDither(const DitherSettings& a, const DitherSettings& b)
+	{
+		return a.Enabled == b.Enabled && a.Strength == b.Strength;
+	}
+
 	bool SameMotor(const MotorParams3D& a, const MotorParams3D& b)
 	{
 		return a.Stiffness == b.Stiffness && a.Damping == b.Damping && a.MaxTorque == b.MaxTorque;
@@ -724,7 +731,8 @@ namespace Dingo
 			&& x.PerspNear == y.PerspNear && x.PerspFar == y.PerspFar && x.Primary == y.Primary; }), "fields: Camera");
 		Check(ComponentsMatch<PostProcessComponent>(a.Environment, twinOf(a.Environment), [](const PostProcessComponent& x, const PostProcessComponent& y)
 		{ return x.Settings.Enabled == y.Settings.Enabled && SameTone(x.Settings.Tone, y.Settings.Tone) && SameBloom(x.Settings.Bloom, y.Settings.Bloom)
-			&& SameOcclusion(x.Settings.AmbientOcclusion, y.Settings.AmbientOcclusion) && SameAntiAliasing(x.Settings.AntiAliasing, y.Settings.AntiAliasing); }),
+			&& SameOcclusion(x.Settings.AmbientOcclusion, y.Settings.AmbientOcclusion) && SameAntiAliasing(x.Settings.AntiAliasing, y.Settings.AntiAliasing)
+			&& SameDither(x.Settings.Dither, y.Settings.Dither); }),
 			"fields: PostProcess");
 		Check(ComponentsMatch<RigidBody2DComponent>(a.Crate2D, twinOf(a.Crate2D), [](const RigidBody2DComponent& x, const RigidBody2DComponent& y)
 		{ return x.Type == y.Type && x.FixedRotation == y.FixedRotation && x.Interpolate == y.Interpolate; }), "fields: RigidBody2D");

@@ -5,6 +5,7 @@
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/FullscreenPass.h"
 #include "DingoEngine/Graphics/FramebufferFormat.h"
+#include "DingoEngine/Graphics/DitherStep.h"
 #include "DingoEngine/Graphics/FxaaPreset.h"
 #include "DingoEngine/Graphics/Light.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
@@ -25,6 +26,7 @@ namespace Dingo
 		{
 			glm::vec4 Tone{ 0.0f };  // x = operator, y = exposure multiplier, z = knee, w = white point
 			glm::vec4 Bloom{ 0.0f }; // x = intensity
+			glm::vec4 Output{ 0.0f }; // x = dither amplitude, 0 for none
 		};
 
 		// std140, mirrored by ResolveData in PostResolve.glsl.
@@ -894,6 +896,7 @@ namespace Dingo
 			data.Stats.BloomScenes = 0;
 			data.Stats.AmbientOcclusionScenes = 0;
 			data.Stats.AntiAliasedScenes = 0;
+			data.Stats.DitheredScenes = 0;
 		}
 		++data.Stats.Scenes;
 		data.Stats.AntiAliasing = settings.AntiAliasing.Mode == AntiAliasingMode::MSAA && samples == 1 ? AntiAliasingMode::None : settings.AntiAliasing.Mode;
@@ -1060,6 +1063,22 @@ namespace Dingo
 				std::max(FiniteOr(tone.WhitePoint, 4.0f), knee + 1e-3f));
 
 			toneData.Bloom = glm::vec4(blooms ? FiniteOr(bloom.Intensity, 0.0f) : 0.0f, 0.0f, 0.0f, 0.0f);
+
+			TextureFormat destination = TextureFormat::RGBA8_UNORM;
+			if (!antiAlias)
+			{
+				if (data.Caller && !Internal::RendererBackend::IsSwapChainFramebuffer(data.Caller))
+				{
+					const std::vector<FramebufferAttachment>& attachments = data.Caller->GetParams().Attachments;
+					destination = attachments.empty() ? TextureFormat::Unknown : attachments[0].Format;
+				}
+				else
+					destination = Internal::RendererBackend::GetSwapChainColorFormat();
+			}
+			const float dither = Internal::GetDitherAmplitude(data.Settings.Dither, Internal::GetDitherStep(destination));
+			toneData.Output = glm::vec4(dither, 0.0f, 0.0f, 0.0f);
+			if (dither > 0.0f)
+				++data.Stats.DitheredScenes;
 
 			SetUniformIfChanged(target.ToneMap, toneData);
 			if (antiAlias)

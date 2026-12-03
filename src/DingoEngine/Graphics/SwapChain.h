@@ -80,6 +80,8 @@ namespace Dingo::Internal
 		Framebuffer* GetFramebuffer(uint32_t index) const;
 		virtual Framebuffer* GetCurrentFramebuffer() const = 0;
 		virtual uint32_t GetCurrentBackBufferIndex() const = 0;
+		// The images' real colour format; Unknown for one TextureFormat can't name (an sRGB surface).
+		virtual TextureFormat GetColorFormat() const { return TextureFormat::RGBA8_UNORM; }
 
 		// Whether this swap chain currently owns `framebuffer`. Pointer identity only —
 		// safe to ask with a pointer that may already have been freed by a resize.
