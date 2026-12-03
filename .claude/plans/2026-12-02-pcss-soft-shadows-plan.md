@@ -1,4 +1,4 @@
-**Status**: in progress — Phase 1 built 2026-12-03 (As built below); next Phase 2
+**Status**: in progress — Phases 1 and 2 built 2026-12-03 (As built below); next Phase 3
 
 # PCSS soft shadows: contact-hardening penumbrae for the sun, point and spot lights
 
@@ -95,3 +95,23 @@ All seven accepted as recommended on 2026-12-02; the *Alternatives* stay for the
   - L5: the filter-probe phase can't fail on stale answers, because the probes are PCF-only under every filter. It only guards against someone removing `DE_SHADOW_PCF_ONLY`.
   - H1's test is a floating 0.1 m cube, not a thin pole as the plan suggested. A pole's long shadow still hit the old ring of taps. The cube check fails against the old search (umbra 0.459, PCF 0.247) and passes against the fix (0.216).
   - L6: FXC might flatten the filter branch, which would cost time, not correctness. That moves to Phase 3's DXBC check.
+
+### Phase 2 (2026-12-03, branch `feat/pcss-soft-shadows`)
+
+- **Fields.** `PointLight::SourceRadius` and `SpotLight::SourceRadius` (world units, default 0.1, clamped to 0..Range in `SubmitLocalLight`; a non-finite value is 0) are appended last, as are the component fields, which `ToLight` carries and the serialiser saves (`SourceRadius`; component size asserts 48 and 60). `SceneDebug` shows them. `LocalShadow.Record.w` = radius, `Position.w` = range (the far plane), `ShadowTile.Params.w` = a local tile's near plane. `ShadowData` stays 10704 B.
+- **Soft local path.** `SampleShadowTileSoftLocal`: depths compare in the tile's depth but are linearised to planar distance, `d = n f / (f - z (f - n))`; a texel at the receiver is `Params.y * clip.w`. Penumbra `R (d - b) / b`, capped at `MaxPenumbraRadius` and at `size / 16` texels. The search is bounded by `R (d - n) / n`, which with the small near plane (`max(0.05, range * 0.002)`) almost never binds, so it is in practice the cap.
+- **D9 in perspective.** A projection keeps planes planar, so the receiver's depth is exactly linear across the tile. Its gradient comes from two surface tangents pushed through the projection's derivative at the point (`(c.xyz - ndc * c.w) / w`) and a 2 x 2 solve. Same limits as the sun: slope 4, one texel of slack, a steep receiver's search held to 4 texels.
+- **Shared helpers.** The sun's inline loops became `DE_ShadowBlockers` and `DE_ShadowFilterDisk`, shared with the local path.
+- **Blocker search changed for both paths (review M1).** Taps 1 to 3 are now a fixed ring 2 texels out (at 30°, 150°, 270°), and the Vogel disk covers the rest. Without it, a receiver just outside a small caster's hard edge missed the caster and returned 1.0, leaving a hard step. The spot's 0.1 m cube check had 0 in-between pixels against PCF's 2 before the ring and 2 after. Phase 1's sun checks still pass.
+- **D4 changed: guard band on every soft local tile.** Under PCSS a point or spot light with a radius draws its tiles with `guard = size / 16 + 2 + ceil(NormalBias * 1.75)` texels instead of 2. The extra term covers the normal offset, which can push a sample about one texel past a face's edge (review L3). Spot lights get it too, because a tile's edge touches the cone only at its midpoints and the rim is still lit there (review L4). The guard changes the tile's view-projection, which `ResolveShadowCache` hashes, so a filter switch redraws such a light's tiles once and needs no epoch bump. PCF tiles keep 2.
+- **Tests (Shadow Test now 80 checks).**
+  - In-run A/B: spot and point under PCSS with radius 0 match PCF to the byte.
+  - Spot over the box: the penumbra is 4 px at the box's base and 9 px at the far end, PCF 1.
+  - Small floating cube under the spot (R 0.3) and the point (R 0.06, so the penumbra stays under the shadow's half-width; a 0.3 m light over a 0.1 m cube has no real umbra).
+  - Cube-face seam, with a thin sheet whose shadow runs along the -y/+x boundary. The reach check fails with the guard forced to 2 (0.030 against a 0.078 threshold) and passes with the fix (0.149). The continuity check across the boundary passes either way, because the edge's own gradient is steeper than the step: it adds no coverage on its own.
+  - `ToLight` carries `SourceRadius`, and `SceneFilesTest` round-trips it.
+  - Test app: `--shadow-radius=<m>` and a "Light radius (m)" slider.
+- **Verified** on Vulkan, D3D11 and D3D12 (RX 7900 XTX, Debug): Shadow Test 80/80, Scene Files 66/66, and the lighting, PBR, froxel, raymarch and procedural cases clean.
+- **Review (engine-reviewer, Opus).** No High. Fixed: M1 (inner ring), L1 (filter-change wording), L2 (docs number), L3 and L4 (guard), L5 (continuity check added, though it doesn't bite) and L6 (the determinant's sign). `DebugPenumbra` still tints only the sun.
+- **For Phase 3:** a second soft path is now inlined in the per-light loop of the lit and PBR shaders. Check FXC's size, compile time and branch flattening along with the sun's (Phase 1 L6).
+

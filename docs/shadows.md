@@ -181,9 +181,9 @@ runtime:
 | `CascadeUpdateInterval` | 1 | 1 to 4. 1 redraws every cascade whose key changed, as before; N redraws the first cascade every scene and each other one every Nth, in turn, see [Cascade update interval](#cascade-update-interval). |
 | `Filter` | `PCF` | `PCF`, `PCSS` or `Hard`; see [Shadow filters](#shadow-filters). |
 | `SoftQuality` | `Medium` | `Low`, `Medium` or `High`: the PCSS blocker search and filter taps (8 / 16, 16 / 24, 16 / 32). |
-| `MaxPenumbraRadius` | 0.5 | PCSS only. The widest penumbra radius, in world units, clamped to 0.01 to 4. |
+| `MaxPenumbraRadius` | 0.5 | PCSS only. The widest penumbra radius, in world units, clamped to 0.01 to 4. Local lights are also capped at a sixteenth of their tile. |
 | `DebugCascades` | false | Tints the scene red, green, blue and yellow by cascade (also a checkbox in F4). |
-| `DebugPenumbra` | false | Under `PCSS`, tints the scene by penumbra radius (also a checkbox in F4). |
+| `DebugPenumbra` | false | Under `PCSS`, tints the scene by the sun's penumbra radius (also a checkbox in F4). |
 
 **Acne** (a lit surface striped with its own shadow) means too little bias: raise `NormalBias` first,
 then `SlopeBias`. **Peter-panning** (a shadow detached from the foot of its caster) means too much.
@@ -214,7 +214,7 @@ renderer's setting). F4's Renderer tab has a "Cascade update interval" slider.
 - `PCSS`: a penumbra that widens with the distance from the caster, so a shadow is sharp at the
   caster's foot and soft far from it. 8 to 16 depth fetches to find the blockers plus 16 to 32
   comparisons per shadowed pixel, against PCF's 4 (`SoftQuality` picks the counts). Applies to the
-  sun's cascades only for now: point and spot lights keep PCF under `PCSS`.
+  sun's cascades and to point and spot lights.
 - `Hard`: one depth fetch and a 0 or 1 per light, with no filtering at all. The cheapest, and it
   aliases at tile resolution. Applies to every light.
 
@@ -225,10 +225,26 @@ penumbra radius is `tan(angle / 2)` times the distance from the receiver to its 
 looks like PCF at game scales, so 1.5 is an artistic default; at 1.5 a 2 m box gets about 2.6 cm of
 penumbra radius, and 3 to 8 degrees shows it clearly. A light with `SourceAngle` 0 keeps PCF.
 
-Changing the filter redraws no shadow tile. Between two cascades `PCSS` and `Hard` pick one cascade
+`PointLight::SourceRadius` and `SpotLight::SourceRadius` (world units, default 0.1, clamped to 0 up to
+`Range`; the components have the field, and scene files save it as `SourceRadius`) are a local
+light's size. The filter radius at the receiver is `SourceRadius * (d - b) / b`, where `d` and `b`
+are the planar distances from the light to the receiver and to its blockers. It is capped at
+`MaxPenumbraRadius` and at a sixteenth of the tile's size in texels, so a small tile (local tiles go
+down to 64 px) caps the softness sooner. A light with `SourceRadius` 0 keeps PCF. The depth bias is the
+same receiver-plane bias as the sun's.
+
+Under `PCSS` a point or spot light with a radius draws its tiles with a wider guard band,
+`size / 16 + 2` texels plus room for the normal offset (`ceil(NormalBias * 1.75)`) instead of 2, so
+the kernel at a cube face's edge or the cone's rim reads rendered depth: no seam between faces. It
+costs a little resolution per tile (37 texels on each side of a 512 px tile at the default
+`NormalBias`), and only while `PCSS` is on and the light has a radius.
+
+Changing the filter redraws no cascade. A point or spot light with a radius redraws its tiles once,
+since the guard band changes. Between two cascades `PCSS` and `Hard` pick one cascade
 per pixel by dither instead of mixing two. [Shadow probes](#is-this-point-in-shadow) and
 [volumetric fog](#volumetric-fog) keep PCF under every filter. `DebugPenumbra` (F4's "Tint by
-penumbra") paints each pixel by its penumbra radius to tune `MaxPenumbraRadius` and `SourceAngle`.
+penumbra") paints each pixel by its penumbra radius to tune `MaxPenumbraRadius` and `SourceAngle`; it
+shows the sun only, not point or spot lights.
 
 ## How it works
 

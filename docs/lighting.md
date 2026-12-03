@@ -28,6 +28,7 @@ stays off until a material asks for it.
 | `Intensity` | 1.0 (`AmbientLightComponent`: 0.1) | Brightness. For point and spot lights, the brightness at the light. |
 | `Direction` | (-0.4, -1, -0.35) for directional | The way the light travels. |
 | `SourceAngle` | 1.5 | Directional only, degrees, 0 to 20. The angle the light spans in the sky: how fast its shadow softens away from the caster under the `PCSS` [shadow filter](shadows.md#shadow-filters). 0 keeps PCF. `DayNightCycleComponent` has `SunSourceAngle` and `MoonSourceAngle`. |
+| `SourceRadius` | 0.1 | Point and spot only, world units, 0 up to `Range`. The size of the light: how fast its shadow softens away from the caster under the `PCSS` [shadow filter](shadows.md#shadow-filters). 0 keeps PCF. |
 | `Range` | 10 | Point and spot only, in world units. The light reaches exactly zero here. |
 | `FalloffMode` | `Spherical` | Point only. `GroundPlane` measures the falloff by the horizontal distance `\|(x, z)\|` to the light, so a wall and the floor at its foot get the same pool; the light is still zero past `Range` in 3D. |
 | `CoreRadius` | 0 | Point, `GroundPlane` only. Horizontal distance in world units that stays at full intensity before the soft tail to `Range`. |
