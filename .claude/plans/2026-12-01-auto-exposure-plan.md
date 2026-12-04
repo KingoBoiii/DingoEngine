@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: Phases 1 to 4 built and GPU-verified; PR next, on the owner's word. Owner accepted O1–O11 as recommended (2026-12-04)
 
 # Auto exposure: GPU luminance histogram and eye adaptation
 
@@ -210,11 +210,33 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - Tests: the doctests (bins, windows, target, adaptation, multiplier); `AutoExposureTest` with the readback checks (check 14 first) and check 2 via the readback only.
 - **Stop point for the owner:** run `--test=autoexposure` on Vulkan, DX11, DX12 (D3D11 compile of Form A, barriers, readback cost). If Form A is too slow, move to Form B; if D3D11 refuses the atomics, switch to the O1 fallback (average method) before Phase 2.
 
+### As built (Phase 1, 2026-12-04)
+
+- **Files.** Shared maths `Shaders/AutoExposureMath.glsl` (`<DingoEngine/AutoExposureMath.glsl>`: the include can't share the kernel's file name) and kernels `Shaders/AutoExposure.glsl`, both embedded; `Graphics/AutoExposureParams.h` (sanitising, the 64-byte push block, the 0.1 s step clamp); `Data::MeasureExposure` / `NextExposureOrdinal` in `PostProcess.cpp`; scene-file rows `Fields<AutoExposureSettings>` in `SceneSerializer.cpp` (the size `static_assert`s forced it: `PostProcessSettings` is 128 bytes now).
+- **Push block is 64 bytes**, not 48: `Range`, `Adapt`, `Time` (w = snap), `Size`.
+- **Ordinal**: every HDR `End` takes the next ordinal whether it measures or not (review L2), so switching one view on never shifts another's slot.
+- **Internal access**: `SetExposureReadback(post, bool)` (turning it on clears stale reads), `GetExposureState(post, view)` returning the whole 16-byte state (`ExposureReadout`, size `static_assert`ed) instead of `GetExposureEv`, and `ResetExposure(post)` (every view snaps at its next step; the groundwork for Phase 3's public reset, used by the test).
+- **Reset through black** (review L1): a snap request on a frame that measures nothing clears `Initialised`, so the next measured frame still snaps.
+- **Form A** (SSBO `atomicAdd`) compiles and runs on Vulkan, DX11 (FXC) and DX12; no Form B, no O1 fallback needed.
+- **Tests.** Doctests `AutoExposureTests.cpp` (15 cases; unit suite 387/387). `AutoExposureTest` (`--test=autoexposure`, job `t-autoexposure`): 24/24 PASS on Vulkan (validation), DX11, DX12, D3D12 debug layer clean (RX 7900 XTX, `gpu-test.ps1` tag `ae-p1b`). Measured (same digits on all three): grey 0.1 → average -3.335 EV, adapted 2.215 (closed form 2.202); 0.46 → 0.023 (0); 0.9 → -0.946 (-0.968); 0.02 → 3.000 (clamp). The output is byte-identical with the measurement on and off. The first-use snap check runs step 0 at 0.01/s; a control with the snap disabled fails it (adapted 0.001 against target 2.215).
+- **Accepted, not fixed** (review L3): if the histogram records but the adapt dispatch fails (only a hot-reload breaking the `DE_AE_ADAPT` variant alone), bins accumulate until adapt runs again; the first adapt then measures several frames at once. Logged once.
+- **Docs**: `docs/scenes-and-ecs.md` row updated; `docs/post-processing.md` waits for Phase 4 in the same PR (review L4).
+- **Not measured yet**: the dispatch cost and the readback stall (Phase 4's F4 row and a cost A/B).
+
 ## Phase 2: Consume it
 
 - Tone map, bloom prefilter threshold (O5) and the MSAA resolve read the state at binding 9; the stack's neutral state buffer and its binding at target creation; the `Exposure` vec4 appended to `ToneMapData`, `ResolveData::Params.y` and the `BloomData` auto flag; the manual-path bit-identity check.
 - Tests: `AutoExposureTest` checks 1, 2 (output), 3, 4, 5, 6, 12, 13; the existing Post Test, Antialiasing Test and Lighting Test unchanged (manual path).
 - Docs: rendering.md "Post chain" / "Bloom and ambient occlusion" updated in this phase.
+
+### As built (Phase 2, 2026-12-04)
+
+- **Binding.** `SceneTarget::Exposure` is the buffer its `ToneMap`, `Resolve` and bloom `Down[0]` read at binding 9: the stack's `NeutralExposure` (created with `Black`) from creation, the view's state from the first `End` with auto on (`BindExposure`). Switching auto off leaves the binding and clears the three flags. Phase 3's idle free must re-point targets that hold a freed view's buffer.
+- **Order in `End`.** The ordinal and the view (`EnsureExposureView`, split out of `MeasureExposure`) are taken before the MSAA resolve, so the resolve reads the previous frame's state (O9); the first frame of a view reads its initial state (0 EV).
+- **Bloom** (`PostBloom.glsl`): `ApplyThreshold` and the state block exist only in the prefilter variant; the brightness compared with `Threshold` is `Brightness * DE_ExposureMultiplier(1, flag, AdaptedEV)`, the kept colour stays in scene units.
+- **Check 4 changed:** the plan's 12 % band does not fit inside `HighPercentile` 0.9's 10 % (2 % of the band stays in the window: field 0.39, closed form 0.41). The band is 12 of 144 rows (8.3 %); at `High` 1 the closed form darkens the field by 0.68 stops, so the check asks for more than 0.5 (measured: target 1.195 EV against 0.520).
+- **Tests.** `AutoExposureTest` is a 15-step list (16 frames a step): checks 1 (auto off at `Tone.Exposure` +1.5 after the target held a +3 EV state is byte-identical to before it held any), 2 (output), 3, 4, 5, 6 (output of the first frame at 0.01/s), 12 (the luma-50 line under 4x MSAA at +3 EV: no halo, and its bytes match a manual +3 EV within 1 step, review M1; a control with the resolve ignoring its flag fails by 35 steps), 13 (auto +2 EV blooms a 0.3 patch, ring 0.100 above the far field; manual +2 EV doesn't, 0.000). 63/63 PASS on Vulkan (validation), DX11, DX12 (debug layer clean); Post 34, Antialiasing 39, Lighting 43 unchanged (`gpu-test.ps1` tag `ae-p2c`).
+- **Review** (engine-reviewer, no High): M1 the resolve check fixed as above; L2 a failed `NeutralExposure` makes `AcquireTarget` refuse HDR targets with one error instead of an incomplete binding set; L3 the off pair runs at +1.5; L4 re-pointing is safe (NVRHI binding sets are ref-counted); L5 accepted: 259 frames, so a llvmpipe run under ~13 fps in the smoke budget skips the last steps silently rather than failing.
 
 ## Phase 3: Views and lifecycle
 
@@ -222,12 +244,32 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - Tests: `AutoExposureTest` checks 7 to 11 plus a `SceneRenderer` two-camera case; doctest for the idle rule.
 - Docs: `docs/scenes-and-ecs.md` (the component flag).
 
+### As built (Phase 3, 2026-12-04)
+
+- **Keys.** `Internal::MakeExposureKey` and `IsExposureViewIdle` live in `AutoExposureParams.h` (doctested). Every HDR `Begin` takes its key before `AcquireTarget` (review L2: a Begin that fails to get a target still holds its ordinal); the caller id is 0 for the swap chain, also when it is passed explicitly as the render target (review L1: its framebuffer changes per image and on recreation). The view key comes from `PostProcessAccess::SetNextViewKey`, taken by the next `Begin` whether it runs or not.
+- **Reset.** `ResetAutoExposure()` is taken by the very next `Begin`, used or not (review M1: a pending request used to wait for an HDR Begin and could snap another camera). `SceneRenderer` calls it only with `Settings.Enabled` and clears the component flag either way; a skipped frame returns before it, so the flag waits. The component's copy line already existed (`CopyComponentIfExists<PostProcessComponent>` copies the flag; harmless, a duplicate is a new view). Serializer size assert 128 -> 132, the flag not saved.
+- **Idle free** in `Begin` (`ReleaseIdleExposureViews`), re-pointing any `SceneTarget::Exposure` holding the freed state to `NeutralExposure`. The 0.1 s step clamp was already Phase 1's `AutoExposureStep`.
+- **Internal access.** `GetExposureState(post, key)` replaces the ordinal index; `GetExposureViewCount` added.
+- **Tests.** 2 doctests (unit suite 389/389). `AutoExposureTest` steps can carry a `Run` driver; new checks: reset vs no reset (8), two raw callers of one size swapping Begin order (9), two `SceneRenderer` cameras into one target's halves swapping order, and the component flag (9), resize mid-adaptation (10), a 0.5 s gap continuing by one clamped step (11: one sleeping frame instead of 60 frames, review M2: waiting on wall clock over frames could pass the idle limit above 600 fps), default speeds 4 stops each way at 0.5 s (7: 0.22 and 0.61 left, exactly the closed form), and every view freed after 300 idle frames with the target that read one drawing the manual path bit-identically. A control build breaking each behaviour (no view key, no caller id, a no-op reset, no step clamp, swapped speeds) failed the matching 10 checks. 85/85 on Vulkan (validation), DX11, DX12 (debug layer clean); Post 34, Antialiasing 39, Lighting 43 unchanged (`gpu-test.ps1` tag `ae-p3d`).
+- **Not covered at run time:** the re-point itself (NVRHI binding sets keep a freed buffer alive, so leaving it out shows no GPU error; it guards a CPU-side dangling pointer). About 330 frames of the test are the idle wait.
+- **Review** (engine-reviewer, no High): M1 and M2 fixed as above; L1, L2 fixed; L3 accepted (Limits); L4 docs fixed. `docs/post-processing.md` waits for Phase 4.
+
 ## Phase 4: Panel, docs, showcase
 
 - F4 "Post chain" rows (`ImGuiDebugPanels.cpp:518-531`): `AutoExposure: N views, EV +x.x (read back every 4 frames while this panel is open)`; the panel switches the internal readback on only while visible; the existing `Post`-timer breakdown shows `AutoExposure`.
 - `docs/post-processing.md`: new "Auto exposure" section (what it measures, every setting with units, compensation, lifecycle table, reset, costs row, "Checking it"), the bloom-threshold note, Limits. `docs/performance.md` cost row if there is a post table. Doxygen clean (`build/docs/warnings.txt` empty).
 - Dustlight: control panel section (checkbox, compensation = `Tone.Exposure`, the two speeds, percentile sliders, EV readout, Reset button), camera preset `4`, `--check` extension, README controls row.
 - Release notes line; `.claude/reference/rendering.md` last pass.
+
+### As built (Phase 4, 2026-12-04)
+
+- **Form B after all.** Form A measured 0.18 ms (`AutoExposure` timer, Vulkan, 1600x900, Dustlight looking out of a window). The histogram now sums each 16x16 group into `shared` bins before one global `atomicAdd` per non-empty bin, and the adapt pass is one 256-thread group that copies and clears the bins into `shared` before invocation 0 scans them: 0.010 ms, and `Post` within noise of auto off (0.158 against 0.172 ms). Over a whole Dustlight `--check` (the timer's mean at its end): DX11 0.011, DX12 0.020, Vulkan 0.026 ms. The readback F4 drives blocks every 4th frame while the tab is open (documented, not measured).
+- **F4.** The *Post chain* section has an `AutoExposure` row: scenes, views, and the adapted, target and average EV of the view stepped last. The panel can't tell when it closes, so instead of switching `SetExposureReadback` it renews `PostProcessAccess::KeepExposureReadback`, an 8-frame lease beside the explicit flag; `GetLatestExposureState` picks the view. The `Post` timer breakdown already lists `AutoExposure`.
+- **Dustlight.** Auto exposure is on by default (`--no-auto-exposure` restores the old look); preset `4` stands in front of the east window; the panel's *Auto exposure* section has the switch, compensation, speeds, percentiles, centre weight, a *Reset eye* button and the timer. Examples can't reach `Internal::`, so the EV readout points at F4 instead of showing a number. `--freeze` logs `Dustlight cost` every 600 held frames (the A/B above).
+- **Dustlight `--check`.** The swap chain's framebuffer has no readable attachment, so a reading stage draws the scene once more into a window-sized RGBA8 target with the reset flag set (the view snaps to that frame's measurement, as the settled on-screen view has) and reads it back. Room and window views, auto off then on, at 12.5 h: room 0.64 -> 0.47, window 0.71 (0.6 % white) -> 0.53; each auto view must be in 0.2..0.7, under 5 % pure white or black, and closer to `Key` than auto off. A control that never enables auto exposure failed 5 checks.
+- **Review** (engine-reviewer, no High): M1 the docs label is v1.5 (v1.4.0 shipped without it); every Low fixed: the explicit readback flag clears readouts on its own off-to-on, `>=` and "a view drawn most recently" for the latest view, Dustlight's read waits out a skipped frame and fails a target it can't create, `Checks::Release` from `OnDetach`, the adapt group sized by `DE_AE_BINS`, the percentile wording, the F4 stall documented.
+- **Not done:** the Post Test `--auto-exposure` / `--ae-comp` / `--ae-speed` flags (Dustlight's panel covers the hand checks), and a `docs/performance.md` row (no post table there).
+- **Release notes line** (for the release skill): *Auto exposure: `PostProcessSettings::AutoExposure` (off by default) measures each view's scene on the GPU with a percentile histogram and adapts its exposure over time, feeding the tone map, bloom's threshold and the MSAA resolve; `Tone.Exposure` becomes a compensation, `PostProcessStack::ResetAutoExposure()` and `PostProcessComponent::ResetAutoExposure` snap it at a cut. Dustlight turns it on (preset `4`, panel section, `--no-auto-exposure`).*
 
 ---
 
@@ -242,6 +284,7 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - The MSAA resolve weights use last frame's exposure (O9); the first frame uses 0 EV.
 - Raw `PostProcessStack::Begin` callers drawing several cameras into one target in a varying order, without a view key, share states; `SceneRenderer` is immune.
 - A camera disabled for 300 frames loses its state and snaps on return.
+- Views follow keys, not scene targets: two same-size callers whose Begin order alternates re-bake their targets' exposure binding every frame (a CPU cost, no visual effect).
 - Exposure is applied in the tone map, not in the lit shaders: custom shaders that read the scene target themselves (there is no such public path today) see unexposed HDR.
 - With auto exposure on, bloom's threshold scales by the adapted exposure (O5); a manual `Tone.Exposure` never moves it.
 - Metering, `Key` and every EV are in encoded (sRGB) units; one encoded stop is about 2.4 linear stops.

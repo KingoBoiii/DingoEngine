@@ -100,7 +100,7 @@ post.Settings.Bloom.Intensity = 0.6f;
 |---|---|---|
 | `Enabled` | false | |
 | `Intensity` | 0.5 | How much of the glow is added. |
-| `Threshold` | 1.0 | Nothing blooms until its brightest channel passes this. At 1.0, only light that would have clipped glows, so a scene that stays inside 0..1 looks exactly as without bloom. |
+| `Threshold` | 1.0 | Nothing blooms until its brightest channel passes this. At 1.0, only light that would have clipped glows, so a scene that stays inside 0..1 looks exactly as without bloom. With [auto exposure](#auto-exposure) on, compared after the adapted exposure. |
 | `Knee` | 0.1 | The glow grows in smoothly over this much more brightness, so a light brightening past the threshold doesn't switch its glow on. |
 | `Radius` | 1.0 | The spread of each upsample, in texels of the smaller level. |
 
@@ -143,6 +143,81 @@ target; `Begin` clears it. A partly fogged pixel ends up as `mix(c, fog, f) × m
 fogging the occluded colour. Under [volumetric fog](volumetrics.md) it fades the same way by the
 volume's transmittance T at the pixel: `(c T + L) × mix(1, ao, T)`.
 
+## Auto exposure
+
+*(v1.5)*
+
+The chain measures the scene every frame and adjusts the exposure toward it over time, the way an eye
+adapts: walk from a dark hall to a sunlit window and the window comes back from white, a little slower
+toward the dark than toward the light. All of it stays on the GPU: nothing waits on a readback. It is
+off by default.
+
+```cpp
+post.Settings.AutoExposure.Enabled = true;
+post.Settings.Tone.Exposure = 0.5f; // now a compensation on top: half a stop brighter than measured
+```
+
+**What it measures.** After ambient occlusion and before bloom, a compute pass reads the scene target
+(the MSAA resolve when MSAA is on) at one tap per 2 x 2 pixels and sorts each tap's luma into a 256-bin
+histogram of its log2. A second pass drops the darkest `LowPercentile` and the brightest
+`1 - HighPercentile` of the taps (so a sun disc or a black pit doesn't drag the result), averages the
+rest, and steps the exposure toward the one that brings that average to `Key`. The tone map, bloom's
+threshold and the MSAA weighted resolve then read the adapted exposure from the GPU.
+
+**Units.** The scene target holds sRGB-encoded values, the same values the lit shaders always wrote, so
+the luma, `Key` and every EV here are encoded: 0 EV of luma is display white, and one encoded stop is
+about 2.4 linear stops.
+
+| `AutoExposureSettings` | Default | Meaning |
+|---|---|---|
+| `Enabled` | false | Needs the chain (`PostProcessSettings::Enabled`). Off, the frame is exactly as without it. |
+| `MinLuminanceEV` | -8 | The darkest luma the histogram resolves, in encoded stops (0 = display white). Darker pixels count as black and are left out. |
+| `MaxLuminanceEV` | 5 | The brightest; brighter pixels count in the top bin. At least 1 stop above `MinLuminanceEV`. 13 stops over 255 bins is about 0.05 stop a bin. |
+| `LowPercentile` | 0.10 | The fraction of the taps, darkest first, left out of the average: 0..1. |
+| `HighPercentile` | 0.90 | Where the brightest taps start being left out: 0..1. Less than 0.01 above `LowPercentile` (or below it), a 0.01-wide window around their midpoint is used. |
+| `CentreWeight` | 0 | 0 weighs every pixel the same; up to 1 weighs the centre of the view more (a Gaussian falloff). |
+| `Key` | 0.46 | The average encoded luma the exposed scene is steered to: 0.46 is mid grey (0.18 linear). 0.0001..64. |
+| `MinExposure` | -1.5 | The lowest automatic exposure, in stops: how far a bright scene is darkened. -20..20. |
+| `MaxExposure` | 3 | The highest: how far a dark scene is brightened. `MinExposure`..20. |
+| `AdaptToBrightSpeed` | 3 | Per second, how fast the exposure falls toward a brighter scene: each frame closes `1 - e^(-dt x speed)` of the gap, so 3 is most of the way in a third of a second. 0.01..1000. |
+| `AdaptToDarkSpeed` | 1 | The same, toward a darker scene (the exposure rising). 0.01..1000. |
+
+Every value is clamped when read, and a NaN falls back to its default.
+
+**Compensation.** With auto exposure on, `Tone.Exposure` is added on top of the measured exposure: the
+final multiplier is `2^Tone.Exposure x 2^adapted`. It applies at once, with no adaptation lag, and
+switching auto exposure on keeps an existing slider value meaning "this much brighter than mid grey".
+
+**Bloom.** With auto exposure on, bloom's `Threshold` is compared with the scene *after* the adapted
+exposure, so what looks bright on screen glows: in a dark hall raised by +3 EV a lamp blooms that would
+not at 0 EV. The glow is still added before the exposure multiply, as before. A manual `Tone.Exposure`
+never moves the threshold, so with auto exposure off bloom is exactly as it was.
+
+**Per view.** Each view keeps its own adapted exposure: in the ECS a camera (by its UUID) and the
+render target it draws into; through `PostProcessStack::Begin` the render target, plus the order of
+`Begin`s into it within a frame. Two cameras, a split screen or a minimap therefore adapt
+independently, and a resize or a swapped draw order doesn't make them jump.
+
+| Case | What happens |
+|---|---|
+| The first frame of a view | Snaps: the first image is already exposed, with no fade-in from 0 EV. |
+| A resize, an MSAA change, auto exposure switched off and on | The view keeps its exposure and carries on adapting. |
+| A frame not rendered (minimized, paused) | Nothing is measured or stepped. The next step uses at most 0.1 s of the gap, so the eye continues rather than jumps; a loading hitch costs one 0.1 s step at most. |
+| A view not drawn for 300 frames | Its state is freed; when it returns it snaps. |
+| A camera cut or a teleport | Reset it (below), or it adapts from where it was. A new camera entity snaps on its own. |
+| A frame that is all black, or not finite | Holds the current exposure. |
+| `PostProcessSettings::Enabled` false (FXAA or MSAA alone) | Ignored: there is no HDR scene to measure. |
+
+**Reset.** At a cut, set `PostProcessComponent::ResetAutoExposure` on the camera: the `SceneRenderer`
+snaps that camera to the next rendered frame's measurement and clears the flag (it isn't saved in scene
+files). Without the ECS, call `PostProcessStack::ResetAutoExposure()` right before that view's `Begin`;
+only that one `Begin` takes it.
+
+**Time** is the wall clock between a view's steps, not the game's: slow motion or a paused simulation
+that keeps rendering doesn't slow the eye.
+
+A scene file stores the settings as `"AutoExposure":{...}` under the post-process `Settings`.
+
 ## What it costs and what differs
 
 - **Memory**: one RGBA16F colour target and a D32 depth per output size in use, 12 bytes a pixel (25 MB
@@ -156,6 +231,12 @@ volume's transmittance T at the pixel: `(c T + L) × mix(1, ao, T)`.
   resolution, with two R8 targets; a copy of the scene depth to R32F (4 bytes a pixel, shared with
   soft particles); and the multiply, which upsamples from the four nearest AO texels weighed by depth
   so contact darkness doesn't bleed across a silhouette.
+- **Auto exposure** is two compute passes inside `Post`, timed as `AutoExposure` in the F8 Profiler
+  tab: a histogram over a quarter of the scene's pixels (each group of 256 threads sums into shared
+  memory first, so a uniform scene doesn't contend on one bin), and one group of 256 threads that reads
+  and clears the bins and steps the exposure. Measured on an RX 7900 XTX at 1600 x 900 (Vulkan, Debug,
+  Dustlight looking out of a window): 0.010 ms, and the `Post` timer within noise of the same frame
+  with auto exposure off. About 1 KB of GPU memory a view.
 - **Blending in 16-bit float** rounds differently from 8-bit, so the chain with `None` comes within
   1/255 of the frame without it, not exactly to it.
 - **16-bit float tops out at 65504**: a brighter pixel is stored as +Inf. The tone map and bloom's
@@ -190,7 +271,10 @@ volume's transmittance T at the pixel: `(c T + L) × mix(1, ao, T)`.
   Renderer tab's *Post chain* section shows the total and the sample count in use.
 
 The F4 Renderer tab's *Post chain* section shows the scenes that ran it, how many were anti-aliased
-and how many dithered, the target size and memory.
+and how many dithered, the target size and memory, and an *AutoExposure* row: the scenes that measured
+their exposure, the views that hold one, and the adapted EV of a view drawn most recently with its target and
+the measured average. The EV is read back from the GPU every 4th frame, only while the tab is open; that
+read waits for the GPU, so with the tab open every 4th frame loses its CPU/GPU overlap.
 
 ## Checking it
 
@@ -222,6 +306,17 @@ MSAA; a 1-pixel line 50 times brighter than white leaves no dark halo and keeps 
 black and white (the weighted resolve), also at +3 EV and -2 EV so the weight follows the tone map's
 exposure; HDR with MSAA inside a viewport touches that viewport alone; and Renderer2D draws a quad
 white instead of sampling a multisampled texture. `--aa=msaa2|msaa4|msaa8` starts the live panel on that count.
+
+The **Auto Exposure Test** (`--test=autoexposure`) draws flat fields of known luma through the chain
+and checks by readback: off is byte-identical to no setting; a uniform scene settles at `Key` and stops
+at the clamps; `Tone.Exposure` doubles the output per stop; percentile rejection keeps a bright band
+out; the centre weight; the first frame snaps; the two speeds at 0.5 s match their closed form; a reset
+snaps in one frame; two views (two render targets, and two `SceneRenderer` cameras in one target with
+their order swapped) stay apart; a resize and a gap don't jump; idle views are freed; the MSAA resolve
+has no halo under an adapted exposure; and bloom's threshold follows the adapted exposure but not a
+manual one. **Dustlight** (`examples/Dustlight`) has an *Auto exposure* section in its panel and camera
+preset `4` looking out of a window; its `--check` reads both views back and asserts a mean luma of
+0.2..0.7, under 5 % pure white or black, and closer to `Key` than with auto exposure off.
 
 ## With the sky and volumetrics
 
@@ -356,6 +451,20 @@ The curves live in an engine include, so a shader of your own can use them:
   sample count is freed when a new count is first used (switching 2x, 4x and 8x doesn't leave all
   three behind). A scene drawn in several viewports at once holds a target for each.
 - The curves other than `Soft` shift every value, so a game re-tuned for them has to stay with them.
+- Auto exposure is one exposure per view: no local adaptation and no metering mode beyond the centre
+  weight. It runs only inside the chain, and is measured after ambient occlusion and before bloom, so
+  bloom's own glow doesn't feed back.
+- Its histogram resolves about 0.05 encoded stop; a scene brighter or darker than `MinLuminanceEV`..
+  `MaxLuminanceEV` pins to an end bin (widen the range if you need to).
+- The MSAA weighted resolve reads the previous frame's exposure (it runs before this frame's is
+  measured); the first frame of a view uses 0 EV there.
+- `PostProcessStack::Begin` callers that draw several cameras into one render target in a varying order
+  share exposures between them; the `SceneRenderer` keys each camera by its UUID and is immune. Two such
+  callers whose order alternates also cost a little CPU each frame (their targets re-bind).
+- A view not drawn for 300 frames loses its exposure and snaps when it returns, and a frame longer than
+  0.1 s adapts at a slower real-time rate.
+- Exposure is applied in the tone map: a custom pass that reads the scene target before it sees the
+  unexposed scene, and 2D drawn after `End` is untouched, as with the tone map.
 - Dither runs only inside the chain: with `Enabled` false, or with only FXAA or MSAA on, it is ignored.
   It is skipped on floating-point targets and on an sRGB swap chain, unless FXAA is on (the tone map
   then writes FXAA's 8-bit intermediate).

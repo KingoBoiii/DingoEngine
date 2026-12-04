@@ -13,13 +13,23 @@
 #type fragment
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
+#include <DingoEngine/ToneMapping.glsl>
+#include <DingoEngine/AutoExposureMath.glsl>
 
 #ifdef DE_RESOLVE_COPY
 layout(binding = 1) uniform texture2D u_Source;
 #else
 layout(std140, binding = 0) uniform ResolveData
 {
-	vec4 Params; // x = the tone map's exposure as a multiplier
+	vec4 Params; // x = the tone map's manual exposure as a multiplier, y = 1 when ExposureState's adapted exposure applies
+};
+// Auto exposure's state (AutoExposure.glsl), always bound: a neutral one while the view has none.
+layout(std430, binding = 9) readonly buffer ExposureState
+{
+	float AdaptedEV;
+	float TargetEV;
+	float AverageEV;
+	uint Initialised;
 };
 layout(binding = 1) uniform texture2DMS u_Source;
 #endif
@@ -46,11 +56,12 @@ void main()
 	vec3 colorSum = vec3(0.0);
 	float alphaSum = 0.0;
 	float weightSum = 0.0;
+	float exposure = DE_ExposureMultiplier(Params.x, Params.y, AdaptedEV);
 	for (int i = 0; i < DE_RESOLVE_SAMPLES; ++i)
 	{
 		vec4 value = texelFetch(u_Source, texel, i);
 		vec3 rgb = any(isnan(value.rgb)) ? vec3(0.0) : min(value.rgb, vec3(65504.0));
-		float luma = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 65504.0) * Params.x;
+		float luma = clamp(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 65504.0) * exposure;
 		float weight = 1.0 / (1.0 + luma);
 		colorSum += rgb * weight;
 		alphaSum += value.a;

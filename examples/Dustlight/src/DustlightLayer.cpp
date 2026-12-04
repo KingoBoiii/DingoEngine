@@ -12,6 +12,7 @@ namespace
 	constexpr float k_ShaftIntensity = 4.0f;
 	constexpr float k_FullSunIntensity = 3.2f;
 	constexpr int k_FreezeHoldSteps = 90;
+	constexpr int k_HeldCostFrames = 600;
 	constexpr float k_FreezeStep = 1.0f / 60.0f;
 
 	PostProcessSettings MakePostSettings()
@@ -24,6 +25,7 @@ namespace
 		settings.Bloom.Threshold = 1.0f;
 		settings.Dither.Enabled = GetLaunchOptions().DitherStrength > 0.0f;
 		settings.Dither.Strength = settings.Dither.Enabled ? GetLaunchOptions().DitherStrength : 1.0f;
+		settings.AutoExposure.Enabled = !GetLaunchOptions().NoAutoExposure;
 		return settings;
 	}
 }
@@ -67,6 +69,7 @@ namespace Dingo
 
 	void DustlightLayer::OnDetach()
 	{
+		m_Checks.Release();
 		m_Environments.Release();
 		if (Scene* active = m_SceneManager.GetActiveScene())
 			active->OnStop();
@@ -89,6 +92,8 @@ namespace Dingo
 			m_Checks.Tick(*this);
 
 		const bool held = options.Freeze && m_FrozenSteps >= k_FreezeHoldSteps;
+		if (held && ++m_HeldFrames % k_HeldCostFrames == 0)
+			Checks::LogCost();
 		if (!held)
 		{
 			const float step = options.Freeze ? k_FreezeStep : deltaTime;
@@ -99,6 +104,15 @@ namespace Dingo
 				++m_FrozenSteps;
 		}
 		m_SceneManager.OnRender();
+		if (options.Check)
+			m_Checks.AfterRender(*this);
+	}
+
+	void DustlightLayer::RenderInto(Framebuffer* target)
+	{
+		Renderer::SetRenderTarget(target);
+		m_SceneManager.OnRender();
+		Renderer::ResetRenderTarget();
 	}
 
 	void DustlightLayer::OnImGuiRender()

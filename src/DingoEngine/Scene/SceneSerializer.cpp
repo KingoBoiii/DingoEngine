@@ -889,9 +889,29 @@ namespace Dingo
 			}
 		};
 
+		template<> struct Fields<AutoExposureSettings>
+		{
+			static_assert(sizeof(AutoExposureSettings) == 44, "AutoExposureSettings changed: add the new field to its list below");
+
+			template<typename Io, typename C> static void Visit(Io& io, C& c)
+			{
+				io("Enabled", c.Enabled);
+				io("MinLuminanceEV", c.MinLuminanceEV);
+				io("MaxLuminanceEV", c.MaxLuminanceEV);
+				io("LowPercentile", c.LowPercentile);
+				io("HighPercentile", c.HighPercentile);
+				io("CentreWeight", c.CentreWeight);
+				io("Key", c.Key);
+				io("MinExposure", c.MinExposure);
+				io("MaxExposure", c.MaxExposure);
+				io("AdaptToBrightSpeed", c.AdaptToBrightSpeed);
+				io("AdaptToDarkSpeed", c.AdaptToDarkSpeed);
+			}
+		};
+
 		template<> struct Fields<PostProcessSettings>
 		{
-			static_assert(sizeof(PostProcessSettings) == 84, "PostProcessSettings changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessSettings) == 128, "PostProcessSettings changed: add the new field to its list below");
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
 				io("Enabled", c.Enabled);
@@ -900,6 +920,7 @@ namespace Dingo
 				io.Sub("AmbientOcclusion", c.AmbientOcclusion);
 				io.Sub("AntiAliasing", c.AntiAliasing);
 				io.Sub("Dither", c.Dither);
+				io.Sub("AutoExposure", c.AutoExposure);
 			}
 		};
 
@@ -1245,7 +1266,8 @@ namespace Dingo
 		template<> struct BuiltinSerializer<PostProcessComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "PostProcess";
-			static_assert(sizeof(PostProcessComponent) == 84, "PostProcessComponent changed: add the new field to its list below");
+			// ResetAutoExposure is a one-frame request, never saved.
+			static_assert(sizeof(PostProcessComponent) == 132, "PostProcessComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
