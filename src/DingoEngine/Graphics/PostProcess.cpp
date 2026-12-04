@@ -193,6 +193,13 @@ namespace Dingo
 		bool AutoExposureFailed = false;
 		bool AutoExposureDispatchWarned = false;
 		bool ExposureReadback = false;
+		uint64_t ExposureReadbackLeaseUntil = 0;
+		bool ExposureReadbackOn(uint64_t frame) const { return ExposureReadback || frame < ExposureReadbackLeaseUntil; }
+		void ClearExposureReadouts()
+		{
+			for (ExposureView& view : ExposureViews)
+				view.Readout->reset();
+		}
 		// The keys (ordinal 0) the frame's HDR Begins took so far, to count a repeated one's ordinal.
 		std::vector<uint64_t> FrameExposureKeys;
 		uint64_t FrameExposureKeysFrame = UINT64_MAX;
@@ -408,7 +415,7 @@ namespace Dingo
 			view.Reset = false;
 			view.LastStepTime = now;
 
-			if (ExposureReadback && frame % 4 == 0)
+			if (ExposureReadbackOn(frame) && frame % 4 == 0)
 			{
 				view.State->ReadBack([readout = view.Readout](const std::vector<uint8_t>& bytes)
 				{
@@ -1235,15 +1242,35 @@ namespace Dingo
 		PostProcessStack::Data& data = *post.m_Data;
 		// A read from an earlier session of the readback must never pass for a new one.
 		if (enabled && !data.ExposureReadback)
-			for (PostProcessStack::Data::ExposureView& view : data.ExposureViews)
-				view.Readout->reset();
+			data.ClearExposureReadouts();
 		data.ExposureReadback = enabled;
+	}
+
+	void Internal::PostProcessAccess::KeepExposureReadback(PostProcessStack& post)
+	{
+		PostProcessStack::Data& data = *post.m_Data;
+		const uint64_t frame = Renderer::GetFrameIndex();
+		if (!data.ExposureReadbackOn(frame))
+			data.ClearExposureReadouts();
+		data.ExposureReadbackLeaseUntil = frame + 8;
+	}
+
+	std::optional<Internal::ExposureReadout> Internal::PostProcessAccess::GetLatestExposureState(const PostProcessStack& post)
+	{
+		const PostProcessStack::Data& data = *post.m_Data;
+		if (!data.ExposureReadbackOn(Renderer::GetFrameIndex()))
+			return std::nullopt;
+		const PostProcessStack::Data::ExposureView* latest = nullptr;
+		for (const PostProcessStack::Data::ExposureView& view : data.ExposureViews)
+			if (view.Readout->has_value() && (!latest || view.LastFrame >= latest->LastFrame))
+				latest = &view;
+		return latest ? *latest->Readout : std::nullopt;
 	}
 
 	std::optional<Internal::ExposureReadout> Internal::PostProcessAccess::GetExposureState(const PostProcessStack& post, uint64_t key)
 	{
 		const PostProcessStack::Data& data = *post.m_Data;
-		if (!data.ExposureReadback)
+		if (!data.ExposureReadbackOn(Renderer::GetFrameIndex()))
 			return std::nullopt;
 		for (const PostProcessStack::Data::ExposureView& view : data.ExposureViews)
 			if (view.Key == key)

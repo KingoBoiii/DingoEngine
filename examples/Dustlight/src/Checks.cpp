@@ -12,6 +12,7 @@ namespace
 	using namespace Dingo;
 
 	constexpr int k_SettleFrames = 8;
+	constexpr int k_ReadTimeoutFrames = 120;
 	constexpr int k_ReadyTimeoutFrames = 1800;
 	constexpr glm::uvec3 k_Grids[] = { { 96, 54, 32 }, { 160, 90, 64 }, { 192, 108, 96 } };
 
@@ -28,6 +29,51 @@ namespace
 	bool Near(float a, float b, float tolerance = 1e-3f)
 	{
 		return std::abs(a - b) <= tolerance;
+	}
+
+	struct FrameLuma
+	{
+		float Mean = 0.0f;
+		float White = 0.0f; ///< Fraction of pixels at pure white.
+		float Black = 0.0f; ///< Fraction of pixels at pure black.
+	};
+
+	FrameLuma Measure(const TexturePixels& pixels)
+	{
+		constexpr uint32_t k_Step = 2;
+		constexpr float k_Pure = 0.5f / 255.0f;
+		FrameLuma luma;
+		uint32_t count = 0;
+		for (uint32_t y = 0; y < pixels.Height; y += k_Step)
+		{
+			for (uint32_t x = 0; x < pixels.Width; x += k_Step)
+			{
+				const glm::vec4 c = pixels.GetPixel(x, y);
+				luma.Mean += 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+				if ((std::min)({ c.r, c.g, c.b }) >= 1.0f - k_Pure)
+					luma.White += 1.0f;
+				if ((std::max)({ c.r, c.g, c.b }) <= k_Pure)
+					luma.Black += 1.0f;
+				++count;
+			}
+		}
+		if (count > 0)
+		{
+			luma.Mean /= static_cast<float>(count);
+			luma.White /= static_cast<float>(count);
+			luma.Black /= static_cast<float>(count);
+		}
+		return luma;
+	}
+
+	std::string Describe(const FrameLuma& luma)
+	{
+		return "mean " + std::to_string(luma.Mean) + ", white " + std::to_string(luma.White * 100.0f) + " %, black " + std::to_string(luma.Black * 100.0f) + " %";
+	}
+
+	PostProcessComponent& PostOf(DustlightLayer& layer)
+	{
+		return layer.GetCameraEntity().GetComponent<PostProcessComponent>();
 	}
 
 	std::string Label(float hours)
@@ -53,7 +99,7 @@ namespace Dingo
 		}
 	}
 
-	void Checks::LogCost() const
+	void Checks::LogCost()
 	{
 		const auto mean = [](const char* name) -> std::string
 		{
@@ -64,11 +110,18 @@ namespace Dingo
 			}
 			return "n/a";
 		};
-		DE_INFO("Dustlight cost: Volumetrics {}, VolumeRaymarch {}, Environment {}", mean("Volumetrics"), mean("VolumeRaymarch"), mean("Environment"));
+		DE_INFO("Dustlight cost: Volumetrics {}, VolumeRaymarch {}, Environment {}, Post {}, AutoExposure {}", mean("Volumetrics"), mean("VolumeRaymarch"), mean("Environment"), mean("Post"), mean("AutoExposure"));
+	}
+
+	void Checks::Release()
+	{
+		if (m_ReadTarget)
+			DestroyAndDelete(m_ReadTarget);
 	}
 
 	void Checks::Finish()
 	{
+		Release();
 		LogCost();
 		DE_INFO("DUSTLIGHT CHECK: {} passed, {} failed", m_Passed, m_Failed);
 		m_Done = true;
@@ -244,6 +297,68 @@ namespace Dingo
 		{
 			Check(Gfx().GetVolumetricDebugView() == VolumetricDebugView::None && Stats().Volumetrics, "debug view cleared");
 		});
+
+		AddAutoExposureStages(layer);
+	}
+
+	void Checks::AddAutoExposureStages(DustlightLayer& layer)
+	{
+		const auto read = [this](std::function<void()> enter, std::function<void(const TexturePixels&)> verify)
+		{
+			m_Stages.push_back({ std::move(enter), {}, std::move(verify) });
+		};
+		const auto view = [&layer](int preset, bool autoExposure)
+		{
+			layer.GetFlyCamera().JumpToPreset(preset);
+			PostProcessComponent& post = PostOf(layer);
+			post.Settings.AutoExposure.Enabled = autoExposure;
+			post.ResetAutoExposure = true;
+		};
+
+		struct Manual
+		{
+			FrameLuma Room;
+			FrameLuma Window;
+		};
+		auto manual = std::make_shared<Manual>();
+
+		read([&layer, view]
+		{
+			layer.SetEnvironment(0);
+			layer.SetSunTime(12.5f);
+			view(1, false);
+		}, [manual](const TexturePixels& pixels)
+		{
+			manual->Room = Measure(pixels);
+			DE_INFO("Dustlight: room, manual exposure: {}", Describe(manual->Room));
+		});
+		read([view] { view(4, false); }, [manual](const TexturePixels& pixels)
+		{
+			manual->Window = Measure(pixels);
+			DE_INFO("Dustlight: window, manual exposure: {}", Describe(manual->Window));
+		});
+
+		for (const int preset : { 1, 4 })
+		{
+			const std::string label = preset == 1 ? "auto exposure, looking into the room" : "auto exposure, looking out of a window";
+			read([view, preset] { view(preset, true); }, [&layer, manual, preset, label, this](const TexturePixels& pixels)
+			{
+				const FrameLuma luma = Measure(pixels);
+				DE_INFO("Dustlight: {}: {}", label, Describe(luma));
+				Check(pixels.Width > 0 && pixels.Height > 0, label + ": the frame was read back");
+				Check(Renderer::GetPostProcessStack().GetStatistics().AutoExposureScenes > 0, label + ": the post chain measured the scene");
+				Check(!PostOf(layer).ResetAutoExposure, label + ": the reset flag is consumed");
+				Check(luma.Mean >= 0.2f && luma.Mean <= 0.7f, label + ": mean luma in 0.2..0.7 (" + std::to_string(luma.Mean) + ")");
+				Check(luma.White < 0.05f && luma.Black < 0.05f, label + ": under 5 % pure white and pure black");
+				const FrameLuma& off = preset == 1 ? manual->Room : manual->Window;
+				Check(std::abs(luma.Mean - 0.46f) < std::abs(off.Mean - 0.46f), label + ": steered closer to the key than manual exposure (" + std::to_string(off.Mean) + ")");
+			});
+		}
+
+		m_Stages.push_back({ [view] { view(1, true); }, [&layer, this]
+		{
+			Check(PostOf(layer).Settings.AutoExposure.Enabled && layer.GetFlyCamera().GetPreset() == 1, "auto exposure back on at preset 1");
+		}, {} });
 	}
 
 	void Checks::Tick(DustlightLayer& layer)
@@ -273,6 +388,27 @@ namespace Dingo
 			m_Built = true;
 		}
 
+		if (m_Pixels)
+		{
+			if (m_Pixels->has_value())
+			{
+				const TexturePixels pixels = std::move(**m_Pixels);
+				m_Pixels.reset();
+				m_Stages[m_Index].VerifyPixels(pixels);
+				++m_Index;
+				m_Wait = -1;
+			}
+			else if (++m_ReadFrames > k_ReadTimeoutFrames)
+			{
+				Check(false, "the framebuffer read back within " + std::to_string(k_ReadTimeoutFrames) + " frames");
+				m_Pixels.reset();
+				m_ReadRequested = false;
+				++m_Index;
+				m_Wait = -1;
+			}
+			return;
+		}
+
 		if (m_Index >= m_Stages.size())
 		{
 			Finish();
@@ -290,9 +426,49 @@ namespace Dingo
 		if (--m_Wait > 0)
 			return;
 
+		if (m_Stages[m_Index].VerifyPixels)
+		{
+			m_Pixels = std::make_shared<std::optional<TexturePixels>>();
+			m_ReadRequested = true;
+			m_ReadFrames = 0;
+			return;
+		}
 		m_Stages[m_Index].Verify();
 		++m_Index;
 		m_Wait = -1;
+	}
+
+	void Checks::AfterRender(DustlightLayer& layer)
+	{
+		if (!m_ReadRequested || !m_Pixels)
+			return;
+		const Framebuffer* window = Renderer::GetSwapChainFramebuffer();
+		// A skipped frame drops the draws but not the copy, which would read the previous stage's image.
+		if (Renderer::IsFrameSkipped() || !window)
+			return;
+		m_ReadRequested = false;
+		if (m_ReadTarget && (m_ReadTarget->GetWidth() != window->GetWidth() || m_ReadTarget->GetHeight() != window->GetHeight()))
+			DestroyAndDelete(m_ReadTarget);
+		if (!m_ReadTarget)
+		{
+			m_ReadTarget = Framebuffer::Create(FramebufferParams()
+				.SetDebugName("Dustlight check view")
+				.SetWidth(window->GetWidth())
+				.SetHeight(window->GetHeight())
+				.SetEnableDepth(true)
+				.AddAttachment({ TextureFormat::RGBA8_UNORM }));
+			if (!m_ReadTarget)
+			{
+				Check(false, "the check view's framebuffer was created");
+				m_Pixels->emplace();
+				return;
+			}
+		}
+		// A view drawn only on these frames: its first use, or this reset, snaps it to the frame's own
+		// measurement, which the settled on-screen view has also reached.
+		PostOf(layer).ResetAutoExposure = true;
+		layer.RenderInto(m_ReadTarget);
+		m_ReadTarget->GetAttachment(0)->ReadPixels([pixels = m_Pixels](const TexturePixels& read) { *pixels = read; });
 	}
 
 }

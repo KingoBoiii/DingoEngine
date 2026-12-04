@@ -11,6 +11,7 @@
 #include "DingoEngine/Graphics/Renderer3D.h"
 #include "DingoEngine/Graphics/Renderer3DAccess.h"
 #include "DingoEngine/Graphics/PostProcess.h"
+#include "DingoEngine/Graphics/PostProcessAccess.h"
 #include "DingoEngine/Graphics/ParticleRenderer.h"
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Windowing/Window.h"
@@ -562,6 +563,19 @@ namespace Dingo::Internal
 			else
 				ImGui::Text("Anti-aliasing : %s", post.AntiAliasing == AntiAliasingMode::FXAA ? (post.HdrScene ? "FXAA after the tone map" : "FXAA alone") : "Off");
 			ImGui::Text("Targets    : %u cached, %.1f MB", post.SceneTargets, static_cast<double>(post.TargetBytes) / (1024.0 * 1024.0));
+			PostProcessStack& stack = Renderer::GetPostProcessStack();
+			const uint32_t views = Internal::PostProcessAccess::GetExposureViewCount(stack);
+			if (post.AutoExposureScenes == 0 && views == 0)
+				ImGui::TextDisabled("AutoExposure : off");
+			else
+			{
+				Internal::PostProcessAccess::KeepExposureReadback(stack);
+				if (const std::optional<Internal::ExposureReadout> state = Internal::PostProcessAccess::GetLatestExposureState(stack))
+					ImGui::Text("AutoExposure : %u scenes, %u views, EV %+.2f (target %+.2f, scene %+.2f)", post.AutoExposureScenes, views, state->AdaptedEV, state->TargetEV, state->AverageEV);
+				else
+					ImGui::Text("AutoExposure : %u scenes, %u views, EV reading back", post.AutoExposureScenes, views);
+				ImGui::TextDisabled("  EV of a view drawn most recently, read back every 4 frames while this panel is open.");
+			}
 		}
 	}
 

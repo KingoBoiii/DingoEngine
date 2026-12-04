@@ -21,6 +21,11 @@ namespace Dingo::Internal
 		// Reads every view's exposure state back every 4th frame while on. The read blocks on the GPU copy, so it
 		// is for the test app and the debug panel while it is open, never on by default.
 		static void SetExposureReadback(PostProcessStack& post, bool enabled);
+		// The readback on until a few frames after the last call, for a reader drawn every frame that gets no
+		// "closed" event (the F4 panel). Independent of SetExposureReadback.
+		static void KeepExposureReadback(PostProcessStack& post);
+		// The last state read back for a view stepped most recently; empty as GetExposureState.
+		static std::optional<ExposureReadout> GetLatestExposureState(const PostProcessStack& post);
 		// The last state read back for the view of `key` (Internal::MakeExposureKey); empty before a read lands,
 		// for a view that doesn't exist, or with the readback off.
 		static std::optional<ExposureReadout> GetExposureState(const PostProcessStack& post, uint64_t key);

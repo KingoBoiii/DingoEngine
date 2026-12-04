@@ -136,6 +136,27 @@ namespace
 			ImGui::SliderFloat("Lantern radius", &spot.GetComponent<SpotLightComponent>().SourceRadius, 0.0f, 0.3f, "%.2f m");
 	}
 
+	void AutoExposureControls(PostProcessComponent& component)
+	{
+		PostProcessSettings& post = component.Settings;
+		AutoExposureSettings& eye = post.AutoExposure;
+		ImGui::SeparatorText("Auto exposure");
+		ImGui::Checkbox("Auto exposure", &eye.Enabled);
+		ImGui::SameLine();
+		if (ImGui::Button("Reset eye"))
+			component.ResetAutoExposure = true;
+		ImGui::SliderFloat(eye.Enabled ? "Compensation" : "Exposure", &post.Tone.Exposure, -3.0f, 3.0f, "%+.2f EV");
+		ImGui::BeginDisabled(!eye.Enabled);
+		ImGui::SliderFloat("To bright", &eye.AdaptToBrightSpeed, 0.1f, 10.0f, "%.1f /s", ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat("To dark", &eye.AdaptToDarkSpeed, 0.1f, 10.0f, "%.1f /s", ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat("Low percentile", &eye.LowPercentile, 0.0f, 0.5f, "%.2f");
+		ImGui::SliderFloat("High percentile", &eye.HighPercentile, 0.5f, 1.0f, "%.2f");
+		ImGui::SliderFloat("Centre weight", &eye.CentreWeight, 0.0f, 1.0f, "%.2f");
+		ImGui::EndDisabled();
+		TimerRow("AutoExposure");
+		ImGui::TextDisabled("Adapted EV: F4, Post chain");
+	}
+
 	FogVolume& VolumeOf(Entity entity)
 	{
 		return entity.GetComponent<FogVolumeComponent>().Settings;
@@ -193,12 +214,14 @@ namespace Dingo
 		Entity camera = layer.GetCameraEntity();
 		if (camera.IsValid() && camera.HasComponent<PostProcessComponent>())
 		{
-			PostProcessSettings& post = camera.GetComponent<PostProcessComponent>().Settings;
+			PostProcessComponent& component = camera.GetComponent<PostProcessComponent>();
+			PostProcessSettings& post = component.Settings;
 			ImGui::SliderFloat("Bloom intensity", &post.Bloom.Intensity, 0.0f, 1.0f);
 			ImGui::SliderFloat("Bloom threshold", &post.Bloom.Threshold, 0.5f, 4.0f);
 			AntiAliasingCombo(post.AntiAliasing);
 			ImGui::Checkbox("Dither", &post.Dither.Enabled);
 			ImGui::SliderFloat("Dither strength", &post.Dither.Strength, 0.0f, 2.0f);
+			AutoExposureControls(component);
 		}
 
 		ShadowControls(layer, renderer);
@@ -265,7 +288,7 @@ namespace Dingo
 			layer.SetDustEnabled(dust);
 
 		ImGui::Text("Camera preset:");
-		for (int i = 1; i <= 3; ++i)
+		for (int i = 1; i <= FlyCamera::k_PresetCount; ++i)
 		{
 			ImGui::SameLine();
 			const std::string label = std::to_string(i);
