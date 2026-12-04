@@ -1,4 +1,6 @@
 #include "depch.h"
+#include "DingoEngine/Graphics/AutoExposureParams.h"
+#include "DingoEngine/Graphics/ComputePass.h"
 #include "DingoEngine/Graphics/MaterialAccess.h"
 #include "DingoEngine/Graphics/PostProcess.h"
 #include "DingoEngine/Graphics/PostProcessAccess.h"
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -160,6 +163,31 @@ namespace Dingo
 		// format and dimension as Renderer3D's volume, so switching between them only re-bakes the set.
 		Texture* ClearVolume = nullptr;
 
+		// One per view, apart from the scene targets: which target serves which Begin depends on the order of
+		// the frame's Begins, and a view's eye must not jump when its target changes. For now a view is the
+		// ordinal of its End among the frame's that measure exposure.
+		struct ExposureView
+		{
+			GraphicsBuffer* State = nullptr; // ExposureState in AutoExposure.glsl
+			GraphicsBuffer* Bins = nullptr;
+			ComputePass* Histogram = nullptr;
+			ComputePass* Adapt = nullptr;
+			uint64_t BoundSourceId = 0; // rebinding every frame would rebuild the pass's binding set
+			double LastStepTime = -1.0;
+			bool Reset = true;
+			// Shared with the readback's callback, which runs at a later frame's start.
+			std::shared_ptr<std::optional<Internal::ExposureReadout>> Readout = std::make_shared<std::optional<Internal::ExposureReadout>>();
+		};
+		std::vector<ExposureView> ExposureViews;
+		std::unique_ptr<Internal::FullscreenShader> AutoExposureHistogramShader;
+		std::unique_ptr<Internal::FullscreenShader> AutoExposureAdaptShader;
+		bool AutoExposureFailed = false;
+		bool AutoExposureDispatchWarned = false;
+		bool ExposureReadback = false;
+		uint64_t ExposureOrdinalFrame = UINT64_MAX;
+		uint32_t ExposureOrdinal = 0;
+		std::chrono::steady_clock::time_point Epoch = std::chrono::steady_clock::now();
+
 		bool Active = false;
 		bool Skipped = false;
 		Framebuffer* Caller = nullptr;
@@ -234,6 +262,108 @@ namespace Dingo
 			DestroyAndDelete(chain.Apply);
 			DestroyAndDelete(chain.Raw);
 			DestroyAndDelete(chain.Blurred);
+		}
+
+		static void Release(ExposureView& view)
+		{
+			DestroyAndDelete(view.Histogram);
+			DestroyAndDelete(view.Adapt);
+			DestroyAndDelete(view.State);
+			DestroyAndDelete(view.Bins);
+		}
+
+		// Every HDR End takes one, measured or not, so switching auto exposure on for one view never shifts another's.
+		uint32_t NextExposureOrdinal(uint64_t frame)
+		{
+			if (ExposureOrdinalFrame != frame)
+			{
+				ExposureOrdinalFrame = frame;
+				ExposureOrdinal = 0;
+			}
+			return ExposureOrdinal++;
+		}
+
+		bool MeasureExposure(SceneTarget& target, uint64_t frame, uint32_t ordinal)
+		{
+			if (AutoExposureFailed)
+				return false;
+			if (!AutoExposureHistogramShader)
+			{
+				AutoExposureHistogramShader = std::make_unique<Internal::FullscreenShader>("AutoExposureHistogram", "AutoExposure.glsl", std::vector<ShaderDefine>{ { "DE_AE_HISTOGRAM", "" } });
+				AutoExposureAdaptShader = std::make_unique<Internal::FullscreenShader>("AutoExposureAdapt", "AutoExposure.glsl", std::vector<ShaderDefine>{ { "DE_AE_ADAPT", "" } });
+			}
+
+			if (ExposureViews.size() <= ordinal)
+				ExposureViews.resize(ordinal + 1);
+			ExposureView& view = ExposureViews[ordinal];
+			if (!view.State)
+			{
+				const Internal::ExposureReadout initial;
+				const std::array<uint32_t, 256> zeros = {};
+				view.State = GraphicsBuffer::CreateStorageBuffer(sizeof(initial), "AutoExposure state", &initial);
+				view.Bins = GraphicsBuffer::CreateStorageBuffer(sizeof(zeros), "AutoExposure bins", zeros.data());
+				view.Histogram = ComputePass::Create(ComputePassParams().SetDebugName("AutoExposure histogram").SetShader(AutoExposureHistogramShader->GetShader()));
+				view.Adapt = ComputePass::Create(ComputePassParams().SetDebugName("AutoExposure adapt").SetShader(AutoExposureAdaptShader->GetShader()));
+				if (!view.State || !view.Bins || !view.Histogram || !view.Adapt)
+				{
+					Release(view);
+					AutoExposureFailed = true;
+					DE_CORE_ERROR("PostProcessStack: creating the auto exposure passes failed; exposure stays manual.");
+					return false;
+				}
+				view.Histogram->SetStorageBuffer(3, view.Bins);
+				view.Histogram->SetSampler(2, Renderer::GetClampSampler());
+				view.Adapt->SetStorageBuffer(3, view.Bins);
+				view.Adapt->SetStorageBuffer(4, view.State);
+				view.BoundSourceId = 0;
+				view.LastStepTime = -1.0;
+				view.Reset = true;
+			}
+
+			Framebuffer* source = target.Resolved ? target.Resolved : target.Target;
+			Texture* sourceTexture = source->GetAttachment(0);
+			if (view.BoundSourceId != sourceTexture->GetId())
+			{
+				view.Histogram->SetTexture(1, sourceTexture);
+				view.BoundSourceId = sourceTexture->GetId();
+			}
+
+			const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - Epoch).count();
+			const uint32_t width = source->GetWidth();
+			const uint32_t height = source->GetHeight();
+			const Internal::AutoExposurePush push = Internal::MakeAutoExposurePush(Settings.AutoExposure, Internal::AutoExposureStep(now, view.LastStepTime), view.Reset, width, height);
+			view.Histogram->SetPushConstants(&push, sizeof(push));
+			view.Adapt->SetPushConstants(&push, sizeof(push));
+
+			// A 16 x 16 group covers 32 x 32 pixels: one thread per 2 x 2 block.
+			Renderer::BeginGpuTimer("AutoExposure");
+			const bool recorded = Renderer::Dispatch(view.Histogram, (width + 31u) / 32u, (height + 31u) / 32u)
+				&& Renderer::Dispatch(view.Adapt, 1);
+			Renderer::EndGpuTimer();
+			if (!recorded)
+			{
+				if (!AutoExposureDispatchWarned)
+				{
+					DE_CORE_WARN("PostProcessStack: an auto exposure dispatch failed; the view keeps its previous exposure.");
+					AutoExposureDispatchWarned = true;
+				}
+				return false;
+			}
+			view.Reset = false;
+			view.LastStepTime = now;
+
+			if (ExposureReadback && frame % 4 == 0)
+			{
+				view.State->ReadBack([readout = view.Readout](const std::vector<uint8_t>& bytes)
+				{
+					if (bytes.size() < sizeof(Internal::ExposureReadout))
+						return;
+					Internal::ExposureReadout state;
+					std::memcpy(&state, bytes.data(), sizeof(state));
+					*readout = state;
+				});
+			}
+			return true;
 		}
 
 		static void Release(SceneTarget& target)
@@ -763,6 +893,15 @@ namespace Dingo
 		for (Data::SceneTarget& target : m_Data->Targets)
 			Data::Release(target);
 		m_Data->Targets.clear();
+		for (Data::ExposureView& view : m_Data->ExposureViews)
+			Data::Release(view);
+		m_Data->ExposureViews.clear();
+		m_Data->AutoExposureHistogramShader.reset();
+		m_Data->AutoExposureAdaptShader.reset();
+		m_Data->AutoExposureFailed = false;
+		m_Data->AutoExposureDispatchWarned = false;
+		m_Data->ExposureOrdinalFrame = UINT64_MAX;
+		m_Data->ExposureOrdinal = 0;
 		m_Data->ToneMapShader.reset();
 		m_Data->BloomPrefilterShader.reset();
 		m_Data->BloomDownsampleShader.reset();
@@ -897,6 +1036,7 @@ namespace Dingo
 			data.Stats.AmbientOcclusionScenes = 0;
 			data.Stats.AntiAliasedScenes = 0;
 			data.Stats.DitheredScenes = 0;
+			data.Stats.AutoExposureScenes = 0;
 		}
 		++data.Stats.Scenes;
 		data.Stats.AntiAliasing = settings.AntiAliasing.Mode == AntiAliasingMode::MSAA && samples == 1 ? AntiAliasingMode::None : settings.AntiAliasing.Mode;
@@ -992,6 +1132,30 @@ namespace Dingo
 		data.VolumeGrid = glm::vec4(0.0f);
 	}
 
+	void Internal::PostProcessAccess::SetExposureReadback(PostProcessStack& post, bool enabled)
+	{
+		PostProcessStack::Data& data = *post.m_Data;
+		// A read from an earlier session of the readback must never pass for a new one.
+		if (enabled && !data.ExposureReadback)
+			for (PostProcessStack::Data::ExposureView& view : data.ExposureViews)
+				view.Readout->reset();
+		data.ExposureReadback = enabled;
+	}
+
+	std::optional<Internal::ExposureReadout> Internal::PostProcessAccess::GetExposureState(const PostProcessStack& post, uint32_t view)
+	{
+		const PostProcessStack::Data& data = *post.m_Data;
+		if (!data.ExposureReadback || view >= data.ExposureViews.size())
+			return std::nullopt;
+		return *data.ExposureViews[view].Readout;
+	}
+
+	void Internal::PostProcessAccess::ResetExposure(PostProcessStack& post)
+	{
+		for (PostProcessStack::Data::ExposureView& view : post.m_Data->ExposureViews)
+			view.Reset = true;
+	}
+
 	Texture* Internal::PostProcessAccess::RefreshSceneDepth(PostProcessStack& post, bool current)
 	{
 		PostProcessStack::Data& data = *post.m_Data;
@@ -1037,6 +1201,12 @@ namespace Dingo
 				Renderer::EndGpuTimer();
 				++data.Stats.AntiAliasedScenes;
 			}
+
+			// After the resolve and AO, before bloom adds anything: the scene as it will be displayed.
+			const uint64_t frame = Renderer::GetFrameIndex();
+			const uint32_t exposureOrdinal = data.NextExposureOrdinal(frame);
+			if (data.Settings.AutoExposure.Enabled && data.MeasureExposure(target, frame, exposureOrdinal))
+				++data.Stats.AutoExposureScenes;
 
 			const BloomSettings& bloom = data.Settings.Bloom;
 			const bool blooms = bloom.Enabled && FiniteOr(bloom.Intensity, 0.0f) > 0.0f;

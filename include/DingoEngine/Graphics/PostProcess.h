@@ -78,6 +78,46 @@ namespace Dingo
 		float Strength = 1.0f;
 	};
 
+	/// Measures the HDR scene on the GPU every frame and adapts an exposure toward it over time, the
+	/// way an eye adjusts walking from a dark room into sunlight: a 256-bin histogram of the scene's
+	/// luma, with the darkest and brightest fractions left out, steered so the average lands on Key.
+	/// Everything here is in encoded units: the scene target holds sRGB-encoded values, so one
+	/// stop here is about 2.4 linear stops. Needs PostProcessSettings::Enabled; ignored without
+	/// it. Each Begin of a frame keeps its own adapted value, and the first frame a view uses it
+	/// starts at the measured exposure rather than fading in. Every value is clamped on read and
+	/// a non-finite one falls back to its default.
+	struct AutoExposureSettings
+	{
+		bool Enabled = false; ///< Off by default; the frame is then exactly as without this setting.
+		/// The darkest luma the histogram resolves, in stops of encoded luma (0 = display white);
+		/// anything darker counts as black and is left out.
+		float MinLuminanceEV = -8.0f;
+		/// The brightest luma the histogram resolves; brighter pixels count in its top bin. At least
+		/// 1 stop above MinLuminanceEV.
+		float MaxLuminanceEV = 5.0f;
+		/// The fraction of the measured pixels, darkest first, left out of the average: 0..1.
+		float LowPercentile = 0.10f;
+		/// Where the brightest pixels start being left out: 0..1. Less than 0.01 above
+		/// LowPercentile, the average is taken over a 0.01-wide window around their midpoint.
+		float HighPercentile = 0.90f;
+		/// 0 weighs every pixel the same; up to 1 weighs the centre of the view more.
+		float CentreWeight = 0.0f;
+		/// The average encoded luma the exposed scene is steered to: 0.46 is mid grey (0.18
+		/// linear). Clamped to 0.0001..64.
+		float Key = 0.46f;
+		/// The lowest automatic exposure, in stops: how far a bright scene is darkened. Clamped
+		/// to -20..20.
+		float MinExposure = -1.5f;
+		/// The highest automatic exposure, in stops: how far a dark scene is brightened. Clamped
+		/// to MinExposure..20.
+		float MaxExposure = 3.0f;
+		/// How fast the exposure falls toward a brighter scene, per second: 3 settles most of the
+		/// way in a third of a second. Clamped to 0.01..1000.
+		float AdaptToBrightSpeed = 3.0f;
+		/// How fast the exposure rises toward a darker scene, per second. Clamped to 0.01..1000.
+		float AdaptToDarkSpeed = 1.0f;
+	};
+
 	/// Darkens creases, corners and the ground under things, from the scene's depth: Scalable
 	/// Ambient Obscurance (McGuire, Mara and Luebke 2012), 12 taps a pixel and a depth-aware blur.
 	/// It multiplies the whole HDR colour after the opaque 3D pass, since a forward renderer can't
@@ -165,6 +205,8 @@ namespace Dingo
 		/// Applied by the tone map, last before its 8-bit write, so FXAA runs on the dithered
 		/// image. Ignored with Enabled false: anti-aliasing alone never rounds from float.
 		DitherSettings Dither;
+		/// Measured after ambient occlusion and the MSAA resolve, before bloom.
+		AutoExposureSettings AutoExposure;
 	};
 
 	/// The 3D pass's post chain. Begin redirects the draws that follow into a scene target (RGBA16F
@@ -264,6 +306,8 @@ namespace Dingo
 			/// Of Scenes, the ones whose tone map added dither noise: not those with it off, nor
 			/// those whose destination made it skip (floating point, sRGB).
 			uint32_t DitheredScenes = 0;
+			/// Of Scenes, the ones whose exposure was measured and adapted (AutoExposureSettings).
+			uint32_t AutoExposureScenes = 0;
 			/// The last scene's anti-aliasing mode, None before any ran.
 			AntiAliasingMode AntiAliasing = AntiAliasingMode::None;
 			/// The samples a pixel the last scene used: 1 unless it was multisampled, and then the count
