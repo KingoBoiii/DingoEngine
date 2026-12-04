@@ -1,5 +1,5 @@
 // Renderer3D's irradiance probe spheres (F4 "Renderer3D global illumination"): one instance per composed probe across
-// the scene's volumes, a 96-vertex sphere built from gl_VertexIndex, shaded with the probe's SH L1 irradiance / pi by
+// the scene's volumes, a 96-vertex sphere built from gl_VertexIndex, shaded with the probe's SH L1 + ZH3 irradiance / pi by
 // normal, or red where the bake marked the probe inactive. CameraData at 0, DE_GIVolumes at 1, DE_GIProbes at 2.
 
 #type vertex
@@ -73,16 +73,17 @@ void main()
 	ivec3 counts = volume.Counts.xyz;
 	int local = probe - volume.Counts.w;
 	ivec3 coords = ivec3(local % counts.x, (local / counts.x) % counts.y, local / (counts.x * counts.y));
-	vec4 c0 = GIProbes[probe * 4];
-	vec4 c1 = GIProbes[probe * 4 + 1];
-	vec4 c2 = GIProbes[probe * 4 + 2];
-	vec4 c3 = GIProbes[probe * 4 + 3];
+	vec4 c0 = GIProbes[probe * k_GIProbeVec4s];
+	vec4 c1 = GIProbes[probe * k_GIProbeVec4s + 1];
+	vec4 c2 = GIProbes[probe * k_GIProbeVec4s + 2];
+	vec4 c3 = GIProbes[probe * k_GIProbeVec4s + 3];
+	vec3 c4 = GIProbes[probe * k_GIProbeVec4s + 4].rgb;
 	vec3 center = volume.Origin.xyz + vec3(coords) * volume.Spacing.xyz + vec3(c1.w, c2.w, c3.w);
 	float radius = 0.12 * min(volume.Spacing.x, min(volume.Spacing.y, volume.Spacing.z));
 
 	vec3 normal = ProbeSphereVertex(gl_VertexIndex);
 	gl_Position = ViewProjection * vec4(center + normal * radius, 1.0);
-	v_Color = c0.w < 0.0 ? vec3(1.0, 0.0, 0.0) : LinearToSrgb(DE_GIShL1IrradianceOverPi(c0.rgb, c1.rgb, c2.rgb, c3.rgb, normal));
+	v_Color = c0.w < 0.0 ? vec3(1.0, 0.0, 0.0) : LinearToSrgb(DE_GIShL1Zh3IrradianceOverPi(c0.rgb, c1.rgb, c2.rgb, c3.rgb, c4, normal));
 }
 
 #type fragment

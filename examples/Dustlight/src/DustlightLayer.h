@@ -58,12 +58,18 @@ namespace Dingo
 		Entity GetRoomVolume() const { return m_RoomVolume; }
 		Entity GetSphereVolume() const { return m_SphereVolume; }
 		Entity GetRaymarchVolume() const { return m_RaymarchVolume; }
+		Entity GetGIVolume() const { return m_GIVolume; }
+		bool IsGlobalIlluminationStale() const;
+		void SetCaptureTarget(Framebuffer* target) { m_CaptureTarget = target; }
 		Entity GetDustEmitter() const { return m_Dust.GetEmitter(); }
 
 	private:
 		void BuildCamera();
 		void BuildSun();
 		void BuildFog();
+		void BuildGlobalIllumination();
+		void LoadGlobalIllumination();
+		bool BakeGlobalIllumination();
 
 	private:
 		SceneManager m_SceneManager;
@@ -83,6 +89,8 @@ namespace Dingo
 		Entity m_RoomVolume;
 		Entity m_SphereVolume;
 		Entity m_RaymarchVolume;
+		Entity m_GIVolume;
+		Framebuffer* m_CaptureTarget = nullptr;
 
 		SunState m_Sun;
 		float m_SunTime = 15.0f;

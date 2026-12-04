@@ -898,12 +898,12 @@ namespace Dingo
 			if (expected.C[0].w < 0.0f)
 				++inactive;
 			bool probeBad = false;
-			for (int v = 0; v < 4; ++v)
+			for (int v = 0; v < static_cast<int>(std::size(expected.C)); ++v)
 			{
 				for (int k = 0; k < 4; ++k)
 				{
 					const float want = expected.C[v][k];
-					const float got = gpu[(firstProbe + probe) * 16 + v * 4 + k];
+					const float got = gpu[(firstProbe + probe) * (sizeof(GI::ComposedProbe) / sizeof(float)) + v * 4 + k];
 					const double error = std::abs(static_cast<double>(got) - want);
 					worst = std::max(worst, error);
 					if (!(error <= 1e-3 + 1e-3 * std::abs(want)))
@@ -994,12 +994,13 @@ namespace Dingo
 		{
 			const char* Label;
 			char Letter;
+			char SmoothLetter;
 			size_t Normal;
 			size_t On;
 			size_t Disabled;
 			size_t NoVolume;
 		};
-		for (const View& view : { View{ "PBR", 'a', 2, 14, 15, 16 }, View{ "lit", 'd', 13, 17, 18, 19 } })
+		for (const View& view : { View{ "PBR", 'a', 'g', 2, 14, 15, 16 }, View{ "lit", 'd', 'h', 13, 17, 18, 19 } })
 		{
 			const float normal = LumaAt(m_Pixels[view.Normal], m_ViewProjection, k_LitPoint);
 			const float sunlit = LumaAt(m_Pixels[view.On], m_ViewProjection, k_LitPoint);
@@ -1014,6 +1015,8 @@ namespace Dingo
 				std::format("GI 10{}: the {} GI-only view of a directly sunlit floor point reads far below its normal render (view {:.4f}, normal {:.4f})", view.Letter, view.Label, sunlit, normal));
 			Check(closed >= 0.0f && open > 2.0f * closed && open > flatOpen,
 				std::format("GI 10{}: the {} GI-only view keeps the open half above the closed half and above the flat ambient (open {:.4f}, closed {:.4f}, flat {:.4f})", static_cast<char>(view.Letter + 1), view.Label, open, closed, flatOpen));
+			Check(std::abs(sunlit - open) <= 0.25f * open,
+				std::format("GI 10{}: the {} GI-only view reads the sunlit and the open floor alike, so a bright wall patch does not ring (sunlit {:.4f}, open {:.4f})", view.SmoothLetter, view.Label, sunlit, open));
 			Check(SameBytes(m_Pixels[view.Disabled], m_Pixels[view.NoVolume]) && !SameBytes(m_Pixels[view.On], m_Pixels[view.Disabled])
 					&& std::abs(flatOpen - flatClosed) <= 0.02f * flatOpen && std::abs(flatOpen - k_AmbientGrey) <= 0.02f,
 				std::format("GI 10{}: the {} GI-only view with GI disabled equals the one with no volume and shows the flat ambient colour (open {:.4f}, closed {:.4f}, ambient {:.2f})",
@@ -1052,7 +1055,7 @@ namespace Dingo
 		uint32_t inactiveRed = 0;
 		for (uint32_t probe = 0; probe < m_ProbeCount; ++probe)
 		{
-			const float* record = gpu + static_cast<size_t>(probe) * 16;
+			const float* record = gpu + static_cast<size_t>(probe) * (sizeof(GI::ComposedProbe) / sizeof(float));
 			const glm::uvec3 counts = m_Baked.Counts;
 			const glm::vec3 coords(static_cast<float>(probe % counts.x), static_cast<float>((probe / counts.x) % counts.y), static_cast<float>(probe / (counts.x * counts.y)));
 			const glm::vec3 centre = m_Baked.LocalOrigin + coords * m_Baked.Spacing + glm::vec3(record[7], record[11], record[15]);

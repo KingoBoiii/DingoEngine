@@ -8,12 +8,17 @@
 #include <string>
 #include <vector>
 
-// The .dgi v1 layout, little-endian. A 72-byte header (magic "DGI1", version, counts, local origin, spacing,
+// The .dgi v2 layout, little-endian. A 72-byte header (magic "DGI1", version, counts, local origin, spacing,
 // SH order, channel count, section count, bake hash, CRC-32 of the whole file with this field zeroed, a reserved word), then
 // the channel table (kind, direction: 16 B each), the section table (kind, reserved, offset, size: 24 B
 // each) and the section payloads, each 4-byte aligned.
 namespace Dingo::Internal
 {
+
+	// Per channel per probe: SH L2, nine rgb coefficients as 27 half floats plus one zero half, two per word.
+	constexpr uint32_t k_DgiShCoefficients = 9;
+	constexpr uint32_t k_DgiShWords = 14;
+	static_assert(k_DgiShWords * 2 == k_DgiShCoefficients * 3 + 1);
 
 	enum class DgiSection : uint32_t
 	{

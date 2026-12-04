@@ -21,6 +21,7 @@ On Linux the executable is `build/bin/Debug-linux-x86_64/Dustlight/Dustlight`.
 - Dust motes drifting in the beams, and a raymarch fog volume in the west alcove.
 - Props: a wooden table, a brass vase, crates, and a grid of 24 spheres (roughness left to
   right, metallic bottom to top) next to an emissive sphere that blooms.
+- Baked global illumination: one irradiance volume over the hall (12 x 5 x 16 m, 1 m probe spacing) in `assets/gi/hall.dgi`, baked from eight sun directions along the day's path. The hall's walls, floor and ceiling are static meshes, so the sun's light bounces off the floor patches onto the shadowed floor and walls, and the volume's probes light the room's fog too.
 - Four environments: three HDR panoramas (sunny sky, Venice sunset, moonless night), baked over the first frames, one per frame, then switched instantly, and a procedural sky whose sun disc, colour and re-baked lighting follow the time of day.
 
 ## Controls
@@ -36,14 +37,15 @@ The panel has the time of day, the environment, the shadow filter (PCF, PCSS or 
 quality, widest penumbra and penumbra tint, the sun's angular size and the lantern's radius,
 volumetric fog on/off, the froxel grid size, temporal blending, the debug view, the raymarch switch
 and resolution, the room and sphere volumes and their density, the lantern, the procedural sky's
-turbidity and sun disc, the dust motes, and the GPU timers `Shadows`, `Renderer3D`, `Volumetrics`,
+turbidity and sun disc, the dust motes, the global illumination switch and intensity with the baked probe count and a staleness check (the engine's F4 panel has the "GI only" view and the probe spheres), and the GPU timers `Shadows`, `Renderer3D`, `Volumetrics`,
 `VolumeRaymarch` and `Environment`.
 
 ## Flags
 
 | Flag | Effect |
 |---|---|
-| `--check` | Steps through the feature switches, logs `[PASS]`/`[FAIL]` lines, `Dustlight cost: ...` and `DUSTLIGHT CHECK: N passed, M failed`, then closes |
+| `--check` | Steps through the feature switches, logs `[PASS]`/`[FAIL]` lines, `Dustlight cost: ...` and `DUSTLIGHT CHECK: N passed, M failed`, then closes. The global illumination stages render offscreen and read back a shadowed floor point: the sun's bounce is lit, the volume isn't stale, and the luma follows the sun without jumps |
+| `--bake-gi` | Bakes the hall's irradiance volume on the CPU, writes `assets/gi/hall.dgi` (the working directory is the example's directory), logs the probe count and time, then closes. Run it after changing the room or the sun path |
 | `--env=0\|1\|2\|3` | Starts on that environment |
 | `--time=<hours>` | Starts at that time of day (0 to 24; the sun is up from 7 to 18) |
 | `--view=1\|2\|3` | Starts at that camera preset |
@@ -56,6 +58,16 @@ turbidity and sun disc, the dust motes, and the GPU timers `Shadows`, `Renderer3
 | `--shadow-layer=on\|off` | PCSS second depth layer for blocker search (default `on`) |
 
 The engine's own flags apply too (`--graphics=vulkan|dx11|dx12`, `--window=WxH`, ...).
+
+## Global illumination
+
+The hall is lit by `GIVolumeComponent` and `GIBake` (see [Global illumination](../../docs/global-illumination.md)).
+`--bake-gi` runs `GIBake` once the scene is built and saves the result; a normal run loads
+`assets/gi/hall.dgi` through the AssetManager and sets it as the component's `Data`. If the file is
+missing, a warning is logged and the example runs without GI. The `Bake.SunDirections` are
+`SunCycle::Evaluate` at eight hours from 7 to 18 (the sun's whole path), so the sun's bounce follows
+the time of day between the keys. A changed room, material colour or sun path makes the volume stale (the
+panel's "Check staleness" button says so): bake again.
 
 ## Assets
 

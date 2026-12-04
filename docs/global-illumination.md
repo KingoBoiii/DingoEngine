@@ -8,13 +8,17 @@ brightens the walls around it. The work is in progress (plan
 ## Data
 
 `IrradianceVolumeData` (`DingoEngine/Graphics/IrradianceVolume.h`) is a box grid of probes, stored
-as a `.dgi` file (`Load`, `Save`). Each probe holds SH L1 irradiance in separate channels:
+as a `.dgi` file (`Load`, `Save`). Each probe holds baked SH L2 irradiance (9 coefficients) in separate channels:
 
 - `Sky`: the response to a uniform sky of radiance 1;
 - `Static`: emissive surfaces at their baked strength;
 - `Sun[k]`: bounce light from a directional light of decoded colour 1 travelling along the k-th
   baked direction (up to 16, in path order). Direct sunlight is never baked; it stays the live,
   shadowed light.
+
+The runtime record keeps L1 plus a ZH3 zonal term, 56 B per channel plus a fixed 488 B per probe (1048 B with 8 sun keys, the sky and the emissive channel). L1 alone rings: a probe above a bright
+sunlit floor made up-facing bounce read 0. `.dgi` version 2 holds the L2 sources; older bakes are refused and must
+be rebaked.
 
 Positions are relative to the volume's entity, so a room carries its GI wherever it is placed.
 

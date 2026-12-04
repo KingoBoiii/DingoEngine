@@ -1,5 +1,6 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/GICompose.h"
+#include "DingoEngine/Graphics/GIShaderMath.h"
 #include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
 
 #include <algorithm>
@@ -9,6 +10,8 @@
 
 namespace Dingo::Internal::GI
 {
+
+	static_assert(sizeof(ComposedProbe) == 16 * GlslGi::k_GIProbeVec4s);
 
 	namespace
 	{
@@ -147,20 +150,20 @@ namespace Dingo::Internal::GI
 	{
 		const uint32_t state0 = source[static_cast<size_t>(probe) * 2];
 		const uint32_t state1 = source[static_cast<size_t>(probe) * 2 + 1];
-		glm::vec3 coefficients[4] = {};
+		glm::vec3 coefficients[k_DgiShCoefficients] = {};
 		for (uint32_t channel = 0; channel < channelCount; ++channel)
 		{
 			const glm::vec3 scale = scales[channel];
 			if (scale == glm::vec3(0.0f))
 				continue;
-			const uint32_t* words = source + static_cast<size_t>(probeCount) * 2 + (static_cast<size_t>(channel) * probeCount + probe) * 6;
-			float halves[12];
-			for (uint32_t w = 0; w < 6; ++w)
+			const uint32_t* words = source + static_cast<size_t>(probeCount) * 2 + (static_cast<size_t>(channel) * probeCount + probe) * k_DgiShWords;
+			float halves[2 * k_DgiShWords];
+			for (uint32_t w = 0; w < k_DgiShWords; ++w)
 			{
 				halves[w * 2] = UnpackHalfWord(words[w], 0);
 				halves[w * 2 + 1] = UnpackHalfWord(words[w], 1);
 			}
-			for (uint32_t i = 0; i < 4; ++i)
+			for (uint32_t i = 0; i < k_DgiShCoefficients; ++i)
 				coefficients[i] += scale * glm::vec3(halves[i * 3], halves[i * 3 + 1], halves[i * 3 + 2]);
 		}
 
@@ -169,6 +172,8 @@ namespace Dingo::Internal::GI
 		out.C[1] = glm::vec4(coefficients[1], UnpackHalfWord(state0, 0));
 		out.C[2] = glm::vec4(coefficients[2], UnpackHalfWord(state0, 1));
 		out.C[3] = glm::vec4(coefficients[3], UnpackHalfWord(state1, 0));
+		const glm::vec3 axis = GlslGi::DE_GIZh3Axis(coefficients[1], coefficients[2], coefficients[3]);
+		out.C[4] = glm::vec4(GlslGi::DE_GIZh3Coefficient(coefficients[4], coefficients[5], coefficients[6], coefficients[7], coefficients[8], axis), 0.0f);
 		return out;
 	}
 

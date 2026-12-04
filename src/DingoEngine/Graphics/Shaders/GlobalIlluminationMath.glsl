@@ -1,6 +1,6 @@
 // Irradiance-probe terms shared by the GI baker, the compose pass and the lit shaders: octahedral mapping,
-// SH L1 projection and evaluation, and the DDGI probe weight. Include <DingoEngine/Ibl.glsl> first (DE_ShBasis,
-// DE_ShLambertOverPi). Stays in the GLSL subset that compiles as C++ over GLM, so the baker and
+// SH L2 projection and evaluation, the L1 + ZH3 runtime reduction, and the DDGI probe weight. Include <DingoEngine/Ibl.glsl> first (DE_ShBasis,
+// DE_ShLambertOverPi, DE_ShIrradiance). Stays in the GLSL subset that compiles as C++ over GLM, so the baker and
 // GIBakerTests.cpp run this text.
 //
 // Stored SH coefficients are already convolved with the cosine lobe and divided by pi, so evaluating them
@@ -52,15 +52,49 @@ vec3 DE_GIVisibilityTexelDirection(int x, int y)
 	return DE_GIOctDecode(uv * 2.0f - vec2(1.0f));
 }
 
-// Weight of a radiance sample along d for stored coefficient i (0..3) of an L1 projection.
-float DE_GIShL1ProjectionWeight(int i, vec3 d)
+// Weight of a radiance sample along d for stored coefficient i (0..8) of an L2 projection.
+float DE_GIShProjectionWeight(int i, vec3 d)
 {
-	return DE_ShBasis(i, d) * DE_ShLambertOverPi(i == 0 ? 0 : 1);
+	return DE_ShBasis(i, d) * DE_ShLambertOverPi(i == 0 ? 0 : (i < 4 ? 1 : 2));
 }
 
 vec3 DE_GIShL1IrradianceOverPi(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 n)
 {
 	return max(c0 * DE_ShBasis(0, n) + c1 * DE_ShBasis(1, n) + c2 * DE_ShBasis(2, n) + c3 * DE_ShBasis(3, n), vec3(0.0f));
+}
+
+vec3 DE_GIShL2IrradianceOverPi(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5, vec3 c6, vec3 c7, vec3 c8, vec3 n)
+{
+	return max(DE_ShIrradiance(c0, c1, c2, c3, c4, c5, c6, c7, c8, n), vec3(0.0f));
+}
+
+// A combined probe is k_GIProbeVec4s vec4s: C0..C3 as DE_GIShL1IrradianceOverPi's inputs (the w of each is probe
+// state), C4 = (the L2 band's zonal coefficient about DE_GIZh3Axis of C1..C3, 0).
+const int k_GIProbeVec4s = 5;
+
+// The summed L1's dominant direction, Rec.709-luminance weighted per coefficient (x, y, z from SH order y, z, x); +y when L1 is zero.
+vec3 DE_GIZh3Axis(vec3 c1, vec3 c2, vec3 c3)
+{
+	const vec3 w = vec3(0.2126f, 0.7152f, 0.0722f);
+	vec3 a = vec3(dot(c3, w), dot(c1, w), dot(c2, w));
+	float l2 = dot(a, a);
+	return l2 > 1e-24f ? a * (1.0f / sqrt(l2)) : vec3(0.0f, 1.0f, 0.0f);
+}
+
+// The L2 band's zonal part about the unit axis: sqrt(4 pi / 5) * sum of c_m Y2m(axis), so the band
+// contributes z * Y20(dot(n, axis)) = z * 0.315392 * (3 t^2 - 1).
+vec3 DE_GIZh3Coefficient(vec3 c4, vec3 c5, vec3 c6, vec3 c7, vec3 c8, vec3 axis)
+{
+	return (c4 * DE_ShBasis(4, axis) + c5 * DE_ShBasis(5, axis) + c6 * DE_ShBasis(6, axis)
+		+ c7 * DE_ShBasis(7, axis) + c8 * DE_ShBasis(8, axis)) * 1.5853309f;
+}
+
+vec3 DE_GIShL1Zh3IrradianceOverPi(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 zh, vec3 n)
+{
+	vec3 axis = DE_GIZh3Axis(c1, c2, c3);
+	float t = dot(n, axis);
+	return max(c0 * DE_ShBasis(0, n) + c1 * DE_ShBasis(1, n) + c2 * DE_ShBasis(2, n) + c3 * DE_ShBasis(3, n)
+		+ zh * (0.315392f * (3.0f * t * t - 1.0f)), vec3(0.0f));
 }
 
 // The cage is the 8 probes around a point: grid is (biased position - local origin) / spacing.

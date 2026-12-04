@@ -8,6 +8,7 @@ namespace Dingo
 	struct LaunchOptions
 	{
 		bool Check = false;
+		bool BakeGI = false;
 		int Environment = 0;
 		float TimeHours = 15.0f;
 		bool NoRaymarch = false;

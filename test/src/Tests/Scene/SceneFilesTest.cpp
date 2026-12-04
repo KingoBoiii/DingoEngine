@@ -1,5 +1,7 @@
 #include "SceneFilesTest.h"
 
+#include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
+
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -70,7 +72,7 @@ namespace
 		data.Channels = { GIChannel{ GIChannelKind::Sky, glm::vec3(0.0f) }, GIChannel{ GIChannelKind::Static, glm::vec3(0.0f) } };
 		data.VisibilityTilesPerRow = 1;
 		data.ProbeState.assign(4, 0);
-		data.ChannelSh.assign(12, 0);
+		data.ChannelSh.assign(data.Channels.size() * Internal::k_DgiShWords, 0);
 		data.Visibility.assign(static_cast<size_t>(data.GetVisibilityWidth()) * data.GetVisibilityHeight() * 2, 0);
 		return data;
 	}

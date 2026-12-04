@@ -93,7 +93,7 @@ TEST_CASE(".dgi: an unknown section is skipped")
 	CHECK(SameData(data, *decoded));
 }
 
-TEST_CASE(".dgi: a newer version, a bad CRC and a truncated file are refused")
+TEST_CASE(".dgi: a newer or older version, an L1 file, a bad CRC and a truncated file are refused")
 {
 	const std::vector<uint8_t> good = EncodeIrradianceVolume(SampleData());
 	std::string error;
@@ -104,6 +104,20 @@ TEST_CASE(".dgi: a newer version, a bad CRC and a truncated file are refused")
 	Recrc(newer);
 	CHECK_FALSE(DecodeIrradianceVolume(newer.data(), newer.size(), &error).has_value());
 	CHECK(error.find("newer") != std::string::npos);
+
+	std::vector<uint8_t> older = good;
+	const uint32_t oldVersion = 1;
+	std::memcpy(older.data() + 4, &oldVersion, 4);
+	Recrc(older);
+	CHECK_FALSE(DecodeIrradianceVolume(older.data(), older.size(), &error).has_value());
+	CHECK(error.find("rebake") != std::string::npos);
+
+	std::vector<uint8_t> l1 = good;
+	const uint32_t shOrder = 1;
+	std::memcpy(l1.data() + 44, &shOrder, 4);
+	Recrc(l1);
+	CHECK_FALSE(DecodeIrradianceVolume(l1.data(), l1.size(), &error).has_value());
+	CHECK(error.find("SH order") != std::string::npos);
 
 	std::vector<uint8_t> corrupt = good;
 	corrupt[corrupt.size() / 2] ^= 0x40;

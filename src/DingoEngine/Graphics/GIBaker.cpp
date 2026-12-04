@@ -1,64 +1,14 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/GIBaker.h"
 #include "DingoEngine/Core/Jobs.h"
+#include "DingoEngine/Graphics/GIShaderMath.h"
 #include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
-
-#include <glm/gtc/bitfield.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
-
-#pragma push_macro("min")
-#pragma push_macro("max")
-#undef min
-#undef max
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#endif
-namespace
-{
-namespace GlslGi
-{
-	using glm::vec2;
-	using glm::vec3;
-	using glm::vec4;
-	using glm::abs;
-	using glm::asin;
-	using glm::atan;
-	using glm::bitfieldReverse;
-	using glm::clamp;
-	using glm::cos;
-	using glm::dot;
-	using glm::exp2;
-	using glm::floor;
-	using glm::ivec3;
-	using glm::length;
-	using glm::log2;
-	using glm::max;
-	using glm::min;
-	using glm::mix;
-	using glm::normalize;
-	using glm::pow;
-	using glm::sin;
-	using glm::sqrt;
-	using glm::step;
-	using uint = std::uint32_t;
-
-#include "DingoEngine/Graphics/Shaders/Brdf.glsl"
-#include "DingoEngine/Graphics/Shaders/Environment.glsl"
-#include "DingoEngine/Graphics/Shaders/Ibl.glsl"
-#include "DingoEngine/Graphics/Shaders/GlobalIlluminationMath.glsl"
-}
-}
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-#pragma pop_macro("max")
-#pragma pop_macro("min")
 
 namespace Dingo::Internal::GI
 {
@@ -81,6 +31,7 @@ namespace Dingo::Internal::GI
 		constexpr uint32_t k_Interior = static_cast<uint32_t>(GlslGi::k_GIVisibilityInterior);
 		constexpr uint64_t k_MaxCachedHits = 1ull << 26;
 		constexpr uint32_t k_MaxChannels = 2 + IrradianceVolumeData::k_MaxSunChannels;
+		constexpr uint32_t k_Coefficients = k_DgiShCoefficients;
 		static_assert(static_cast<uint32_t>(GlslGi::k_GIVisibilityTile) == k_Tile && k_Interior + 2 == k_Tile);
 
 		struct Triangle
@@ -528,18 +479,43 @@ namespace Dingo::Internal::GI
 
 		glm::vec3 EvaluateField(const std::vector<glm::vec3>& field, uint32_t channel, uint32_t probe, const glm::vec3& normal) const
 		{
-			const glm::vec3* c = &field[(static_cast<size_t>(channel) * Probes + probe) * 4];
-			return GlslGi::DE_GIShL1IrradianceOverPi(c[0], c[1], c[2], c[3], normal);
+			const glm::vec3* c = &field[(static_cast<size_t>(channel) * Probes + probe) * k_Coefficients];
+			return GlslGi::DE_GIShL2IrradianceOverPi(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], normal);
+		}
+
+		// Abutting boxes (a wall's top under a ceiling slab) give a probe opposite normals that cancel in the sum and
+		// leave it on a face, from which relocation escapes through the slab; pick the subset with fewest back faces.
+		glm::vec3 NudgeOffFaces(uint32_t probe, const glm::mat3& rotation, const glm::vec3& limit) const
+		{
+			const glm::vec3 grid = GridPosition(probe);
+			const std::vector<glm::vec3> normals = Tree.TouchingNormals(grid, 1e-4f);
+			const uint32_t count = std::min(static_cast<uint32_t>(normals.size()), 6u);
+			glm::vec3 best(0.0f);
+			uint32_t bestBackfaces = (std::numeric_limits<uint32_t>::max)();
+			for (uint32_t mask = (1u << count) - 1; mask > 0 && bestBackfaces > 0; --mask)
+			{
+				glm::vec3 offset(0.0f);
+				for (uint32_t i = 0; i < count; ++i)
+					if (mask & (1u << i))
+						offset += normals[i] * MinFrontface;
+				if (glm::any(glm::greaterThan(glm::abs(offset), limit)))
+					continue;
+				uint32_t backfaces = 0;
+				for (uint32_t ray = 0; ray < k_RelocationRays && backfaces < bestBackfaces; ++ray)
+					backfaces += Tree.Closest(grid + offset, RayDirection(rotation, ray, k_RelocationRays), k_Infinity).Distance < 0.0f ? 1u : 0u;
+				if (backfaces < bestBackfaces)
+				{
+					bestBackfaces = backfaces;
+					best = offset;
+				}
+			}
+			return best;
 		}
 
 		void RelocateProbe(uint32_t probe, const glm::mat3& rotation)
 		{
 			const glm::vec3 limit = Input.Spacing * k_MaxOffsetFraction;
-			glm::vec3 offset(0.0f);
-			for (const glm::vec3& normal : Tree.TouchingNormals(GridPosition(probe), 1e-4f))
-				offset += normal * MinFrontface;
-			if (glm::any(glm::greaterThan(glm::abs(offset), limit)))
-				offset = glm::vec3(0.0f);
+			glm::vec3 offset = NudgeOffFaces(probe, rotation, limit);
 			for (uint32_t round = 0; round < k_RelocationRounds; ++round)
 			{
 				const glm::vec3 position = GridPosition(probe) + offset;
@@ -714,8 +690,8 @@ namespace Dingo::Internal::GI
 			{
 				for (uint32_t channel = 0; channel < Channels; ++channel)
 				{
-					out = &NextField[(static_cast<size_t>(channel) * Probes + probe) * 4];
-					out[0] = out[1] = out[2] = out[3] = glm::vec3(0.0f);
+					out = &NextField[(static_cast<size_t>(channel) * Probes + probe) * k_Coefficients];
+					std::fill(out, out + k_Coefficients, glm::vec3(0.0f));
 				}
 				return;
 			}
@@ -726,9 +702,9 @@ namespace Dingo::Internal::GI
 			const bool bounce = Iteration > 0;
 			const bool emissive = Input.Settings.IncludeEmissive;
 
-			glm::vec3 sums[k_MaxChannels * 4];
+			glm::vec3 sums[k_MaxChannels * k_Coefficients];
 			glm::vec3 radiance[k_MaxChannels];
-			std::fill(sums, sums + Channels * 4, glm::vec3(0.0f));
+			std::fill(sums, sums + Channels * k_Coefficients, glm::vec3(0.0f));
 			for (uint32_t ray = 0; ray < Rays; ++ray)
 			{
 				const glm::vec3 direction = RayDirection(rotation, ray, Rays);
@@ -758,20 +734,20 @@ namespace Dingo::Internal::GI
 					}
 				}
 
-				float basis[4];
-				for (int k = 0; k < 4; ++k)
-					basis[k] = GlslGi::DE_GIShL1ProjectionWeight(k, direction);
+				float basis[k_Coefficients];
+				for (uint32_t k = 0; k < k_Coefficients; ++k)
+					basis[k] = GlslGi::DE_GIShProjectionWeight(static_cast<int>(k), direction);
 				for (uint32_t channel = 0; channel < Channels; ++channel)
-					for (int k = 0; k < 4; ++k)
-						sums[channel * 4 + k] += radiance[channel] * basis[k];
+					for (uint32_t k = 0; k < k_Coefficients; ++k)
+						sums[channel * k_Coefficients + k] += radiance[channel] * basis[k];
 			}
 
 			const float scale = 4.0f * k_Pi / static_cast<float>(Rays);
 			for (uint32_t channel = 0; channel < Channels; ++channel)
 			{
-				out = &NextField[(static_cast<size_t>(channel) * Probes + probe) * 4];
-				for (int k = 0; k < 4; ++k)
-					out[k] = sums[channel * 4 + k] * scale;
+				out = &NextField[(static_cast<size_t>(channel) * Probes + probe) * k_Coefficients];
+				for (uint32_t k = 0; k < k_Coefficients; ++k)
+					out[k] = sums[channel * k_Coefficients + k] * scale;
 			}
 		}
 
@@ -801,18 +777,18 @@ namespace Dingo::Internal::GI
 				state[3] = FloatToSignedHalf(Active[probe] ? SkyVisibility[probe] : -1.0f);
 			}
 
-			data.ChannelSh.resize(static_cast<size_t>(Probes) * Channels * 6);
+			data.ChannelSh.resize(static_cast<size_t>(Probes) * Channels * k_DgiShWords);
 			for (uint32_t channel = 0; channel < Channels; ++channel)
 			{
 				for (uint32_t probe = 0; probe < Probes; ++probe)
 				{
-					const glm::vec3* c = &Field[(static_cast<size_t>(channel) * Probes + probe) * 4];
-					float halves[12];
-					for (int k = 0; k < 4; ++k)
+					const glm::vec3* c = &Field[(static_cast<size_t>(channel) * Probes + probe) * k_Coefficients];
+					float halves[2 * k_DgiShWords] = {};
+					for (uint32_t k = 0; k < k_Coefficients; ++k)
 						for (int component = 0; component < 3; ++component)
 							halves[k * 3 + component] = c[k][component];
-					uint32_t* words = &data.ChannelSh[(static_cast<size_t>(channel) * Probes + probe) * 6];
-					for (int word = 0; word < 6; ++word)
+					uint32_t* words = &data.ChannelSh[(static_cast<size_t>(channel) * Probes + probe) * k_DgiShWords];
+					for (uint32_t word = 0; word < k_DgiShWords; ++word)
 						words[word] = PackHalf2(halves[word * 2], halves[word * 2 + 1]);
 				}
 			}
@@ -962,7 +938,7 @@ namespace Dingo::Internal::GI
 				s.AtlasWidth = s.TilesPerRow * k_Tile;
 				s.AtlasHeight = (s.Probes + s.TilesPerRow - 1) / s.TilesPerRow * k_Tile;
 				s.Moments.assign(static_cast<size_t>(s.AtlasWidth) * s.AtlasHeight * 2, 0.0f);
-				s.Field.assign(static_cast<size_t>(s.Channels) * s.Probes * 4, glm::vec3(0.0f));
+				s.Field.assign(static_cast<size_t>(s.Channels) * s.Probes * k_Coefficients, glm::vec3(0.0f));
 				s.NextField = s.Field;
 				s.NextProbe = 0;
 				s.Iteration = 0;

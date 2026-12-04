@@ -41,8 +41,8 @@ layout(std430, binding = DE_GI_VOLUMES_BINDING) readonly buffer DE_GIVolumes
 	DE_GIVolumeRecord GIVolumes[4];
 };
 
-// Four vec4 per probe: (L0 rgb, sky visibility or -1 when inactive), then SH L1 coefficients 1..3 with the
-// probe's offset x, y, z in w. Irradiance / pi in linear units.
+// k_GIProbeVec4s vec4 per probe: (L0 rgb, sky visibility or -1 when inactive), then SH L1 coefficients 1..3 with the
+// probe's offset x, y, z in w, then (ZH3 coefficient of the L2 band, 0). Irradiance / pi in linear units.
 layout(std430, binding = DE_GI_PROBES_BINDING) readonly buffer DE_GIProbes
 {
 	vec4 GIProbes[];
@@ -81,7 +81,7 @@ vec4 DE_SampleGlobalIlluminationAmbient(vec3 world)
 		float total = 0.0;
 		for (int corner = 0; corner < 8; ++corner)
 		{
-			vec4 c0 = GIProbes[(volume.Counts.w + DE_GIProbeIndex(DE_GICageCorner(base, corner, counts), counts)) * 4];
+			vec4 c0 = GIProbes[(volume.Counts.w + DE_GIProbeIndex(DE_GICageCorner(base, corner, counts), counts)) * k_GIProbeVec4s];
 			vec3 trilinear = DE_GICornerTrilinear(alpha, corner);
 			float weight = trilinear.x * trilinear.y * trilinear.z;
 			if (c0.w < 0.0 || !(weight > 0.0))
@@ -161,13 +161,14 @@ DE_GISample DE_SampleGlobalIllumination(vec3 world, vec3 normal, vec3 geometricN
 		{
 			ivec3 coords = DE_GICageCorner(base, corner, counts);
 			int probe = DE_GIProbeIndex(coords, counts);
-			int at = (volume.Counts.w + probe) * 4;
+			int at = (volume.Counts.w + probe) * k_GIProbeVec4s;
 			vec4 c0 = GIProbes[at];
 			if (c0.w < 0.0)
 				continue;
 			vec4 c1 = GIProbes[at + 1];
 			vec4 c2 = GIProbes[at + 2];
 			vec4 c3 = GIProbes[at + 3];
+			vec3 c4 = GIProbes[at + 4].rgb;
 
 			vec3 probePosition = volume.Origin.xyz + vec3(coords) * volume.Spacing.xyz + vec3(c1.w, c2.w, c3.w);
 			vec3 toBiased = biased - probePosition;
@@ -176,7 +177,7 @@ DE_GISample DE_SampleGlobalIllumination(vec3 world, vec3 normal, vec3 geometricN
 			vec2 moments = DE_GIReadMoments(v, DE_GIAtlasTexel(direction, probe, tilesPerRow) * atlasScale);
 			float weight = DE_GIProbeWeight(world, geometricNormal, biased, probePosition, DE_GICornerTrilinear(alpha, corner), moments);
 
-			sum += weight * DE_GIShL1IrradianceOverPi(c0.rgb, c1.rgb, c2.rgb, c3.rgb, normal);
+			sum += weight * DE_GIShL1Zh3IrradianceOverPi(c0.rgb, c1.rgb, c2.rgb, c3.rgb, c4, normal);
 			sky += weight * c0.w;
 			total += weight;
 		}

@@ -192,7 +192,7 @@ namespace Dingo
 		if (VisibilityTilesPerRow != Internal::VisibilityTilesPerRow(static_cast<uint32_t>(probes)))
 			return false;
 		return ProbeState.size() == probes * 4
-			&& ChannelSh.size() == probes * Channels.size() * 6
+			&& ChannelSh.size() == probes * Channels.size() * Internal::k_DgiShWords
 			&& Visibility.size() == static_cast<size_t>(GetVisibilityWidth()) * GetVisibilityHeight() * 2;
 	}
 
@@ -247,7 +247,7 @@ namespace Dingo
 			writer.Put(data.Spacing.x);
 			writer.Put(data.Spacing.y);
 			writer.Put(data.Spacing.z);
-			writer.Put(static_cast<uint32_t>(1));
+			writer.Put(static_cast<uint32_t>(2));
 			writer.Put(static_cast<uint32_t>(data.Channels.size()));
 			writer.Put(static_cast<uint32_t>(sections.size()));
 			writer.Put(data.BakeHash);
@@ -298,6 +298,8 @@ namespace Dingo
 				return Fail(error, "has version 0");
 			if (version > IrradianceVolumeData::k_Version)
 				return Fail(error, "is from a newer engine (version " + std::to_string(version) + ")");
+			if (version < IrradianceVolumeData::k_Version)
+				return Fail(error, "is a version " + std::to_string(version) + " bake; rebake it");
 			reader.Get(data.Counts.x);
 			reader.Get(data.Counts.y);
 			reader.Get(data.Counts.z);
@@ -320,8 +322,8 @@ namespace Dingo
 			actual = Crc32(bytes + k_CrcOffset + 4, size - k_CrcOffset - 4, actual);
 			if (actual != crc)
 				return Fail(error, "is corrupt (CRC mismatch)");
-			if (shOrder != 1)
-				return Fail(error, "has SH order " + std::to_string(shOrder) + ", only 1 is supported");
+			if (shOrder != 2)
+				return Fail(error, "has SH order " + std::to_string(shOrder) + ", only 2 is supported");
 			if (channelCount == 0 || channelCount > k_MaxChannels)
 				return Fail(error, "has a bad channel count");
 			if (sectionCount > reader.Remaining() / k_SectionEntrySize)
@@ -363,9 +365,9 @@ namespace Dingo
 					haveState = true;
 					break;
 				case DgiSection::ChannelSh:
-					if (length != probes * channelCount * 6 * sizeof(uint32_t))
+					if (length != probes * channelCount * k_DgiShWords * sizeof(uint32_t))
 						return Fail(error, "has a bad channel section");
-					data.ChannelSh.resize(probes * channelCount * 6);
+					data.ChannelSh.resize(probes * channelCount * k_DgiShWords);
 					std::memcpy(data.ChannelSh.data(), payload, length);
 					haveSh = true;
 					break;

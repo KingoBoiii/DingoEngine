@@ -2,6 +2,8 @@
 
 #include "DingoEngine/Core/Jobs.h"
 #include "DingoEngine/Graphics/GIBaker.h"
+#include "DingoEngine/Graphics/GICompose.h"
+#include "DingoEngine/Graphics/GIShaderMath.h"
 #include "DingoEngine/Graphics/HalfFloat.h"
 #include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
 
@@ -13,39 +15,7 @@
 #include <cstdint>
 #include <vector>
 
-// The engine's GlobalIlluminationMath.glsl compiled as C++, so the sampling loop below is what the shader will run.
-namespace GlslGiTest
-{
-	using glm::vec2;
-	using glm::vec3;
-	using glm::vec4;
-	using glm::abs;
-	using glm::asin;
-	using glm::atan;
-	using glm::bitfieldReverse;
-	using glm::clamp;
-	using glm::cos;
-	using glm::dot;
-	using glm::exp2;
-	using glm::floor;
-	using glm::ivec3;
-	using glm::length;
-	using glm::log2;
-	using glm::max;
-	using glm::min;
-	using glm::mix;
-	using glm::normalize;
-	using glm::pow;
-	using glm::sin;
-	using glm::sqrt;
-	using glm::step;
-	using uint = std::uint32_t;
-
-#include "DingoEngine/Graphics/Shaders/Brdf.glsl"
-#include "DingoEngine/Graphics/Shaders/Environment.glsl"
-#include "DingoEngine/Graphics/Shaders/Ibl.glsl"
-#include "DingoEngine/Graphics/Shaders/GlobalIlluminationMath.glsl"
-}
+namespace GlslGiTest = GlslGi;
 
 using namespace Dingo;
 using namespace Dingo::Internal;
@@ -102,7 +72,7 @@ namespace
 
 	vec3 Coefficient(const IrradianceVolumeData& data, uint32_t channel, uint32_t probe, int k)
 	{
-		const uint32_t* words = &data.ChannelSh[(static_cast<size_t>(channel) * data.GetProbeCount() + probe) * 6];
+		const uint32_t* words = &data.ChannelSh[(static_cast<size_t>(channel) * data.GetProbeCount() + probe) * k_DgiShWords];
 		vec3 c;
 		for (int component = 0; component < 3; ++component)
 		{
@@ -114,8 +84,10 @@ namespace
 
 	vec3 Evaluate(const IrradianceVolumeData& data, uint32_t channel, uint32_t probe, vec3 n)
 	{
-		return GlslGiTest::DE_GIShL1IrradianceOverPi(Coefficient(data, channel, probe, 0), Coefficient(data, channel, probe, 1),
-			Coefficient(data, channel, probe, 2), Coefficient(data, channel, probe, 3), n);
+		return GlslGiTest::DE_GIShL2IrradianceOverPi(Coefficient(data, channel, probe, 0), Coefficient(data, channel, probe, 1),
+			Coefficient(data, channel, probe, 2), Coefficient(data, channel, probe, 3), Coefficient(data, channel, probe, 4),
+			Coefficient(data, channel, probe, 5), Coefficient(data, channel, probe, 6), Coefficient(data, channel, probe, 7),
+			Coefficient(data, channel, probe, 8), n);
 	}
 
 	float ProbeStateValue(const IrradianceVolumeData& data, uint32_t probe, int i)
@@ -359,4 +331,112 @@ TEST_CASE("GI baker: a volume over the probe cap is refused")
 	heavy.Settings.RaysPerProbe = 4096;
 	CHECK_FALSE(baker.Begin(heavy, &error));
 	CHECK(error.find("RaysPerProbe") != std::string::npos);
+}
+
+TEST_CASE("GI math: ZH3 equals L2 for a zonal L2 band and falls back to +y")
+{
+	using namespace GlslGiTest;
+	const vec3 axis = glm::normalize(vec3(0.3f, 0.8f, -0.5f));
+	const vec3 l1Color(0.4f, 0.3f, 0.2f);
+	const vec3 c0(1.0f, 0.8f, 0.6f);
+	const vec3 c1 = l1Color * axis.y;
+	const vec3 c2 = l1Color * axis.z;
+	const vec3 c3 = l1Color * axis.x;
+	const vec3 zonal(0.3f, -0.2f, 0.1f);
+	vec3 band[5];
+	for (int m = 0; m < 5; ++m)
+		band[m] = zonal * (1.5853309f * DE_ShBasis(4 + m, axis));
+
+	CHECK(glm::length(DE_GIZh3Axis(c1, c2, c3) - axis) <= 1e-5f);
+	CHECK(glm::length(DE_GIZh3Coefficient(band[0], band[1], band[2], band[3], band[4], axis) - zonal) <= 1e-5f);
+
+	const vec3 zh = DE_GIZh3Coefficient(band[0], band[1], band[2], band[3], band[4], axis);
+	constexpr int k_Normals = 32;
+	for (int i = 0; i < k_Normals; ++i)
+	{
+		const float y = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(k_Normals);
+		const float r = std::sqrt(1.0f - y * y);
+		const float phi = static_cast<float>(i) * 2.39996323f;
+		const vec3 n(r * std::cos(phi), y, r * std::sin(phi));
+		const vec3 l2 = DE_ShIrradiance(c0, c1, c2, c3, band[0], band[1], band[2], band[3], band[4], n);
+		const vec3 reduced = DE_GIShL1Zh3IrradianceOverPi(c0, c1, c2, c3, zh, n);
+		CAPTURE(i);
+		CHECK(glm::length(reduced - glm::max(l2, vec3(0.0f))) <= 1e-5f);
+	}
+
+	CHECK(DE_GIZh3Axis(vec3(0.0f), vec3(0.0f), vec3(0.0f)) == vec3(0.0f, 1.0f, 0.0f));
+}
+
+TEST_CASE("GI baker: a probe over a bright patch keeps its up-facing irradiance")
+{
+	constexpr float k_Ceiling = 0.2f;
+	constexpr float k_Patch = 2.0f;
+	GI::BakeInput input = SmallInput(vec3(0.0f), 1024, 0);
+
+	GI::BakeMesh ceiling;
+	ceiling.Albedo = vec3(0.0f);
+	ceiling.Emission = vec3(k_Ceiling);
+	AddQuad(ceiling, vec3(-50.0f, 0.6f, -50.0f), vec3(50.0f, 0.6f, -50.0f), vec3(50.0f, 0.6f, 50.0f), vec3(-50.0f, 0.6f, 50.0f));
+	input.Meshes.push_back(ceiling);
+
+	GI::BakeMesh patch;
+	patch.Albedo = vec3(0.0f);
+	patch.Emission = vec3(k_Patch);
+	AddQuad(patch, vec3(-0.5f, -0.4f, -0.5f), vec3(-0.5f, -0.4f, 0.5f), vec3(0.5f, -0.4f, 0.5f), vec3(0.5f, -0.4f, -0.5f));
+	input.Meshes.push_back(patch);
+
+	GI::Baker baker;
+	const IrradianceVolumeData data = Bake(input, baker);
+	REQUIRE(data.GetProbeCount() == 1);
+	REQUIRE(ProbeStateValue(data, 0, 3) >= 0.0f);
+
+	const std::vector<uint32_t> source = GI::BuildSourceWords(data);
+	const vec3 scales[2] = { vec3(0.0f), vec3(1.0f) };
+	const GI::ComposedProbe probe = GI::ComposeProbe(source.data(), 1, 2, 0, scales);
+	const auto evaluate = [&](vec3 n) {
+		return GlslGiTest::DE_GIShL1Zh3IrradianceOverPi(vec3(probe.C[0]), vec3(probe.C[1]), vec3(probe.C[2]), vec3(probe.C[3]), vec3(probe.C[4]), n);
+	};
+
+	const vec3 up = evaluate(vec3(0.0f, 1.0f, 0.0f));
+	CHECK(up.r >= 0.8f * k_Ceiling);
+	CHECK(up.r <= 1.2f * k_Ceiling);
+
+	constexpr float x = 1.25f;
+	const float edge = x / std::sqrt(1.0f + x * x);
+	const float formFactor = 4.0f / 3.14159265f * edge * std::atan(edge);
+	const vec3 down = evaluate(vec3(0.0f, -1.0f, 0.0f));
+	CHECK(down.r == doctest::Approx(k_Patch * formFactor).epsilon(0.05));
+
+	const vec3 l1Up = vec3(probe.C[0]) * 0.282095f + vec3(probe.C[1]) * 0.488603f;
+	CHECK(l1Up.r < 0.0f);
+}
+
+TEST_CASE("GI baker: probes on the edges of a room built from slab boxes stay inside it")
+{
+	constexpr float w = 2.0f, h = 3.0f, l = 2.0f, t = 0.3f;
+	GI::BakeInput input = SmallInput(vec3(2.0f * w, h, 2.0f * l), 64, 1);
+	const vec3 centre(0.0f, h * 0.5f, 0.0f);
+	const auto slab = [&](vec3 lo, vec3 hi) { input.Meshes.push_back(Box(lo - centre, hi - centre, false)); };
+	slab({ -w - t, -t, -l - t }, { w + t, 0.0f, l + t });
+	slab({ -w - t, h, -l - t }, { w + t, h + t, l + t });
+	slab({ w, 0.0f, -l - t }, { w + t, h, l + t });
+	slab({ -w - t, 0.0f, -l - t }, { -w, h, l + t });
+	slab({ -w - t, 0.0f, l }, { w + t, h, l + t });
+	slab({ -w - t, 0.0f, -l - t }, { w + t, h, -l });
+	GI::Baker baker;
+	const IrradianceVolumeData data = Bake(input, baker);
+	const glm::uvec3 n = data.Counts;
+	uint32_t outside = 0, inactive = 0, sky = 0;
+	for (uint32_t probe = 0; probe < data.GetProbeCount(); ++probe)
+	{
+		const vec3 position = data.LocalOrigin + vec3(probe % n.x, (probe / n.x) % n.y, probe / (n.x * n.y)) * data.Spacing
+			+ vec3(ProbeStateValue(data, probe, 0), ProbeStateValue(data, probe, 1), ProbeStateValue(data, probe, 2));
+		const bool in = std::abs(position.x) < w && std::abs(position.y) < h * 0.5f && std::abs(position.z) < l;
+		outside += in ? 0 : 1;
+		inactive += ProbeStateValue(data, probe, 3) < 0.0f ? 1 : 0;
+		sky += ProbeStateValue(data, probe, 3) > 0.0f ? 1 : 0;
+	}
+	CHECK(outside == 0);
+	CHECK(inactive == 0);
+	CHECK(sky == 0);
 }

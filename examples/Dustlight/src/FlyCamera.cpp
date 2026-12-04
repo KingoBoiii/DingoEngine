@@ -43,6 +43,14 @@ namespace Dingo
 		Apply();
 	}
 
+	void FlyCamera::SetView(const glm::vec3& position, float yawDegrees, float pitchDegrees)
+	{
+		m_Position = position;
+		m_Yaw = yawDegrees;
+		m_Pitch = std::clamp(pitchDegrees, -89.0f, 89.0f);
+		Apply();
+	}
+
 	glm::vec3 FlyCamera::GetPresetPosition(int preset)
 	{
 		return k_Presets[std::clamp(preset, 1, 3) - 1].Position;

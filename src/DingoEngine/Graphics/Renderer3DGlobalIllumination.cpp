@@ -4,6 +4,7 @@
 #include "DingoEngine/Graphics/EngineShaders.h"
 #include "DingoEngine/Graphics/GICompose.h"
 #include "DingoEngine/Graphics/IrradianceVolumeAccess.h"
+#include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
 #include "DingoEngine/Graphics/Material.h"
 #include "DingoEngine/Graphics/MaterialAccess.h"
 #include "DingoEngine/Graphics/Renderer.h"
@@ -198,7 +199,7 @@ namespace Dingo
 			debug.Generation = volume->GetGeneration();
 			debug.Probes = data.GetProbeCount();
 			debug.SunChannels = data.Channels.size() > 2 ? static_cast<uint32_t>(data.Channels.size()) - 2 : 0;
-			debug.Bytes = static_cast<uint64_t>(debug.Probes) * (data.Channels.size() * 24 + 8 + sizeof(Internal::GI::ComposedProbe)) +
+			debug.Bytes = static_cast<uint64_t>(debug.Probes) * (data.Channels.size() * Internal::k_DgiShWords * 4 + 8 + sizeof(Internal::GI::ComposedProbe)) +
 				static_cast<uint64_t>(data.GetVisibilityWidth()) * data.GetVisibilityHeight() * 4;
 			const auto cached = std::find_if(std::begin(previous), std::end(previous), [&](const GIVolumeDebug& entry)
 			{

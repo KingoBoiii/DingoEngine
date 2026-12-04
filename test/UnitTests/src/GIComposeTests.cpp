@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "DingoEngine/Graphics/GICompose.h"
+#include "DingoEngine/Graphics/GIShaderMath.h"
 #include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
 
 #include <glm/gtc/constants.hpp>
@@ -121,19 +122,19 @@ TEST_CASE("GI compose: channel scales decode the light colours and carry the int
 		CHECK(glm::vec3(scales[c]) == glm::vec3(0.0f));
 }
 
-TEST_CASE("GI compose: the CPU compose sums the scaled channels and copies the probe state")
+TEST_CASE("GI compose: the CPU compose sums the scaled channels, copies the probe state and reduces L2 to ZH3")
 {
 	IrradianceVolumeData data = ChannelData(1);
 	const uint32_t probes = data.GetProbeCount();
 	data.ProbeState = { FloatToSignedHalf(0.25f), FloatToSignedHalf(-0.5f), FloatToSignedHalf(0.125f), FloatToSignedHalf(0.75f),
 		0, 0, 0, FloatToSignedHalf(-1.0f) };
-	data.ChannelSh.resize(static_cast<size_t>(probes) * 3 * 6);
+	data.ChannelSh.resize(static_cast<size_t>(probes) * 3 * k_DgiShWords);
 	for (uint32_t channel = 0; channel < 3; ++channel)
 	{
 		for (uint32_t probe = 0; probe < probes; ++probe)
 		{
-			uint32_t* words = data.ChannelSh.data() + (static_cast<size_t>(channel) * probes + probe) * 6;
-			for (uint32_t w = 0; w < 6; ++w)
+			uint32_t* words = data.ChannelSh.data() + (static_cast<size_t>(channel) * probes + probe) * k_DgiShWords;
+			for (uint32_t w = 0; w < k_DgiShWords; ++w)
 			{
 				const float low = static_cast<float>(channel + 1) * 0.5f + static_cast<float>(w) * 0.125f;
 				words[w] = PackHalf2(low, -low);
@@ -149,21 +150,66 @@ TEST_CASE("GI compose: the CPU compose sums the scaled channels and copies the p
 	CHECK(probe0.C[2].w == doctest::Approx(-0.5f));
 	CHECK(probe0.C[3].w == doctest::Approx(0.125f));
 	// Half k of a channel is word k / 2 (low first); coefficient i takes halves 3i..3i+2.
-	for (int i = 0; i < 4; ++i)
+	glm::vec3 summed[k_DgiShCoefficients] = {};
+	for (uint32_t i = 0; i < k_DgiShCoefficients; ++i)
 	{
 		for (int component = 0; component < 3; ++component)
 		{
-			const int half = i * 3 + component;
+			const uint32_t half = i * 3 + static_cast<uint32_t>(component);
 			float expected = 0.0f;
 			for (uint32_t channel = 0; channel < 3; ++channel)
 			{
 				const float low = static_cast<float>(channel + 1) * 0.5f + static_cast<float>(half / 2) * 0.125f;
 				expected += scales[channel][component] * (half % 2 == 0 ? low : -low);
 			}
-			CHECK(probe0.C[i][component] == doctest::Approx(expected));
+			summed[i][component] = expected;
+			if (i < 4)
+				CHECK(probe0.C[i][component] == doctest::Approx(expected));
 		}
 	}
 
+	const glm::vec3 axis = GlslGi::DE_GIZh3Axis(summed[1], summed[2], summed[3]);
+	const glm::vec3 zh = GlslGi::DE_GIZh3Coefficient(summed[4], summed[5], summed[6], summed[7], summed[8], axis);
+	for (int component = 0; component < 3; ++component)
+		CHECK(probe0.C[4][component] == doctest::Approx(zh[component]).epsilon(1e-4));
+	CHECK(probe0.C[4].w == 0.0f);
+
 	const GI::ComposedProbe probe1 = GI::ComposeProbe(source.data(), probes, 3, 1, scales);
 	CHECK(probe1.C[0].w == doctest::Approx(-1.0f));
+}
+
+TEST_CASE("GI compose: channels with orthogonal L1 axes reduce to ZH3 after the sum, not before")
+{
+	const auto pack = [](const glm::vec3 (&c)[k_DgiShCoefficients], uint32_t* words) {
+		float halves[2 * k_DgiShWords] = {};
+		for (uint32_t k = 0; k < k_DgiShCoefficients; ++k)
+			for (int component = 0; component < 3; ++component)
+				halves[k * 3 + component] = c[k][component];
+		for (uint32_t w = 0; w < k_DgiShWords; ++w)
+			words[w] = PackHalf2(halves[w * 2], halves[w * 2 + 1]);
+	};
+
+	glm::vec3 alongX[k_DgiShCoefficients] = {};
+	alongX[3] = glm::vec3(1.0f);
+	alongX[8] = glm::vec3(0.5f);
+	glm::vec3 alongZ[k_DgiShCoefficients] = {};
+	alongZ[2] = glm::vec3(1.0f);
+	alongZ[6] = glm::vec3(0.5f);
+
+	std::vector<uint32_t> source(2 + 2 * k_DgiShWords, 0u);
+	pack(alongX, source.data() + 2);
+	pack(alongZ, source.data() + 2 + k_DgiShWords);
+
+	const glm::vec3 both[2] = { glm::vec3(1.0f), glm::vec3(1.0f) };
+	const glm::vec3 onlyX[2] = { glm::vec3(1.0f), glm::vec3(0.0f) };
+	const glm::vec3 onlyZ[2] = { glm::vec3(0.0f), glm::vec3(1.0f) };
+	const GI::ComposedProbe sum = GI::ComposeProbe(source.data(), 1, 2, 0, both);
+	const GI::ComposedProbe x = GI::ComposeProbe(source.data(), 1, 2, 0, onlyX);
+	const GI::ComposedProbe z = GI::ComposeProbe(source.data(), 1, 2, 0, onlyZ);
+
+	CHECK(glm::length(sum.C[4] - (x.C[4] + z.C[4])) > 0.1f);
+	const glm::vec3 axis = GlslGi::DE_GIZh3Axis(glm::vec3(sum.C[1]), glm::vec3(sum.C[2]), glm::vec3(sum.C[3]));
+	const glm::vec3 expected = GlslGi::DE_GIZh3Coefficient(alongX[4] + alongZ[4], alongX[5] + alongZ[5], alongX[6] + alongZ[6],
+		alongX[7] + alongZ[7], alongX[8] + alongZ[8], axis);
+	CHECK(glm::length(glm::vec3(sum.C[4]) - expected) <= 1e-3f);
 }

@@ -42,12 +42,12 @@ namespace Dingo
 
 	/// A baked grid of irradiance probes, as stored in a .dgi file. Positions are relative to the
 	/// volume's entity; probe (x, y, z) sits at LocalOrigin + (x, y, z) * Spacing plus its offset.
-	/// Probe i is x + y * Counts.x + z * Counts.x * Counts.y. Every channel is SH L1 of irradiance / pi,
+	/// Probe i is x + y * Counts.x + z * Counts.x * Counts.y. Every channel is SH L2 (nine coefficients) of irradiance / pi,
 	/// already convolved, per unit of decoded light.
 	struct IrradianceVolumeData
 	{
-		/// The highest .dgi version Load reads and the one Save writes.
-		static constexpr uint32_t k_Version = 1;
+		/// The only .dgi version Load reads and the one Save writes; an older bake has to be redone.
+		static constexpr uint32_t k_Version = 2;
 		/// The most probes one volume may hold.
 		static constexpr uint32_t k_MaxProbes = 65536;
 		/// The most Sun channels one volume may hold.
@@ -66,8 +66,8 @@ namespace Dingo
 
 		/// Four half floats per probe: offset x, y, z, then sky visibility in [0, 1] or -1 for an inactive probe.
 		std::vector<uint16_t> ProbeState;
-		/// Six words per probe per channel, channel-major: 12 half floats, coefficients 0..3 as rgb,
-		/// two per word with the first in the low half.
+		/// Fourteen words per probe per channel, channel-major: 27 half floats, coefficients 0..8 as rgb
+		/// (SH order l0; l1 m = -1, 0, 1; l2 m = -2..2), then one zero half; two per word with the first in the low half.
 		std::vector<uint32_t> ChannelSh;
 		/// Probe tiles per row of the visibility atlas: ceil(sqrt(probe count)), so a full volume fits a 2560-texel square.
 		uint32_t VisibilityTilesPerRow = 0;

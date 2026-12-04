@@ -32,12 +32,13 @@ namespace Dingo::Internal::GI
 	};
 	static_assert(sizeof(ComposeData) == 32 + 16 * k_MaxVolumes * k_MaxChannels, "ComposeData must match GIComposeData in GlobalIlluminationCompose.glsl");
 
-	// One combined probe: C0 = (L0 rgb, sky visibility or -1), C1..C3 = (L1 coefficient 1..3 rgb, offset x, y, z).
+	// One combined probe: C0 = (L0 rgb, sky visibility or -1), C1..C3 = (L1 coefficient 1..3 rgb, offset x, y, z),
+	// C4 = (the summed L2 band's zonal coefficient about the summed L1's axis, 0): the L1 + ZH3 record.
 	struct ComposedProbe
 	{
-		glm::vec4 C[4];
+		glm::vec4 C[5];
 	};
-	static_assert(sizeof(ComposedProbe) == 64, "a composed probe is four vec4");
+	static_assert(sizeof(ComposedProbe) == 80, "a composed probe is five vec4");
 
 	// The piecewise sRGB decode of Brdf.glsl's SrgbToLinear, negatives clamped to 0.
 	glm::vec3 SrgbToLinear(const glm::vec3& color);
@@ -69,7 +70,8 @@ namespace Dingo::Internal::GI
 	VolumeRecord MakeVolumeRecord(const IrradianceVolumeData& data, const glm::vec3& origin, const GIVolumeSettings& settings, uint32_t probeBase);
 
 	// The compose kernel on the CPU: probe `probe` of a source laid out as the GPU buffer (two ProbeState
-	// words per probe, then ChannelSh), with channel c scaled by scales[c] (the sky scale included).
+	// words per probe, then ChannelSh), with channel c scaled by scales[c] (the sky scale included). The L2
+	// channels add as full SH; only the sum is reduced to ZH3.
 	ComposedProbe ComposeProbe(const uint32_t* source, uint32_t probeCount, uint32_t channelCount, uint32_t probe, const glm::vec3* scales);
 
 	// The GPU source layout of `data`: two ProbeState words per probe, then ChannelSh.

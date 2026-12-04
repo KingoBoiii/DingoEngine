@@ -76,7 +76,7 @@ namespace Dingo::Internal
 		static const GIVolumeDebug& GlobalIlluminationDebug(const Renderer3D& renderer, uint32_t slot) { return renderer.m_GIDebug[slot]; }
 		static float GlobalIlluminationSpecularOcclusion(const Renderer3D& renderer) { return renderer.m_GISpecularOcclusion; }
 		static void SetGlobalIlluminationSpecularOcclusion(Renderer3D& renderer, float strength) { renderer.m_GISpecularOcclusion = std::clamp(strength, 0.0f, 1.0f); }
-		// Four composed vec4 per probe, the volumes of the last GI scene back to back (Internal::GI::ComposedProbe).
+		// Five composed vec4 per probe, the volumes of the last GI scene back to back (Internal::GI::ComposedProbe).
 		static GraphicsBuffer* GIProbeBuffer(const Renderer3D& renderer) { return renderer.m_GIProbeBuffer; }
 		// The last GI scene's Internal::GI::ComposeData and Internal::GI::VolumeRecord[k_MaxGIVolumes], as bytes.
 		static const std::vector<uint8_t>& GIComposeData(const Renderer3D& renderer) { return renderer.m_GIComposeData; }
