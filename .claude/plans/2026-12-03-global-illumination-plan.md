@@ -1,4 +1,4 @@
-**Status**: in progress — Phase 1 committed; Phase 2 done (uncommitted, 2026-12-04); next Phase 3 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
+**Status**: in progress — Phases 1–2 committed; Phase 3 done (uncommitted, 2026-12-04); next Phase 4 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
 
 # Global illumination: baked irradiance probes with day/night channels, DDGI-ready
 
@@ -174,6 +174,18 @@ L2 would be ~1 KB per probe. A volume at the 65,536-probe cap is ~47 MB.
 4. `GIBake` (D8), D7 albedo, D9 hash.
 5. Tests: `SceneFilesTest` sets every field to a non-default value; `PrefabsTest` instantiates a room prefab with its volume at an offset; doctests for direction matching (arc ends, tolerance fade, moon at `-SunTravel`).
 
+**As built (Phase 3, 2026-12-04):**
+- `GIVolumeComponent` (`Components.h`): `Size`, `Spacing`, `Data`, `Intensity`, `NormalBias`, `ViewBias`, `Priority`, **`PathTolerance`** (added so every `GIVolumeSettings` field has a key), `Enabled`, `Bake`; `ToSettings()`. Registered per the invariants; SceneDebug shows it read-only. Serializer row `GIVolume` with nested `Fields<GIBakeSettings>` and a new `Vec3List` io (warns on bad entries); the `sizeof` guards subtract `sizeof(std::vector<glm::vec3>)` (differs between MSVC Debug and Release).
+- `AssetType::IrradianceVolume` (`.dgi`): sync load, async decode/publish, in-place reload through `IrradianceVolumeAccess::Reload` (validates, then `Upload`, which creates before it frees and bumps the generation). Packs into `.dpak` with no packer change (the packer filters by `AssetTypeFromExtension`): answers that Unverified item. `SceneResources` table, `asset:`/`res:` references.
+- `LightSystem::SubmitGIVolumes` after `SubmitFogVolumes`: world translation via `WorldMemo::Transform`, warns once on rotation/scale, skips disabled, data-less and inactive volumes.
+- `GIBake` (`include/DingoEngine/Scene/GlobalIllumination.h`, `src/DingoEngine/Scene/GlobalIllumination.cpp`) is an instance class (`Start`/`Step`/`Run`/`Cancel`/`GetState`/`GetProgress`/`GetResult`/`GetError`), friend of `Scene`. `Start` gathers once (scene not touched afterwards), then `Gathering` waits for texture readbacks (`weak_ptr` callbacks), then `Tracing` runs `GI::Baker`. `Run()` returns false while readbacks are outstanding inside a frame (documented).
+- Gather (D7 as built): static, visible, active mesh renderers whose bounds come within one `Size` diagonal of the box (review M3); PBR albedo = decoded mesh colour × `BaseColor` × (1 − clamp(metallic factor × MR map's raw blue average)) × decoded albedo average, factor from `SurfaceOverride` when set (review H1); emission linear × emissive average for PBR, `SrgbToLinear(colour × strength)` for lit/custom. Engine white placeholders are not read back (M1). Averages decode per texel. Lit textures are not read (lit gets GI in Phase 4).
+- Sun resolution: explicit `SunDirections`, else the first enabled `DayNightCycleComponent` at hours 6 + 12·k/(N−1), else the first active `DirectionalLightComponent`, else none.
+- D9 as built: hash of `Size`, `Spacing`, settings (`SunAngles` only when the suns are resolved from the scene), resolved suns, then the **sorted** per-mesh hashes (relative matrix, position/index content, albedo and emission factors, metallic factor, texture-presence bits) so entity order doesn't count (review M2). No mesh-hash cache (meshes are hashed each time; Debug/tool only). Stored as `BakeHash`, overriding the baker's own. `Scene::IsGlobalIlluminationStale` compares against the component's `Bake`; Debug `Scene::OnStart` warns per stale volume.
+- Tests: `--test=gi` checks 8a–8g (33 checks, pass on Vulkan, DX11 and DX12): 8a GIBake ≡ direct baker bit for bit with a dynamic mesh present; 8b staleness (mesh move, volume move, seed, colour, far mesh, creation order); 8c/8d `SubmitLights` composes and renders the same bytes as `SubmitIrradianceVolume`, with the volume under an offset parent; 8e textured PBR room ≡ direct bake with the formula albedo; 8f untextured PBR bakes in one `Run()` inside a frame; 8g `.dgi` through the AssetManager (load, `FindHandle`, `asset:` round trip, in-place reload keeps pointer and id, bumps generation). Control build with the old metallic and placeholder logic failed 8e and 8f. `SceneFilesTest` (every field, `res:` data) and `PrefabsTest` (root volume, offset instance) pass; `scene` 67, `prefab` 27, `ibl` 29, `pbr` 75, `fog` 99 unchanged on all three. Unit tests 391/391 (`.dgi` extension case). Not built on Linux/GCC; Doxygen not run.
+- Review (engine-reviewer, Opus high): H1, M1–M4, L1, L2, L4–L7 fixed; L3 documented (scripted `DirectionalLightComponent` suns turn a volume stale; a scene with no light bakes no sun; explicit settings read stale). Plan item 3 (O7 matching) needed nothing here: it lives in the renderer since Phase 2.
+- Needs a real GPU: hot-reloading a `.dgi` that changes the probe count while frames are in flight (D3D12, Vulkan validation).
+
 ### Phase 4: lit, debug views, fog
 
 1. Lit integration (O8) with D1's lit bindings.
@@ -210,4 +222,4 @@ L2 would be ~1 KB per probe. A volume at the 65,536-probe cap is ~47 MB.
 - DungeonCrawler3D and Hearthvale extents; whether DungeonCrawler3D walls are `Static`.
 - `ReadSubresource` on textures without mips, and which thread its callback runs on.
 - Whether `ParallelFor` is safe from a non-main thread.
-- Whether the `.dpak` packer's globs include `.dgi`.
+- ~~Whether the `.dpak` packer's globs include `.dgi`~~: it does (Phase 3).
