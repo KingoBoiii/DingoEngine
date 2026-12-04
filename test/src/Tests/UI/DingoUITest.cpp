@@ -52,6 +52,8 @@ namespace Dingo
 		Renderer2DTest::Initialize();
 		m_Font = Font::Create("fonts/Inter-Bold.ttf");
 		m_Stage = 0;
+		m_CaptureStage = 0;
+		m_CaptureOverride = -1;
 		m_DrawStage = 0;
 		m_Checks.clear();
 		m_Alive = std::make_shared<int>(0);
@@ -3143,13 +3145,49 @@ namespace Dingo
 		DingoUI::EndRoot();
 	}
 
+	// ImGui applies a SetNextFrameWantCapture* override in its next NewFrame, which runs after
+	// the next Update, so each override is read back two frames after it is requested.
+	bool DingoUITest::StepImGuiCapture()
+	{
+		if (!ImGui::GetCurrentContext())
+		{
+			if (m_CaptureStage == 0)
+				Check(!UI::WantsKeyboard() && !UI::WantsMouse(), "UI::WantsKeyboard and WantsMouse are false without ImGui");
+			m_CaptureStage = 5;
+			return false;
+		}
+
+		switch (m_CaptureStage)
+		{
+		case 0:
+			m_CaptureOverride = 1;
+			break;
+		case 2:
+			Check(UI::WantsKeyboard(), "UI::WantsKeyboard follows ImGui's keyboard capture");
+			Check(UI::WantsMouse(), "UI::WantsMouse follows ImGui's mouse capture");
+			m_CaptureOverride = 0;
+			break;
+		case 4:
+			Check(!UI::WantsKeyboard() && !UI::WantsMouse(), "UI::WantsKeyboard and WantsMouse clear when ImGui releases them");
+			m_CaptureOverride = -1;
+			break;
+		case 1:
+		case 3:
+			break;
+		default:
+			return false;
+		}
+		++m_CaptureStage;
+		return true;
+	}
+
 	void DingoUITest::Update(float deltaTime)
 	{
 		StepConsumeMask();
 		Framebuffer* output = Renderer::GetRenderTarget();
 		const bool busy = m_StressMode ? StepStress(output)
 			: (StepBatcher() || StepLayout(output) || StepWidgets(output) || StepNavigation(output) || StepTransitions(output) || StepTextureFree() || StepWorld(output) || StepTextField(output) || StepStress(output));
-		if (!busy)
+		if (!busy && !StepImGuiCapture())
 		{
 			UpdateLiveInput(output);
 			DeclareLivePage();
@@ -3174,6 +3212,12 @@ namespace Dingo
 	void DingoUITest::ImGuiRender()
 	{
 		Renderer2DTest::ImGuiRender();
+
+		if (m_CaptureOverride >= 0)
+		{
+			ImGui::SetNextFrameWantCaptureKeyboard(m_CaptureOverride != 0);
+			ImGui::SetNextFrameWantCaptureMouse(m_CaptureOverride != 0);
+		}
 
 		ImGui::Separator();
 		ImGui::Text("Pointer over UI: %s, capturing input: %s", DingoUI::IsPointerOverUI() ? "yes" : "no", DingoUI::IsCapturingInput() ? "yes" : "no");

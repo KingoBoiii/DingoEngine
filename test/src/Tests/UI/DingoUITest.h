@@ -66,6 +66,7 @@ namespace Dingo
 		bool StepWorld(Framebuffer* output);
 		bool StepTextField(Framebuffer* output);
 		bool StepStress(Framebuffer* output);
+		bool StepImGuiCapture();
 		void SampleStress(Internal::DingoUIContext& context);
 		void FinishStress(Internal::DingoUIContext& context, Framebuffer* output);
 		void DeclareStressMenu();
@@ -130,6 +131,8 @@ namespace Dingo
 
 		Font* m_Font = nullptr;
 		uint32_t m_Stage = 0;
+		uint32_t m_CaptureStage = 0;
+		int m_CaptureOverride = -1;
 		uint32_t m_DrawStage = 0;
 		uint32_t m_LayoutStage = 0;
 		Framebuffer* m_CheckTarget = nullptr;
