@@ -28,6 +28,8 @@ namespace Dingo
 
 		Scene* GetScene() const { return m_Scene; }
 		FlyCamera& GetFlyCamera() { return m_FlyCamera; }
+		// The active scene drawn again, into `target`.
+		void RenderInto(Framebuffer* target);
 		Lantern& GetLantern() { return m_Lantern; }
 
 		float GetSunTime() const { return m_SunTime; }
@@ -96,6 +98,7 @@ namespace Dingo
 		float m_SunTime = 15.0f;
 		float m_Clock = 0.0f;
 		int m_FrozenSteps = 0;
+		int m_HeldFrames = 0;
 		int m_EnvironmentIndex = 0;
 	};
 

@@ -12,6 +12,7 @@ namespace Dingo
 		int Environment = 0;
 		float TimeHours = 15.0f;
 		bool NoRaymarch = false;
+		bool NoAutoExposure = false;
 		bool Freeze = false;
 		int View = 1;
 		ShadowFilter Filter = ShadowFilter::PCF;

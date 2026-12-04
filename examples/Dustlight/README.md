@@ -30,7 +30,7 @@ On Linux the executable is `build/bin/Debug-linux-x86_64/Dustlight/Dustlight`.
 |---|---|
 | Look | Hold right mouse button and move |
 | Move | WASD, with Q / E down and up and Shift to go faster (while looking) |
-| Camera presets | 1 room, 2 sphere grid, 3 raymarch alcove |
+| Camera presets | 1 room, 2 sphere grid, 3 raymarch alcove, 4 out of a window (auto exposure) |
 | Control panel | F1 shows or hides it |
 
 The panel has the time of day, the environment, the shadow filter (PCF, PCSS or Hard), PCSS's soft
@@ -40,18 +40,25 @@ and resolution, the room and sphere volumes and their density, the lantern, the 
 turbidity and sun disc, the dust motes, the global illumination switch and intensity with the baked probe count and a staleness check (the engine's F4 panel has the "GI only" view and the probe spheres), and the GPU timers `Shadows`, `Renderer3D`, `Volumetrics`,
 `VolumeRaymarch` and `Environment`.
 
+**Auto exposure** is on: look from the room (`1`) out of a window (`4`) and the window comes back from
+white over a third of a second, then going back the room brightens over about a second. The panel's
+*Auto exposure* section has the switch, the compensation (`Tone.Exposure`), the two adaptation speeds,
+the percentiles, the centre weight, a *Reset eye* button and the `AutoExposure` GPU timer. The adapted
+EV is on the engine's F4 tab, *Post chain*.
+
 ## Flags
 
 | Flag | Effect |
 |---|---|
-| `--check` | Steps through the feature switches, logs `[PASS]`/`[FAIL]` lines, `Dustlight cost: ...` and `DUSTLIGHT CHECK: N passed, M failed`, then closes. The global illumination stages render offscreen and read back a shadowed floor point: the sun's bounce is lit, the volume isn't stale, and the luma follows the sun without jumps |
+| `--check` | Steps through the feature switches, logs `[PASS]`/`[FAIL]` lines, `Dustlight cost: ...` and `DUSTLIGHT CHECK: N passed, M failed`, then closes. The global illumination stages render offscreen with auto exposure off and read back a shadowed floor point: the sun's bounce is lit, the volume isn't stale, and the luma follows the sun without jumps. Its last stages read back the room and window views with auto exposure off and on |
 | `--bake-gi` | Bakes the hall's irradiance volume on the CPU, writes `assets/gi/hall.dgi` (the working directory is the example's directory), logs the probe count and time, then closes. Run it after changing the room or the sun path |
 | `--env=0\|1\|2\|3` | Starts on that environment |
 | `--time=<hours>` | Starts at that time of day (0 to 24; the sun is up from 7 to 18) |
-| `--view=1\|2\|3` | Starts at that camera preset |
+| `--view=1\|2\|3\|4` | Starts at that camera preset |
+| `--no-auto-exposure` | Starts with auto exposure off (the manual exposure of earlier versions) |
 | `--no-raymarch` | Starts with the raymarch volume off |
 | `--dither=<strength>` | Starts with output dither on at that strength (0 to 2; `--dither` alone is 1) |
-| `--freeze` | Fixed step, holds the picture after a short settle and hides the panel, for captures |
+| `--freeze` | Fixed step, holds the picture after a short settle and hides the panel, for captures; logs `Dustlight cost: ...` every 600 held frames |
 | `--shadow-filter=pcf\|pcss\|hard` | Starts with that shadow filter (default `pcf`) |
 | `--soft-quality=low\|medium\|high` | PCSS taps (default `medium`) |
 | `--sun-angle=<deg>` | The sun's angular size, 0 to 10 (default 1.5); PCSS softens faster with a larger sun, 8 shows it plainly |

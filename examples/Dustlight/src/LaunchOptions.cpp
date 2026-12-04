@@ -70,9 +70,10 @@ namespace
 		ParseFlag(args, "check", options.Check);
 		ParseFlag(args, "bake-gi", options.BakeGI);
 		ParseFlag(args, "no-raymarch", options.NoRaymarch);
+		ParseFlag(args, "no-auto-exposure", options.NoAutoExposure);
 		ParseFlag(args, "freeze", options.Freeze);
 		ParseNumber(args, "env", 0, 3, options.Environment);
-		ParseNumber(args, "view", 1, 3, options.View);
+		ParseNumber(args, "view", 1, 4, options.View);
 		ParseNumber(args, "time", 0.0f, 24.0f, options.TimeHours);
 		ParseChoice(args, "shadow-filter", k_Filters, "pcf, pcss or hard", options.Filter);
 		ParseChoice(args, "soft-quality", k_Qualities, "low, medium or high", options.SoftQuality);

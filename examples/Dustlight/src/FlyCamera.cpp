@@ -17,6 +17,7 @@ namespace
 		{ { 0.0f, 1.7f, 6.5f }, 0.0f, 3.0f },
 		{ { -0.65f, 1.4f, 4.2f }, 180.0f, 0.0f },
 		{ { -3.0f, 1.6f, 0.0f }, 90.0f, 2.0f },
+		{ { 3.5f, 2.0f, -6.7f }, 0.0f, 4.0f },
 	};
 
 	constexpr float k_Speed = 3.0f;
@@ -35,7 +36,7 @@ namespace Dingo
 
 	void FlyCamera::JumpToPreset(int preset)
 	{
-		m_Preset = std::clamp(preset, 1, 3);
+		m_Preset = std::clamp(preset, 1, k_PresetCount);
 		const Preset& target = k_Presets[m_Preset - 1];
 		m_Position = target.Position;
 		m_Yaw = target.Yaw;
@@ -53,7 +54,7 @@ namespace Dingo
 
 	glm::vec3 FlyCamera::GetPresetPosition(int preset)
 	{
-		return k_Presets[std::clamp(preset, 1, 3) - 1].Position;
+		return k_Presets[std::clamp(preset, 1, k_PresetCount) - 1].Position;
 	}
 
 	void FlyCamera::Update(float deltaTime)
@@ -68,6 +69,7 @@ namespace Dingo
 		if (Input::IsKeyPressed(Key::D1)) JumpToPreset(1);
 		if (Input::IsKeyPressed(Key::D2)) JumpToPreset(2);
 		if (Input::IsKeyPressed(Key::D3)) JumpToPreset(3);
+		if (Input::IsKeyPressed(Key::D4)) JumpToPreset(4);
 
 		if (m_Looking)
 		{

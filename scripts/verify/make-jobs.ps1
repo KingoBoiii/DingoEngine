@@ -63,6 +63,7 @@ switch ($Set) {
             @("t-model", "--test=model --model-angle=30"),
             @("t-shadow", "--test=shadow"),
             @("t-post", "--test=post"),
+            @("t-autoexposure", "--test=autoexposure"),
             @("t-antialias", "--test=antialias"),
             @("t-throughput-mixed", "--test=throughput --throughput=mixed --frame=300"),
             @("t-throughput-shadow", "--test=throughput --throughput=shadow --frame=300"))

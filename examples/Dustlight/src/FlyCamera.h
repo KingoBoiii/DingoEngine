@@ -13,6 +13,7 @@ namespace Dingo
 		void JumpToPreset(int preset);
 		void SetView(const glm::vec3& position, float yawDegrees, float pitchDegrees);
 
+		static constexpr int k_PresetCount = 4;
 		static glm::vec3 GetPresetPosition(int preset);
 		int GetPreset() const { return m_Preset; }
 		const glm::vec3& GetPosition() const { return m_Position; }

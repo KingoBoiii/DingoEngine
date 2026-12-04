@@ -68,6 +68,7 @@ ENGINE_INTERNAL = {
     "Graphics/NVRHI/Vulkan/VulkanGraphicsContext.h",
     "Graphics/ParticleRenderer.h",
     "Graphics/PbrShaders.h",
+    "Graphics/PostProcessAccess.h",
     "Graphics/Renderer2DAccess.h",
     "Graphics/Renderer3DAccess.h",
     "Graphics/RendererBackend.h",
