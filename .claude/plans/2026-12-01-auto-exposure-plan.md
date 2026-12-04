@@ -1,4 +1,4 @@
-**Status**: Phases 1 and 2 built and GPU-verified; next Phase 3. Owner accepted O1–O11 as recommended (2026-12-04)
+**Status**: Phases 1 to 3 built and GPU-verified; next Phase 4. Owner accepted O1–O11 as recommended (2026-12-04)
 
 # Auto exposure: GPU luminance histogram and eye adaptation
 
@@ -244,6 +244,16 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - Tests: `AutoExposureTest` checks 7 to 11 plus a `SceneRenderer` two-camera case; doctest for the idle rule.
 - Docs: `docs/scenes-and-ecs.md` (the component flag).
 
+### As built (Phase 3, 2026-12-04)
+
+- **Keys.** `Internal::MakeExposureKey` and `IsExposureViewIdle` live in `AutoExposureParams.h` (doctested). Every HDR `Begin` takes its key before `AcquireTarget` (review L2: a Begin that fails to get a target still holds its ordinal); the caller id is 0 for the swap chain, also when it is passed explicitly as the render target (review L1: its framebuffer changes per image and on recreation). The view key comes from `PostProcessAccess::SetNextViewKey`, taken by the next `Begin` whether it runs or not.
+- **Reset.** `ResetAutoExposure()` is taken by the very next `Begin`, used or not (review M1: a pending request used to wait for an HDR Begin and could snap another camera). `SceneRenderer` calls it only with `Settings.Enabled` and clears the component flag either way; a skipped frame returns before it, so the flag waits. The component's copy line already existed (`CopyComponentIfExists<PostProcessComponent>` copies the flag; harmless, a duplicate is a new view). Serializer size assert 128 -> 132, the flag not saved.
+- **Idle free** in `Begin` (`ReleaseIdleExposureViews`), re-pointing any `SceneTarget::Exposure` holding the freed state to `NeutralExposure`. The 0.1 s step clamp was already Phase 1's `AutoExposureStep`.
+- **Internal access.** `GetExposureState(post, key)` replaces the ordinal index; `GetExposureViewCount` added.
+- **Tests.** 2 doctests (unit suite 389/389). `AutoExposureTest` steps can carry a `Run` driver; new checks: reset vs no reset (8), two raw callers of one size swapping Begin order (9), two `SceneRenderer` cameras into one target's halves swapping order, and the component flag (9), resize mid-adaptation (10), a 0.5 s gap continuing by one clamped step (11: one sleeping frame instead of 60 frames, review M2: waiting on wall clock over frames could pass the idle limit above 600 fps), default speeds 4 stops each way at 0.5 s (7: 0.22 and 0.61 left, exactly the closed form), and every view freed after 300 idle frames with the target that read one drawing the manual path bit-identically. A control build breaking each behaviour (no view key, no caller id, a no-op reset, no step clamp, swapped speeds) failed the matching 10 checks. 85/85 on Vulkan (validation), DX11, DX12 (debug layer clean); Post 34, Antialiasing 39, Lighting 43 unchanged (`gpu-test.ps1` tag `ae-p3d`).
+- **Not covered at run time:** the re-point itself (NVRHI binding sets keep a freed buffer alive, so leaving it out shows no GPU error; it guards a CPU-side dangling pointer). About 330 frames of the test are the idle wait.
+- **Review** (engine-reviewer, no High): M1 and M2 fixed as above; L1, L2 fixed; L3 accepted (Limits); L4 docs fixed. `docs/post-processing.md` waits for Phase 4.
+
 ## Phase 4: Panel, docs, showcase
 
 - F4 "Post chain" rows (`ImGuiDebugPanels.cpp:518-531`): `AutoExposure: N views, EV +x.x (read back every 4 frames while this panel is open)`; the panel switches the internal readback on only while visible; the existing `Post`-timer breakdown shows `AutoExposure`.
@@ -264,6 +274,7 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - The MSAA resolve weights use last frame's exposure (O9); the first frame uses 0 EV.
 - Raw `PostProcessStack::Begin` callers drawing several cameras into one target in a varying order, without a view key, share states; `SceneRenderer` is immune.
 - A camera disabled for 300 frames loses its state and snaps on return.
+- Views follow keys, not scene targets: two same-size callers whose Begin order alternates re-bake their targets' exposure binding every frame (a CPU cost, no visual effect).
 - Exposure is applied in the tone map, not in the lit shaders: custom shaders that read the scene target themselves (there is no such public path today) see unexposed HDR.
 - With auto exposure on, bloom's threshold scales by the adapted exposure (O5); a manual `Tone.Exposure` never moves it.
 - Metering, `Key` and every EV are in encoded (sRGB) units; one encoded stop is about 2.4 linear stops.
