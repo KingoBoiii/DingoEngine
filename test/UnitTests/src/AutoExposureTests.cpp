@@ -45,7 +45,7 @@ namespace
 {
 	constexpr float k_MinEV = -8.0f;
 	constexpr float k_MaxEV = 5.0f;
-	constexpr float k_HalfBin = 0.5f * (k_MaxEV - k_MinEV) / DE_AE_BIN_SCALE;
+	const float k_HalfBin =0.5f * (k_MaxEV - k_MinEV) / DE_AE_BIN_SCALE;
 
 	struct Window
 	{
