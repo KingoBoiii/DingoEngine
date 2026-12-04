@@ -1,4 +1,4 @@
-**Status**: in progress — Phase 1 done (uncommitted, 2026-12-04); next Phase 2 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
+**Status**: in progress — Phase 1 committed; Phase 2 done (uncommitted, 2026-12-04); next Phase 3 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
 
 # Global illumination: baked irradiance probes with day/night channels, DDGI-ready
 
@@ -151,6 +151,20 @@ L2 would be ~1 KB per probe. A volume at the 65,536-probe cap is ~47 MB.
 4. `--test=ibl` and `--test=pbr` still pass.
 
 *Owner:* 3 backends.
+
+**As built (Phase 2, 2026-12-04):**
+- Files: `Graphics/IrradianceVolumeResource.cpp` (`IrradianceVolume`), `IrradianceVolumeAccess.h`, `GICompose.{h,cpp}` (records, `ComposeData`, `MatchSunPath`, `ComputeChannelScales`, CPU `ComposeProbe`, `BuildSourceWords`), `Renderer3DGlobalIllumination.cpp`, `Shaders/GlobalIllumination.glsl`, `Shaders/GlobalIlluminationCompose.glsl`; all three GI shaders are in `s_EmbeddedShaders` (closes review L9).
+- **Bindings moved (D1):** PBR binding 23 is now the PCSS shadow layer, so GI takes 24 (records), 25 (probes), 26–29 (atlases), sampler `u_EnvironmentSampler`. Lit (Phase 4) still needs its own numbers.
+- **Upload is at `Create`**, not deferred: `CreateStorageBuffer`/`Texture::Create` initial data already follow the frame's timing. `GetData()` drops `ChannelSh` and `Visibility` (GPU only); Phase 4's probe spheres use `ProbeState`, which stays.
+- **Record (D3)**: `Origin` (w = 1/atlas width), `Spacing` (w = 1/atlas height), `Counts` (w = first probe), `Params` (normal bias, view bias, tiles per row). `Intensity` is folded into the compose scales, not stored.
+- **O7 matching lives in Graphics** (`GI::MatchSunPath`, unit-tested in `GIComposeTests.cpp`, 5 cases): Phase 3 only gathers. Fade = 1 within tolerance, 0 at 2×; past the path's end the end key takes it all.
+- Fade at the volume edge: 1 inside the probe grid's box, 0 half a spacing outside it (the plan's "outer half-cell" read as outside, so walls on the grid's faces keep full GI). Volumes blend front to back in sorted order; the shader renormalises by the summed weight.
+- `TextureFormat::RG16F` added (sampled only; not in the MSAA tables).
+- Material: GI joins the pass-cache key only as bound or not; a new volume set or a grown probe buffer re-points the cached binding sets (review M1). Compose passes track the probe-buffer id per slot (review H1). The compose key holds the shader generation, and ignores ambient and rotation when the environment lights the sky (L1, L2).
+- `GIParams.z` (specular occlusion) is a constant 1 for now; Phase 4's panel exposes it.
+- Test: `GlobalIlluminationTest` (`--test=gi`), 4×3×4 m split room baked in-process (100 probes, ~0.1 s Debug). Checks: no volume ≡ GI off (bytes), open shadowed floor GI on 0.412 vs off 0.191, closed half 0.0099 (no leak), probe readback = CPU compose (max error 0), two scenes in one frame with different suns, an unchanged scene skips the compose, probe-buffer regrowth (7e; a control build with the old shared probe-buffer id fails it, 100 of 100 probes off). 24 checks pass on Vulkan, DX11 and DX12 (RX 7900 XTX, gpu-test.ps1); `ibl` 29, `pbr` 75, `fog` 99 unchanged on all three. Unit tests 390/390 on MSVC Debug. Not built on Linux/GCC; Doxygen not run.
+- Review (engine-reviewer, Opus): H1, M1, M2, L1–L4 fixed; L6 documented (declare the whole GI binding set or none); L5 (FXC) covered by the DX11/DX12 runs; L7 (concrete `IrradianceVolume` class holding GPU pointers) kept, like `Environment`.
+- Docs: `docs/global-illumination.md` (Phase 2 surface; Phase 5 completes it), `docs/lighting.md` `GIParams` row (block 1904 B), `.claude/reference/rendering.md` "Global illumination".
 
 ### Phase 3: scene integration and the bake API
 
