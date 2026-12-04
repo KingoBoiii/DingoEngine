@@ -273,7 +273,7 @@ vec3 fogged(vec3 color, vec3 worldPosition, int target)   // target: 0 opaque/al
 - Branch on `VolumeParams.x` and put the sample inside the branch: the fetch is `textureLod`, so it
   needs no derivatives, but an unfogged scene should not pay for it.
 - **`CameraData` is append-only.** The first 96 bytes are what custom shaders rely on, and the block
-  only grows by appending (it is now 1888 bytes; [Lighting](lighting.md#custom-material-shaders)).
+  only grows by appending (it is now 1904 bytes; [Lighting](lighting.md#custom-material-shaders)).
   `Renderer3DCamera.glsl` mirrors it byte for byte: mirror the whole block or stop after any member.
 - The batched `Renderer3D_MeshVertex.glsl` needs `a_ObjectIndex` and an object-data buffer, so a
   custom shader that wants the world position computes it in a vertex stage of its own, as the

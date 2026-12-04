@@ -7,6 +7,7 @@
 #include "DingoEngine/Graphics/GraphicsBuffer.h"
 #include "DingoEngine/Graphics/Frustum.h"
 #include "DingoEngine/Graphics/Environment.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/Light.h"
 #include "DingoEngine/Graphics/Particles.h"
 #include "DingoEngine/Graphics/Pipeline.h"
@@ -448,6 +449,17 @@ namespace Dingo
 		/// and a skipped frame do the same by themselves.
 		void ResetVolumetricHistory() { InvalidateVolumetricHistory(); }
 
+		/// Lights this scene's PBR materials with a baked irradiance volume whose entity sits at `origin`
+		/// (world space; the volume's probes are relative to it), scene-scoped like SubmitFogVolume. Up to
+		/// k_MaxGIVolumes are kept, by settings.Priority and then the smallest volume; each lights the points
+		/// inside its probe grid and fades out over half a probe spacing beyond it, into the next volume or the
+		/// scene's ambient. Inside a volume the diffuse ambient comes from its probes: the sky channel scaled
+		/// by the scene's environment (or its ambient colour without one), the emissive channel, and the
+		/// sun channels by each directional light that lies on the baked sun path. Returns false, warning
+		/// once, for a null volume, a non-finite origin or setting, an Intensity outside 0 to 16, a negative
+		/// PathTolerance, or past 64 submissions in one scene. The volume must outlive this scene's EndScene.
+		bool SubmitIrradianceVolume(const IrradianceVolume* volume, const glm::vec3& origin, const GIVolumeSettings& settings = {});
+
 		/// Draws environment.Environment as the sky behind this scene's opaque meshes, at the far plane
 		/// and under translucents and particles, scene-scoped like SetFog: the last call before EndScene
 		/// wins and EndScene clears it. The first scene that uses an Environment bakes it (Environment::Prepare).
@@ -493,6 +505,8 @@ namespace Dingo
 		static constexpr uint32_t k_MaxFogVolumes = 16;
 		/// FogVolumes in Raymarch mode a scene draws, inside MaxFogVolumes.
 		static constexpr uint32_t k_MaxRaymarchVolumes = 4;
+		/// Irradiance volumes a scene lights with; further ones are dropped.
+		static constexpr uint32_t k_MaxGIVolumes = 4;
 
 		/// Scenes a renderer can run in one frame. On Vulkan each EndScene writes the volatile
 		/// scene buffer, which has room for this many writes a frame; later scenes draw with stale
@@ -796,6 +810,9 @@ namespace Dingo
 			uint32_t FogVolumesDropped = 0; ///< FogVolumes past Capabilities.MaxFogVolumes or the Raymarch limit
 			uint32_t RaymarchFallbacks = 0; ///< Raymarch volumes drawn as Froxel because the render target has no post-process scene target
 			uint32_t RaymarchDispatches = 0; ///< compute dispatches the scene spent on Raymarch volumes
+			uint32_t GIVolumes = 0; ///< irradiance volumes the scene lit with (SubmitIrradianceVolume), at most k_MaxGIVolumes
+			uint32_t GIProbes = 0; ///< probes in those volumes
+			uint32_t GIComposes = 0; ///< 1 when the scene recombined the volumes' channels on the GPU; 0 when nothing they depend on changed
 		};
 
 		/// The statistics of the latest scene; the reference stays valid and is rewritten by
@@ -931,6 +948,13 @@ namespace Dingo
 		void ResetLightScatter();
 		void DispatchVolumetricSlice(const glm::uvec3& grid);
 
+		// Renderer3DGlobalIllumination.cpp
+		bool CreateGlobalIlluminationResources();
+		void DestroyGlobalIlluminationResources();
+		void PrepareGlobalIllumination();
+		bool ComposeGlobalIllumination(const IrradianceVolume* const* volumes, uint32_t volumeCount);
+		void BindGlobalIllumination(Material* material);
+
 		friend struct Internal::Renderer3DAccess;
 
 	private:
@@ -996,6 +1020,7 @@ namespace Dingo
 			glm::vec4 EnvironmentParams{ 0.0f }; // x = 1: lit by the environment, y = intensity x lighting intensity, z/w = cos/sin of the lookup's turn
 			glm::vec4 VolumeParams{ 0.0f };      // x = 1: this scene samples the volume, y = near, z = 1 / log2(far / near), w = far
 			glm::vec4 VolumeGrid{ 0.0f };        // xyz = grid size, w = 1 / the first slice's far depth
+			glm::vec4 GIParams{ 0.0f };          // x = irradiance volumes sampled (0 = off), y = debug view, z = specular occlusion strength
 		};
 		static_assert(offsetof(CameraData, LightDirection) == 64 && offsetof(CameraData, Ambient) == 80,
 			"the frozen prefix custom materials declare must not move");
@@ -1004,7 +1029,7 @@ namespace Dingo
 			sizeof(DirectionalLightData) == 32 && offsetof(CameraData, LocalLights) == 144 + k_MaxDirectionalLights * 32 &&
 			sizeof(LocalLightData) == 48 && offsetof(CameraData, FogColor) == 144 + k_MaxDirectionalLights * 32 + k_MaxLocalLights * 48 &&
 			offsetof(CameraData, FogParams) == offsetof(CameraData, FogColor) + 16 && offsetof(CameraData, EnvironmentParams) == offsetof(CameraData, FogParams) + 16 &&
-			offsetof(CameraData, VolumeParams) == 1856 && offsetof(CameraData, VolumeGrid) == 1872 && sizeof(CameraData) == 1888,
+			offsetof(CameraData, VolumeParams) == 1856 && offsetof(CameraData, VolumeGrid) == 1872 && offsetof(CameraData, GIParams) == 1888 && sizeof(CameraData) == 1904,
 			"CameraData must match the std140 block in Renderer3D_Lit.glsl");
 		CameraData m_CameraData = {};
 
@@ -1048,6 +1073,36 @@ namespace Dingo
 		bool m_FogVolumePendingWarned = false;
 		bool m_FogVolumeBudgetWarned = false;
 		bool m_RaymarchFallbackWarned = false;
+
+		// Irradiance volumes (Renderer3DGlobalIllumination.cpp). The records, composed probes and four atlas
+		// slots are bound to every PBR draw, placeholders when unused.
+		struct SubmittedGIVolume
+		{
+			const IrradianceVolume* Volume = nullptr;
+			glm::vec3 Origin{ 0.0f };
+			GIVolumeSettings Settings;
+			uint32_t Order = 0;
+		};
+		static constexpr uint32_t k_MaxPendingGIVolumes = 64;
+		std::vector<SubmittedGIVolume> m_GIVolumes;
+		bool m_GIEnabled = true;
+		bool m_GIWarned = false;
+		bool m_GIBudgetWarned = false;
+		bool m_GIFailedWarned = false;
+		GraphicsBuffer* m_GIVolumeBuffer = nullptr;
+		GraphicsBuffer* m_GIProbeBuffer = nullptr;
+		uint64_t m_GIProbeCapacity = 0;
+		GraphicsBuffer* m_GIComposeBuffer = nullptr;
+		Texture* m_GIPlaceholderAtlas = nullptr;
+		Texture* m_GIAtlases[k_MaxGIVolumes] = {};
+		Shader* m_GIComposeShader = nullptr;
+		bool m_GIComposeShaderAttempted = false;
+		ComputePass* m_GIComposePasses[k_MaxGIVolumes] = {};
+		uint64_t m_GIComposeSourceIds[k_MaxGIVolumes] = {};
+		uint64_t m_GIComposeProbeIds[k_MaxGIVolumes] = {};
+		std::vector<uint8_t> m_GIComposeKey; // every input of the last compose; empty when the probes are not valid
+		std::vector<uint8_t> m_GIComposeData; // the scene's Internal::GI::ComposeData
+		std::vector<uint8_t> m_GIVolumeRecords; // the scene's Internal::GI::VolumeRecord array
 
 		// The Raymarch FogVolume pass: a low-resolution scatter and view-distance pair per scene target
 		// (keyed by the id of its scene depth copy, resized in place, dropped after k_RaymarchIdleFrames

@@ -60,6 +60,15 @@ namespace Dingo::Internal
 		// The transmittance below which a Raymarch volume's march stops; 0 marches every step, for tests that compare against it.
 		static void SetRaymarchEarlyOut(Renderer3D& renderer, float transmittance) { renderer.m_RaymarchEarlyOut = transmittance; }
 		static float RaymarchEarlyOut(const Renderer3D& renderer) { return renderer.m_RaymarchEarlyOut; }
+
+		// Global illumination: on by default; off draws every scene as if it had no irradiance volume.
+		static bool GlobalIlluminationEnabled(const Renderer3D& renderer) { return renderer.m_GIEnabled; }
+		static void SetGlobalIlluminationEnabled(Renderer3D& renderer, bool enabled) { renderer.m_GIEnabled = enabled; }
+		// Four composed vec4 per probe, the volumes of the last GI scene back to back (Internal::GI::ComposedProbe).
+		static GraphicsBuffer* GIProbeBuffer(const Renderer3D& renderer) { return renderer.m_GIProbeBuffer; }
+		// The last GI scene's Internal::GI::ComposeData and Internal::GI::VolumeRecord[k_MaxGIVolumes], as bytes.
+		static const std::vector<uint8_t>& GIComposeData(const Renderer3D& renderer) { return renderer.m_GIComposeData; }
+		static const std::vector<uint8_t>& GIVolumeRecords(const Renderer3D& renderer) { return renderer.m_GIVolumeRecords; }
 	};
 
 }

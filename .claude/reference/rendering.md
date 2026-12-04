@@ -4,7 +4,7 @@ Read on demand from CLAUDE.md. Shaders, Renderer2D/3D, lighting, skinning and an
 
 - DingoUI renderer · Shaders and cache · Renderer2D · Renderer3D and batching · Culling.
 - Upload arena and instancing · Static batches · Translucency · Lighting and fog · Lit materials.
-- Environment and skybox · Volumetric fog (and local volumes, raymarch, debug view) · Pipeline state and winding · Skinning · Animator · Animation events · Root motion · Model reload.
+- Environment and skybox · Global illumination · Volumetric fog (and local volumes, raymarch, debug view) · Pipeline state and winding · Skinning · Animator · Animation events · Root motion · Model reload.
 - Render targets and readback (incl. texture mips, arrays, cubes, volumes, HDR) · Post chain · Bloom and ambient occlusion · Shadows and probes.
 - Compute (incl. mip, cube and 3D bindings) · Particles · Vulkan and NVRHI rules.
 
@@ -169,6 +169,8 @@ PBR materials were added in v1.3 Phase 2 (`docs/pbr.md`).
 | 20 | `u_EnvironmentSpecular` (cube, 6 mips) |
 | 21 | `u_EnvironmentBrdf` (128² LUT) |
 | 22 | `u_VolumetricFog` (3D, the froxel volume; `DE_VOLUMETRIC_FOG_BINDING 22`, sampler aliased to `u_EnvironmentSampler`) |
+| 23 | `u_ShadowLayer` (second shadow depth layer, PCSS) |
+| 24–29 | global illumination (`GlobalIllumination.glsl`): `DE_GIVolumes` records 24, `DE_GIProbes` 25, `u_GIVisibility0..3` 26–29 (sampler aliased to `u_EnvironmentSampler`) |
 
 - D3D11 limits: constant buffers b0, b1, b2 (push constants) and b12; samplers ≤ s15.
 
@@ -208,7 +210,7 @@ PBR materials were added in v1.3 Phase 2 (`docs/pbr.md`).
 - **Bake** (inside `Environment::Prepare`, after the cube mips): SH9 radiance coefficients into `m_Irradiance` (a `GraphicsBuffer`) and a GGX prefiltered 128 cube (6 mips, roughness m/5) into `m_Specular`. `m_BakeGeneration` changes on each bake. The shared 128² BRDF LUT (`Internal::GetBrdfLut`) bakes lazily on the first Environment bake inside a frame. No multiscatter. `IsReady()` covers all of it.
 - **Renderer copy** (`PrepareEnvironmentLighting`): `Renderer3D` owns `m_IblSpecular` and `m_IblIrradiance` and copies the environment's in via `CommandList::CopyTexture` / `CopyBuffer` when `m_IblSourceId` or `m_IblSourceGeneration` changes (`EnvironmentLightingCopies`, which counts specular-cube copies only). The irradiance goes through the `ShRotate` dispatch (`Shaders/EnvironmentBake.glsl`, `DE_ENV_SH_ROTATE`, no copy when the rotation is 0), so the cache key is the source id, its generation and the scene's rotation. Materials bind only these (`MaterialAccess::SetEnvironmentResources`, names `k_Environment*Name`), never the Environment's own textures, so cached binding sets stay valid.
 - **Copy-restore rule**: a copy into a texture or buffer that stable binding sets sample must put it back in its usual state afterwards (`NvrhiCommandList::CopyTexture`/`CopyBuffer` do), or the sets go stale. `CopyTexture`'s source goes back to each subresource's prior state (its initial state if NVRHI reports `Unknown` or `Common`) and `ResolveTexture`'s to subresource (0,0)'s prior state, not to their initial state (`CopyBuffer`'s source still goes to its initial state): an attachment of a framebuffer drawn into again in the same list must still be a render target, since D3D12's `setGraphicsState` dedupes the framebuffer and won't re-transition it.
-- `CameraData::EnvironmentParams` (last member, after `FogParams`): x = 1 when lit by the environment, y = `Intensity` x `LightingIntensity`, z/w = cos/sin of the lookup's turn (`DE_RotateY`). The static_assert in `Renderer3D.h` pins it; custom materials only see the frozen prefix. `VolumeParams` (@1856) and `VolumeGrid` (@1872) follow it (x = 1 when the froxel volume is sampled; Phase 5), making the block 1888 bytes.
+- `CameraData::EnvironmentParams` (last member, after `FogParams`): x = 1 when lit by the environment, y = `Intensity` x `LightingIntensity`, z/w = cos/sin of the lookup's turn (`DE_RotateY`). The static_assert in `Renderer3D.h` pins it; custom materials only see the frozen prefix. `VolumeParams` (@1856) and `VolumeGrid` (@1872) follow it (x = 1 when the froxel volume is sampled; Phase 5), then `GIParams` (@1888, global illumination), making the block 1904 bytes.
 - **Shader** (`PbrAmbient`): every fetch happens before the final select between the IBL result and the flat path (`EnvBRDFApprox`, unchanged), so derivatives stay uniform. Diffuse = irradiance x AO; specular = prefiltered x (F0 x A + B) x Lagarde specular occlusion (`DE_SpecularOcclusion(NoV, ao, a)`) x a horizon fade. Radiance enters undecoded and is encoded with the rest.
 - **Include preprocessor**: it pastes each include once and ignores `#if`, so put includes at the top of the file; an include inside a conditional is pasted regardless. `Ibl.glsl` does not pull in `Brdf.glsl` (which has no guard): include `Brdf.glsl` first.
 - IBL resources are internal only; there is no new exposure control (post exposure acts on the encoded sky and PBR alike). Stats: `EnvironmentLighting`, `EnvironmentLightingCopies`.
@@ -220,6 +222,18 @@ PBR materials were added in v1.3 Phase 2 (`docs/pbr.md`).
 - `Atmosphere.glsl` is written in the GLSL subset that also compiles as C++ over GLM; `Environment.cpp` includes it for `GetSunTransmittance` (the first engine `.cpp` to include a `.glsl`).
 - `SkyboxData` is 176 B (sun disc, `Moon`/`MoonDisc`, `Stars`); the discs and stars are added in `Skybox.glsl` after the cube lookup, with the CPU's transmittance at the live light direction. `SceneEnvironment::Moon`/`Stars` come from `DayNightCycleComponent` in `LightSystem` (the sun is always submitted first so FollowSun keeps following it; the moon is a second directional light that casts only with `MoonCastShadows` while it lights the scene). Stars and `NightAmbient*` fade on the CPU with the sun's elevation; the per-cycle math is the pure `Internal::EvaluateDayNight` (`Scene/Systems/DayNightLighting.h`), unit-tested in `DayNightCycleTests.cpp`.
 - Scene side: `SkyboxComponent::FollowSun`/`TintSun` go through `LightSystem::SubmitSkybox`; no save-format change.
+
+## Global illumination
+
+Baked irradiance volumes (plan `2026-12-03-global-illumination-plan.md`; Phase 1 baker and `.dgi` in `GIBaker.{h,cpp}`, `IrradianceVolume.cpp`; Phase 2 runtime below).
+
+- `IrradianceVolume::Create(data)` uploads at once (storage buffer: two `ProbeState` words per probe, then `ChannelSh`, as `GI::BuildSourceWords`; RG16F visibility atlas). `GetData()` keeps everything but `ChannelSh`/`Visibility`. `IrradianceVolumeAccess` exposes both GPU objects.
+- `Renderer3D::SubmitIrradianceVolume` (scene-scoped, cleared in `ClearSceneLights`). `PrepareGlobalIllumination` (in `EndScene` after `PrepareVolumetrics`, before the camera upload, so it sees `TintSun` and the procedural sun) sorts by priority then box volume, keeps 4, writes `GIParams` (`CameraData` @1888, 1904 B), the 4 `GI::VolumeRecord`s (`m_GIVolumeBuffer`) and, unless the compose key matches the last one, one `GlobalIlluminationCompose.glsl` dispatch per volume (`m_GIComposePasses[slot]`, volatile `GIComposeData` UBO at 0, source 1, `m_IblIrradiance` 2, `m_GIProbeBuffer` UAV 3, push = slot, probes, channels, first probe).
+- Channel scales (`GICompose.cpp`, unit-tested in `GIComposeTests.cpp`): sky = intensity × (env mean radiance `Sh[0]·0.282095·EnvironmentParams.y` in the kernel, or `SrgbToLinear(AmbientColor)`), static = intensity, `Sun[k]` = Σ over directional lights of `SrgbToLinear(Color)` × arc blend × fade (`MatchSunPath`: nearest great-circle arc between neighbouring keys, fade 1 within tolerance → 0 at 2×).
+- Every lit draw site calls `BindGlobalIllumination(material)` beside `SetVolumetricResources`; placeholders (1×1 atlas, 1-probe buffer) keep binding sets valid with GI off. `Material::SetGlobalIlluminationResources` joins the pass-cache key by the six ids.
+- PBR (`PbrAmbient`): the old result is computed unchanged; only inside `GIParams.x > 0.5` with `Weight > 0` it is rebuilt as diffuse `mix(sky, gi, w)` + specular × `mix(1, skyVisibility, w·GIParams.z)`.
+- The probe buffer grows by retiring the old one to `m_RetiredArenaBuffers`. `Renderer3DAccess::SetGlobalIlluminationEnabled` is the internal off switch.
+- Texture format `RG16F` was added for the atlas (sampled only; not a render target).
 
 ## Volumetric fog
 
@@ -236,7 +250,7 @@ Froxel fog, v1.3 Phase 5 (`docs/volumetrics.md`; local volumes, raymarch and the
 **Bindings**
 - Lit: texture 12, sampler 13 (`GetClampSampler`). PBR: 22 with `u_EnvironmentSampler`. Particles: 7 with `u_SpriteSampler`. Sky: 3 with `u_Sampler`. Custom: `Volumetrics.glsl` with `DE_VOLUMETRIC_FOG_BINDING`, `DE_VOLUMETRIC_FOG_SAMPLER_BINDING` or `DE_VOLUMETRIC_FOG_SAMPLER`.
 - Bound by name `u_VolumetricFog` (`Material::SetVolumetricResources`, both ids in `MakeCacheKey`); the sampler only if the shader declares it.
-- `CameraData` ends with `VolumeParams` (1856) and `VolumeGrid` (1872), 1888 B, in `Renderer3DCamera.glsl` (append-only). Custom shaders mirror the 96 B prefix.
+- `CameraData` continues with `VolumeParams` (1856) and `VolumeGrid` (1872), then `GIParams` (1888), 1904 B, in `Renderer3DCamera.glsl` (append-only). Custom shaders mirror the 96 B prefix.
 
 **Gotchas**
 - Includes are pasted once and ignore `#if`: `Volumetrics.glsl` and the camera block sit at the top of every shader that uses them, and a new include needs an `.inl` and an `s_EmbeddedShaders` row.

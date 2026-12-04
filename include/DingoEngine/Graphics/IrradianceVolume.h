@@ -9,6 +9,10 @@
 namespace Dingo
 {
 
+	class GraphicsBuffer;
+	class Texture;
+	namespace Internal { struct IrradianceVolumeAccess; }
+
 	/// How a GI volume is baked. Stored in the .dgi so a later bake can repeat it.
 	struct GIBakeSettings
 	{
@@ -89,6 +93,63 @@ namespace Dingo
 		/// Writes a .dgi atomically, creating its directory. The same data always gives the same bytes.
 		/// False (logged) on failure.
 		bool Save(const std::filesystem::path& path) const;
+	};
+
+	/// How a scene lights with one irradiance volume; see Renderer3D::SubmitIrradianceVolume.
+	struct GIVolumeSettings
+	{
+		float Intensity = 1.0f; ///< Multiplies all of the volume's light, 0 to 16.
+		/// Metres a lookup moves along the surface normal before it samples, against leaks through
+		/// thin walls; negative takes the bake's IrradianceVolumeData::NormalBias.
+		float NormalBias = -1.0f;
+		/// Metres a lookup moves towards the viewer before it samples; negative takes the bake's
+		/// IrradianceVolumeData::ViewBias.
+		float ViewBias = -1.0f;
+		/// Where volumes overlap, the higher priority lights the point; at equal priority, the smaller volume.
+		int32_t Priority = 0;
+		/// Degrees a directional light may lie off the baked sun path and still bounce through the Sun
+		/// channels, fading out at twice this. 0 takes half the angle between neighbouring sun keys,
+		/// at least 5 degrees.
+		float PathTolerance = 0.0f;
+	};
+
+	/// The GPU copy of an IrradianceVolumeData, which a Renderer3D scene lights with through
+	/// Renderer3D::SubmitIrradianceVolume. The caller owns it; delete it before Renderer::Destroy, never
+	/// between submitting it and that scene's EndScene, and not while a frame in flight still draws with it.
+	class IrradianceVolume
+	{
+	public:
+		/// Uploads `data`'s probes and visibility atlas (inside a frame into its command list, else
+		/// at once or at the next frame's start). Returns nullptr (with an error) when there is no
+		/// graphics device, as in a headless app, or `data` is not IsValid. The caller owns the result.
+		[[nodiscard]] static IrradianceVolume* Create(const IrradianceVolumeData& data);
+
+		/// Frees the GPU buffer and atlas.
+		~IrradianceVolume();
+		/// Not copyable: it owns GPU resources.
+		IrradianceVolume(const IrradianceVolume&) = delete;
+		/// Not copyable: it owns GPU resources.
+		IrradianceVolume& operator=(const IrradianceVolume&) = delete;
+
+		/// The data it was made from, without ChannelSh and Visibility, which live only on the GPU.
+		const IrradianceVolumeData& GetData() const { return m_Data; }
+		/// Never reused, unlike the address.
+		uint64_t GetId() const { return m_Id; }
+		/// Changes whenever the GPU data is replaced.
+		uint64_t GetGeneration() const { return m_Generation; }
+
+	private:
+		IrradianceVolume() = default;
+		bool Upload(const IrradianceVolumeData& data);
+
+		friend struct Internal::IrradianceVolumeAccess;
+
+	private:
+		IrradianceVolumeData m_Data;
+		GraphicsBuffer* m_Source = nullptr;
+		Texture* m_Visibility = nullptr;
+		uint64_t m_Id = 0;
+		uint64_t m_Generation = 0;
 	};
 
 }

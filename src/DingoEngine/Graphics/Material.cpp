@@ -24,9 +24,11 @@ namespace Dingo
 		size_t MakeCacheKey(const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, const Texture* shadowLayer, bool objectBuffer,
 			bool instanceBuffer, const GraphicsBuffer* instanceDrawBuffer, bool skinPalette, const GraphicsBuffer* environmentSh, const Texture* environmentSpecular,
 			const Texture* environmentBrdf, const Sampler* environmentSampler,
-			const Texture* volumetricFog, const Sampler* volumetricSampler)
+			const Texture* volumetricFog, const Sampler* volumetricSampler, size_t globalIllumination)
 		{
 			size_t seed = 0;
+			if (globalIllumination)
+				HashCombine(seed, globalIllumination);
 			if (volumetricFog)
 			{
 				HashCombine(seed, static_cast<size_t>(volumetricFog->GetId()));
@@ -331,6 +333,66 @@ namespace Dingo
 		m_VolumetricSampler = sampler;
 	}
 
+	void Material::SetGlobalIlluminationResources(GraphicsBuffer* volumes, GraphicsBuffer* probes, Texture* const* visibility)
+	{
+		GraphicsBuffer* buffers[2] = { volumes, probes };
+		GraphicsBuffer** current[2] = { &m_GIVolumes, &m_GIProbes };
+		Texture* atlases[4] = {};
+		bool complete = volumes && probes;
+		bool wasComplete = m_GIVolumes && m_GIProbes;
+		bool changed = false;
+		for (uint32_t i = 0; i < 2; ++i)
+			changed = changed || *current[i] != buffers[i] || m_GIIds[i] != (buffers[i] ? buffers[i]->GetId() : 0);
+		for (uint32_t i = 0; i < 4; ++i)
+		{
+			atlases[i] = visibility ? visibility[i] : nullptr;
+			complete = complete && atlases[i];
+			wasComplete = wasComplete && m_GIVisibility[i];
+			changed = changed || m_GIVisibility[i] != atlases[i] || m_GIIds[2 + i] != (atlases[i] ? atlases[i]->GetId() : 0);
+		}
+		if (!changed)
+			return;
+
+		// The pass-cache key only says whether GI is bound, so a new volume set or a grown probe buffer
+		// re-points the cached binding sets instead of building pipelines keyed on short-lived resources.
+		const Shader* shader = m_Params.Shader;
+		if (complete && wasComplete && shader && !m_PipelineCache.empty())
+		{
+			const int32_t volumesBinding = shader->FindStorageBufferBinding(k_GIVolumesBlockName);
+			const int32_t probesBinding = shader->FindStorageBufferBinding(k_GIProbesBlockName);
+			int32_t atlasBindings[4];
+			bool declared = volumesBinding >= 0 && probesBinding >= 0;
+			for (uint32_t i = 0; i < 4; ++i)
+			{
+				atlasBindings[i] = shader->FindTextureBinding(k_GIVisibilityNames[i]);
+				declared = declared && atlasBindings[i] >= 0;
+			}
+			if (declared)
+			{
+				for (auto& [key, entry] : m_PipelineCache)
+				{
+					entry.RenderPass->SetStorageBuffer(static_cast<uint32_t>(volumesBinding), volumes);
+					entry.RenderPass->SetStorageBuffer(static_cast<uint32_t>(probesBinding), probes);
+					for (uint32_t i = 0; i < 4; ++i)
+						entry.RenderPass->SetTexture(static_cast<uint32_t>(atlasBindings[i]), atlases[i]);
+					entry.RenderPass->Bake();
+				}
+			}
+		}
+		else if (complete != wasComplete)
+			InvalidatePipelineCache();
+
+		m_GIVolumes = volumes;
+		m_GIProbes = probes;
+		for (uint32_t i = 0; i < 2; ++i)
+			m_GIIds[i] = buffers[i] ? buffers[i]->GetId() : 0;
+		for (uint32_t i = 0; i < 4; ++i)
+		{
+			m_GIVisibility[i] = atlases[i];
+			m_GIIds[2 + i] = atlases[i] ? atlases[i]->GetId() : 0;
+		}
+	}
+
 	void Material::SetShadowResources(GraphicsBuffer* shadowData, Texture* atlas, Sampler* sampler, Texture* layer)
 	{
 		m_ShadowDataBuffer = shadowData;
@@ -400,6 +462,18 @@ namespace Dingo
 		const int32_t volumetricBinding = (m_VolumetricFog && shader) ? shader->FindTextureBinding(k_VolumetricFogName) : -1;
 		const int32_t volumetricSamplerBinding = (volumetricBinding >= 0 && m_VolumetricSampler) ? shader->FindSamplerBinding(k_VolumetricFogSamplerName) : -1;
 		const bool environmentBound = environmentShBinding >= 0 && environmentSpecularBinding >= 0 && environmentBrdfBinding >= 0 && environmentSamplerBinding >= 0;
+		int32_t giBindings[6] = { -1, -1, -1, -1, -1, -1 };
+		bool giBound = m_GIVolumes && m_GIProbes && shader;
+		if (giBound)
+		{
+			giBindings[0] = shader->FindStorageBufferBinding(k_GIVolumesBlockName);
+			giBindings[1] = shader->FindStorageBufferBinding(k_GIProbesBlockName);
+			for (uint32_t i = 0; i < 4; ++i)
+				giBindings[2 + i] = m_GIVisibility[i] ? shader->FindTextureBinding(k_GIVisibilityNames[i]) : -1;
+			for (const int32_t binding : giBindings)
+				giBound = giBound && binding >= 0;
+		}
+		const size_t giKey = giBound ? 5 : 0;
 
 		const size_t key = MakeCacheKey(layout, framebuffer, cullMode, m_SceneUniformBuffer, m_SkinUniformBuffer,
 			shadowDataBinding >= 0 ? m_ShadowDataBuffer : nullptr, shadowAtlasBinding >= 0 ? m_ShadowAtlas : nullptr, shadowSamplerBinding >= 0 ? m_ShadowSampler : nullptr,
@@ -407,7 +481,7 @@ namespace Dingo
 			objectBinding >= 0, instanceBinding >= 0, instanceDrawBinding >= 0 ? m_InstanceDrawBuffer : nullptr,
 			skinPaletteBinding >= 0, environmentBound ? m_EnvironmentSh : nullptr, environmentBound ? m_EnvironmentSpecular : nullptr,
 			environmentBound ? m_EnvironmentBrdf : nullptr, environmentBound ? m_EnvironmentSampler : nullptr,
-			volumetricBinding >= 0 ? m_VolumetricFog : nullptr, volumetricSamplerBinding >= 0 ? m_VolumetricSampler : nullptr);
+			volumetricBinding >= 0 ? m_VolumetricFog : nullptr, volumetricSamplerBinding >= 0 ? m_VolumetricSampler : nullptr, giKey);
 
 		auto it = m_PipelineCache.find(key);
 		if (it != m_PipelineCache.end())
@@ -475,6 +549,13 @@ namespace Dingo
 			renderPass->SetTexture(static_cast<uint32_t>(volumetricBinding), m_VolumetricFog);
 		if (volumetricSamplerBinding >= 0)
 			renderPass->SetSampler(static_cast<uint32_t>(volumetricSamplerBinding), m_VolumetricSampler);
+		if (giBound)
+		{
+			renderPass->SetStorageBuffer(static_cast<uint32_t>(giBindings[0]), m_GIVolumes);
+			renderPass->SetStorageBuffer(static_cast<uint32_t>(giBindings[1]), m_GIProbes);
+			for (uint32_t i = 0; i < 4; ++i)
+				renderPass->SetTexture(static_cast<uint32_t>(giBindings[2 + i]), m_GIVisibility[i]);
+		}
 		for (const StorageBinding& storage : m_StorageBuffers)
 			renderPass->SetStorageBuffer(storage.Binding, storage.Buffer);
 

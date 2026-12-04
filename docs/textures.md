@@ -77,7 +77,7 @@ cube->ReadSubresource(1, 2, [](const TexturePixels& p)
   [Render targets](rendering-2d.md)). The pixels are one image: for a 3D texture, the slice `layer` of that mip.
 - `ReadPixels(done)` is `ReadSubresource(0, 0, done)` and now works for every dimension but 1D
   (a cube gives face +X, a 3D texture slice 0). It reads RGBA8, RGBA16F, RGBA32F, R11G11B10F, R8,
-  R16F and R32F, not `D32`.
+  R16F, R32F and RG16F, not `D32`.
 - An out-of-range mip or layer, or a format or dimension it can't read, logs an error and calls
   `done` with empty pixels.
 - Only the subresource that is copied, uploaded or bound changes state, so reading mip 2 of a

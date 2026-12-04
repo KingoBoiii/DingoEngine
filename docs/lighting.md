@@ -499,8 +499,9 @@ appended after them, so a shader that declares only those three keeps compiling 
 | 1840 | `vec4 EnvironmentParams` | x = 1 when image-based lighting is on, y = `Intensity` × `LightingIntensity`, z and w = cos and sin of −`Rotation`. |
 | 1856 | `vec4 VolumeParams` | x = 1 when the scene samples the froxel volume, y = near, z = 1 / log2(far / near), w = far. |
 | 1872 | `vec4 VolumeGrid` | xyz = the volume's grid size, w = 1 / the first slice's far depth. |
+| 1888 | `vec4 GIParams` | x = irradiance volumes the scene samples (0 = none), y = debug view, z = specular occlusion strength ([Global illumination](global-illumination.md)). |
 
-The whole block is 1888 bytes. Declare members in this order from the start; you may stop after
+The whole block is 1904 bytes. Declare members in this order from the start; you may stop after
 any of them. To use the lights, mirror the whole block, struct definitions included, from
 [`Renderer3D_Lit.glsl`](../src/DingoEngine/Graphics/Shaders/Renderer3D_Lit.glsl), the reference
 implementation. Either stage may declare binding 0 (the lit shader's vertex stage declares only

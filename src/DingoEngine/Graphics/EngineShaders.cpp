@@ -44,6 +44,9 @@ namespace
 #include "VolumeRaymarch.glsl.inl"
 #include "VolumeRaymarchComposite.glsl.inl"
 #include "VolumetricSlice.glsl.inl"
+#include "GlobalIlluminationMath.glsl.inl"
+#include "GlobalIllumination.glsl.inl"
+#include "GlobalIlluminationCompose.glsl.inl"
 
 	struct EmbeddedShader
 	{
@@ -101,6 +104,9 @@ namespace
 		{ "VolumeRaymarch.glsl", View(k_VolumeRaymarch_glsl) },
 		{ "VolumeRaymarchComposite.glsl", View(k_VolumeRaymarchComposite_glsl) },
 		{ "VolumetricSlice.glsl", View(k_VolumetricSlice_glsl) },
+		{ "GlobalIlluminationMath.glsl", View(k_GlobalIlluminationMath_glsl) },
+		{ "GlobalIllumination.glsl", View(k_GlobalIllumination_glsl) },
+		{ "GlobalIlluminationCompose.glsl", View(k_GlobalIlluminationCompose_glsl) },
 	};
 }
 

@@ -61,6 +61,8 @@ namespace Dingo
 					HalfToFloat(ReadAt<uint16_t>(pixel, 2)), HalfToFloat(ReadAt<uint16_t>(pixel, 3)));
 			case TextureFormat::R16F:
 				return glm::vec4(HalfToFloat(ReadAt<uint16_t>(pixel, 0)), 0.0f, 0.0f, 1.0f);
+			case TextureFormat::RG16F:
+				return glm::vec4(HalfToFloat(ReadAt<uint16_t>(pixel, 0)), HalfToFloat(ReadAt<uint16_t>(pixel, 1)), 0.0f, 1.0f);
 			case TextureFormat::R32F:
 			case TextureFormat::D32:
 				return glm::vec4(ReadAt<float>(pixel, 0), 0.0f, 0.0f, 1.0f);
