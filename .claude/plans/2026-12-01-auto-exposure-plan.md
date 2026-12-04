@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: Phase 1 built and GPU-verified (uncommitted), awaiting the owner; next Phase 2. Owner accepted O1–O11 as recommended (2026-12-04)
 
 # Auto exposure: GPU luminance histogram and eye adaptation
 
@@ -209,6 +209,19 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - No consumer yet: the adapted EV is only observable through the internal readback.
 - Tests: the doctests (bins, windows, target, adaptation, multiplier); `AutoExposureTest` with the readback checks (check 14 first) and check 2 via the readback only.
 - **Stop point for the owner:** run `--test=autoexposure` on Vulkan, DX11, DX12 (D3D11 compile of Form A, barriers, readback cost). If Form A is too slow, move to Form B; if D3D11 refuses the atomics, switch to the O1 fallback (average method) before Phase 2.
+
+### As built (Phase 1, 2026-12-04)
+
+- **Files.** Shared maths `Shaders/AutoExposureMath.glsl` (`<DingoEngine/AutoExposureMath.glsl>`: the include can't share the kernel's file name) and kernels `Shaders/AutoExposure.glsl`, both embedded; `Graphics/AutoExposureParams.h` (sanitising, the 64-byte push block, the 0.1 s step clamp); `Data::MeasureExposure` / `NextExposureOrdinal` in `PostProcess.cpp`; scene-file rows `Fields<AutoExposureSettings>` in `SceneSerializer.cpp` (the size `static_assert`s forced it: `PostProcessSettings` is 128 bytes now).
+- **Push block is 64 bytes**, not 48: `Range`, `Adapt`, `Time` (w = snap), `Size`.
+- **Ordinal**: every HDR `End` takes the next ordinal whether it measures or not (review L2), so switching one view on never shifts another's slot.
+- **Internal access**: `SetExposureReadback(post, bool)` (turning it on clears stale reads), `GetExposureState(post, view)` returning the whole 16-byte state (`ExposureReadout`, size `static_assert`ed) instead of `GetExposureEv`, and `ResetExposure(post)` (every view snaps at its next step; the groundwork for Phase 3's public reset, used by the test).
+- **Reset through black** (review L1): a snap request on a frame that measures nothing clears `Initialised`, so the next measured frame still snaps.
+- **Form A** (SSBO `atomicAdd`) compiles and runs on Vulkan, DX11 (FXC) and DX12; no Form B, no O1 fallback needed.
+- **Tests.** Doctests `AutoExposureTests.cpp` (15 cases; unit suite 387/387). `AutoExposureTest` (`--test=autoexposure`, job `t-autoexposure`): 24/24 PASS on Vulkan (validation), DX11, DX12, D3D12 debug layer clean (RX 7900 XTX, `gpu-test.ps1` tag `ae-p1b`). Measured (same digits on all three): grey 0.1 → average -3.335 EV, adapted 2.215 (closed form 2.202); 0.46 → 0.023 (0); 0.9 → -0.946 (-0.968); 0.02 → 3.000 (clamp). The output is byte-identical with the measurement on and off. The first-use snap check runs step 0 at 0.01/s; a control with the snap disabled fails it (adapted 0.001 against target 2.215).
+- **Accepted, not fixed** (review L3): if the histogram records but the adapt dispatch fails (only a hot-reload breaking the `DE_AE_ADAPT` variant alone), bins accumulate until adapt runs again; the first adapt then measures several frames at once. Logged once.
+- **Docs**: `docs/scenes-and-ecs.md` row updated; `docs/post-processing.md` waits for Phase 4 in the same PR (review L4).
+- **Not measured yet**: the dispatch cost and the readback stall (Phase 4's F4 row and a cost A/B).
 
 ## Phase 2: Consume it
 
