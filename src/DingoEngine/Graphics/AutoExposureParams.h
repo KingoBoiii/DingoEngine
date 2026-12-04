@@ -66,6 +66,35 @@ namespace Dingo::Internal
 		return static_cast<float>((std::min)(now - previous, k_AutoExposureMaxStep));
 	}
 
+	// A view not stepped for this many frames is freed; its next use snaps.
+	constexpr uint64_t k_ExposureViewMaxIdleFrames = 300;
+
+	inline bool IsExposureViewIdle(uint64_t frame, uint64_t lastFrame)
+	{
+		return frame > lastFrame + k_ExposureViewMaxIdleFrames;
+	}
+
+	inline uint64_t MixExposureKey(uint64_t x)
+	{
+		x ^= x >> 30;
+		x *= 0xBF58476D1CE4E5B9ull;
+		x ^= x >> 27;
+		x *= 0x94D049BB133111EBull;
+		x ^= x >> 31;
+		return x;
+	}
+
+	// The key of a view's exposure state. viewKey is the caller's (SceneRenderer: the camera's UUID), 0 for none;
+	// callerId the render target's Framebuffer::GetId() at Begin, 0 for the swap chain; ordinal how many earlier
+	// Begins of the frame had the same two. Never the size, so a resize keeps the eye.
+	inline uint64_t MakeExposureKey(uint64_t viewKey, uint64_t callerId, uint32_t ordinal)
+	{
+		uint64_t key = MixExposureKey(MixExposureKey(viewKey + 0x9E3779B97F4A7C15ull) ^ callerId);
+		if (ordinal != 0)
+			key = MixExposureKey(key + static_cast<uint64_t>(ordinal) * 0xD1B54A32D192ED69ull);
+		return key;
+	}
+
 	inline AutoExposurePush MakeAutoExposurePush(const AutoExposureSettings& settings, float dt, bool snap, uint32_t width, uint32_t height)
 	{
 		const AutoExposureSettings s = SanitiseAutoExposure(settings);

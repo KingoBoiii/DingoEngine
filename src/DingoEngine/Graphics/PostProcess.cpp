@@ -171,10 +171,12 @@ namespace Dingo
 		bool NeutralExposureWarned = false;
 
 		// One per view, apart from the scene targets: which target serves which Begin depends on the order of
-		// the frame's Begins, and a view's eye must not jump when its target changes. For now a view is the
-		// ordinal of its End among the frame's that measure exposure.
+		// the frame's Begins, and a view's eye must not jump when its target changes. Keyed by
+		// Internal::MakeExposureKey.
 		struct ExposureView
 		{
+			uint64_t Key = 0;
+			uint64_t LastFrame = 0;
 			GraphicsBuffer* State = nullptr; // ExposureState in AutoExposure.glsl
 			GraphicsBuffer* Bins = nullptr;
 			ComputePass* Histogram = nullptr;
@@ -191,8 +193,12 @@ namespace Dingo
 		bool AutoExposureFailed = false;
 		bool AutoExposureDispatchWarned = false;
 		bool ExposureReadback = false;
-		uint64_t ExposureOrdinalFrame = UINT64_MAX;
-		uint32_t ExposureOrdinal = 0;
+		// The keys (ordinal 0) the frame's HDR Begins took so far, to count a repeated one's ordinal.
+		std::vector<uint64_t> FrameExposureKeys;
+		uint64_t FrameExposureKeysFrame = UINT64_MAX;
+		uint64_t NextViewKey = 0;
+		bool ResetNextView = false;
+		uint64_t CurrentExposureKey = 0;
 		std::chrono::steady_clock::time_point Epoch = std::chrono::steady_clock::now();
 
 		bool Active = false;
@@ -279,53 +285,82 @@ namespace Dingo
 			DestroyAndDelete(view.Bins);
 		}
 
-		// Every HDR End takes one, measured or not, so switching auto exposure on for one view never shifts another's.
-		uint32_t NextExposureOrdinal(uint64_t frame)
+		// Every HDR Begin takes one, measured or not, so switching auto exposure on for one view never shifts another's.
+		uint64_t TakeExposureKey(uint64_t viewKey, uint64_t callerId, uint64_t frame)
 		{
-			if (ExposureOrdinalFrame != frame)
+			if (FrameExposureKeysFrame != frame)
 			{
-				ExposureOrdinalFrame = frame;
-				ExposureOrdinal = 0;
+				FrameExposureKeysFrame = frame;
+				FrameExposureKeys.clear();
 			}
-			return ExposureOrdinal++;
+			const uint64_t first = Internal::MakeExposureKey(viewKey, callerId, 0);
+			const uint32_t ordinal = static_cast<uint32_t>(std::count(FrameExposureKeys.begin(), FrameExposureKeys.end(), first));
+			FrameExposureKeys.push_back(first);
+			return Internal::MakeExposureKey(viewKey, callerId, ordinal);
 		}
 
-		ExposureView* EnsureExposureView(uint32_t ordinal)
+		ExposureView* FindExposureView(uint64_t key)
+		{
+			for (ExposureView& view : ExposureViews)
+				if (view.Key == key)
+					return &view;
+			return nullptr;
+		}
+
+		// A target still reading a freed view's state goes back to NeutralExposure: its pointer would dangle.
+		void ReleaseIdleExposureViews(uint64_t frame)
+		{
+			for (auto it = ExposureViews.begin(); it != ExposureViews.end();)
+			{
+				if (!Internal::IsExposureViewIdle(frame, it->LastFrame))
+				{
+					++it;
+					continue;
+				}
+				for (SceneTarget& target : Targets)
+					if (target.Exposure && target.Exposure == it->State)
+						BindExposure(target, NeutralExposure);
+				Release(*it);
+				it = ExposureViews.erase(it);
+			}
+		}
+
+		ExposureView* EnsureExposureView(uint64_t key, uint64_t frame)
 		{
 			if (AutoExposureFailed)
 				return nullptr;
+			if (ExposureView* found = FindExposureView(key))
+			{
+				found->LastFrame = frame;
+				return found;
+			}
 			if (!AutoExposureHistogramShader)
 			{
 				AutoExposureHistogramShader = std::make_unique<Internal::FullscreenShader>("AutoExposureHistogram", "AutoExposure.glsl", std::vector<ShaderDefine>{ { "DE_AE_HISTOGRAM", "" } });
 				AutoExposureAdaptShader = std::make_unique<Internal::FullscreenShader>("AutoExposureAdapt", "AutoExposure.glsl", std::vector<ShaderDefine>{ { "DE_AE_ADAPT", "" } });
 			}
 
-			if (ExposureViews.size() <= ordinal)
-				ExposureViews.resize(ordinal + 1);
-			ExposureView& view = ExposureViews[ordinal];
-			if (!view.State)
+			ExposureView& view = ExposureViews.emplace_back();
+			view.Key = key;
+			view.LastFrame = frame;
+			const Internal::ExposureReadout initial;
+			const std::array<uint32_t, 256> zeros = {};
+			view.State = GraphicsBuffer::CreateStorageBuffer(sizeof(initial), "AutoExposure state", &initial);
+			view.Bins = GraphicsBuffer::CreateStorageBuffer(sizeof(zeros), "AutoExposure bins", zeros.data());
+			view.Histogram = ComputePass::Create(ComputePassParams().SetDebugName("AutoExposure histogram").SetShader(AutoExposureHistogramShader->GetShader()));
+			view.Adapt = ComputePass::Create(ComputePassParams().SetDebugName("AutoExposure adapt").SetShader(AutoExposureAdaptShader->GetShader()));
+			if (!view.State || !view.Bins || !view.Histogram || !view.Adapt)
 			{
-				const Internal::ExposureReadout initial;
-				const std::array<uint32_t, 256> zeros = {};
-				view.State = GraphicsBuffer::CreateStorageBuffer(sizeof(initial), "AutoExposure state", &initial);
-				view.Bins = GraphicsBuffer::CreateStorageBuffer(sizeof(zeros), "AutoExposure bins", zeros.data());
-				view.Histogram = ComputePass::Create(ComputePassParams().SetDebugName("AutoExposure histogram").SetShader(AutoExposureHistogramShader->GetShader()));
-				view.Adapt = ComputePass::Create(ComputePassParams().SetDebugName("AutoExposure adapt").SetShader(AutoExposureAdaptShader->GetShader()));
-				if (!view.State || !view.Bins || !view.Histogram || !view.Adapt)
-				{
-					Release(view);
-					AutoExposureFailed = true;
-					DE_CORE_ERROR("PostProcessStack: creating the auto exposure passes failed; exposure stays manual.");
-					return nullptr;
-				}
-				view.Histogram->SetStorageBuffer(3, view.Bins);
-				view.Histogram->SetSampler(2, Renderer::GetClampSampler());
-				view.Adapt->SetStorageBuffer(3, view.Bins);
-				view.Adapt->SetStorageBuffer(4, view.State);
-				view.BoundSourceId = 0;
-				view.LastStepTime = -1.0;
-				view.Reset = true;
+				Release(view);
+				ExposureViews.pop_back();
+				AutoExposureFailed = true;
+				DE_CORE_ERROR("PostProcessStack: creating the auto exposure passes failed; exposure stays manual.");
+				return nullptr;
 			}
+			view.Histogram->SetStorageBuffer(3, view.Bins);
+			view.Histogram->SetSampler(2, Renderer::GetClampSampler());
+			view.Adapt->SetStorageBuffer(3, view.Bins);
+			view.Adapt->SetStorageBuffer(4, view.State);
 			return &view;
 		}
 
@@ -939,8 +974,11 @@ namespace Dingo
 		m_Data->AutoExposureAdaptShader.reset();
 		m_Data->AutoExposureFailed = false;
 		m_Data->AutoExposureDispatchWarned = false;
-		m_Data->ExposureOrdinalFrame = UINT64_MAX;
-		m_Data->ExposureOrdinal = 0;
+		m_Data->FrameExposureKeys.clear();
+		m_Data->FrameExposureKeysFrame = UINT64_MAX;
+		m_Data->NextViewKey = 0;
+		m_Data->ResetNextView = false;
+		m_Data->CurrentExposureKey = 0;
 		m_Data->ToneMapShader.reset();
 		m_Data->BloomPrefilterShader.reset();
 		m_Data->BloomDownsampleShader.reset();
@@ -976,6 +1014,8 @@ namespace Dingo
 	void PostProcessStack::Begin(const PostProcessSettings& settings)
 	{
 		Data& data = *m_Data;
+		const uint64_t viewKey = std::exchange(data.NextViewKey, 0);
+		const bool resetView = std::exchange(data.ResetNextView, false);
 		if (data.Active || data.Skipped)
 		{
 			if (!data.NestedWarned)
@@ -1040,6 +1080,10 @@ namespace Dingo
 			height = std::max(static_cast<uint32_t>(std::lround(data.CallerViewport->Height)), 1u);
 		}
 		const uint64_t frame = Renderer::GetFrameIndex();
+		// Taken before the target, so a Begin that fails to get one still holds its ordinal. The swap chain's
+		// framebuffer changes with its image and its recreation: it counts as 0.
+		const uint64_t callerId = data.Caller && !Internal::RendererBackend::IsSwapChainFramebuffer(data.Caller) ? data.Caller->GetId() : 0;
+		const uint64_t exposureKey = hdr ? data.TakeExposureKey(viewKey, callerId, frame) : 0;
 
 		Data::SceneTarget* acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples });
 		if (!acquired && samples > 1)
@@ -1057,6 +1101,14 @@ namespace Dingo
 		}
 		Data::SceneTarget& target = *acquired;
 		data.CurrentTarget = &target;
+		if (hdr)
+		{
+			data.ReleaseIdleExposureViews(frame);
+			data.CurrentExposureKey = exposureKey;
+			if (resetView)
+				if (Data::ExposureView* view = data.FindExposureView(exposureKey))
+					view->Reset = true;
+		}
 		data.Current = target.Target;
 		data.Settings = settings;
 		data.Active = true;
@@ -1087,6 +1139,11 @@ namespace Dingo
 		data.Stats.Height = height;
 
 		Renderer::SetRenderTarget(data.Current);
+	}
+
+	void PostProcessStack::ResetAutoExposure()
+	{
+		m_Data->ResetNextView = true;
 	}
 
 	void PostProcessStack::ApplyAmbientOcclusion()
@@ -1183,12 +1240,25 @@ namespace Dingo
 		data.ExposureReadback = enabled;
 	}
 
-	std::optional<Internal::ExposureReadout> Internal::PostProcessAccess::GetExposureState(const PostProcessStack& post, uint32_t view)
+	std::optional<Internal::ExposureReadout> Internal::PostProcessAccess::GetExposureState(const PostProcessStack& post, uint64_t key)
 	{
 		const PostProcessStack::Data& data = *post.m_Data;
-		if (!data.ExposureReadback || view >= data.ExposureViews.size())
+		if (!data.ExposureReadback)
 			return std::nullopt;
-		return *data.ExposureViews[view].Readout;
+		for (const PostProcessStack::Data::ExposureView& view : data.ExposureViews)
+			if (view.Key == key)
+				return *view.Readout;
+		return std::nullopt;
+	}
+
+	uint32_t Internal::PostProcessAccess::GetExposureViewCount(const PostProcessStack& post)
+	{
+		return static_cast<uint32_t>(post.m_Data->ExposureViews.size());
+	}
+
+	void Internal::PostProcessAccess::SetNextViewKey(PostProcessStack& post, uint64_t viewKey)
+	{
+		post.m_Data->NextViewKey = viewKey;
 	}
 
 	void Internal::PostProcessAccess::ResetExposure(PostProcessStack& post)
@@ -1235,8 +1305,7 @@ namespace Dingo
 			// The view's state is bound before the resolve, which reads the previous frame's exposure: this frame's
 			// is measured from the resolved image.
 			const uint64_t frame = Renderer::GetFrameIndex();
-			const uint32_t exposureOrdinal = data.NextExposureOrdinal(frame);
-			Data::ExposureView* exposureView = data.Settings.AutoExposure.Enabled ? data.EnsureExposureView(exposureOrdinal) : nullptr;
+			Data::ExposureView* exposureView = data.Settings.AutoExposure.Enabled ? data.EnsureExposureView(data.CurrentExposureKey, frame) : nullptr;
 			if (exposureView)
 				data.BindExposure(target, exposureView->State);
 			const float autoExposure = exposureView ? 1.0f : 0.0f;

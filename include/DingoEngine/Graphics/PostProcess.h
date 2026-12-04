@@ -262,6 +262,13 @@ namespace Dingo
 		/// viewport are made current again. Does nothing when the matching Begin changed nothing.
 		void End();
 
+		/// Snaps the auto exposure (PostProcessSettings::AutoExposure) of the next Begin to the
+		/// exposure measured in that frame, instead of adapting toward it: use it at a camera cut or
+		/// a teleport, right before that view's Begin. Only that one Begin takes it, whether or not
+		/// it runs the HDR chain; a view seen for the first time snaps on its own. SceneRenderer
+		/// calls it for PostProcessComponent::ResetAutoExposure.
+		void ResetAutoExposure();
+
 		/// Applies ambient occlusion to what has been drawn into the scene target so far, once per
 		/// Begin; End applies it if nothing has. Call it before drawing what AO must not darken,
 		/// such as particles or a translucent pass. Does nothing while inactive or with AO

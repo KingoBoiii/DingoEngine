@@ -5,6 +5,7 @@
 #include "DingoEngine/Scene/Components.h"
 
 #include "DingoEngine/Graphics/PostProcess.h"
+#include "DingoEngine/Graphics/PostProcessAccess.h"
 #include "DingoEngine/Graphics/Renderer2D.h"
 #include "DingoEngine/Graphics/Renderer3D.h"
 
@@ -65,11 +66,20 @@ namespace Dingo
 		if (hasPerspective)
 		{
 			// The post chain takes the 3D pass alone: the 2D overlay below draws into the target as before.
-			const PostProcessComponent* post = perspectiveCamera.HasComponent<PostProcessComponent>() ? &perspectiveCamera.GetComponent<PostProcessComponent>() : nullptr;
+			PostProcessComponent* post = perspectiveCamera.HasComponent<PostProcessComponent>() ? &perspectiveCamera.GetComponent<PostProcessComponent>() : nullptr;
 			const bool postProcess = post && (post->Settings.Enabled || post->Settings.AntiAliasing.Mode != AntiAliasingMode::None);
 			PostProcessStack& stack = Renderer::GetPostProcessStack();
+			if (post && post->ResetAutoExposure)
+			{
+				if (post->Settings.Enabled)
+					stack.ResetAutoExposure();
+				post->ResetAutoExposure = false;
+			}
 			if (postProcess)
+			{
+				Internal::PostProcessAccess::SetNextViewKey(stack, static_cast<uint64_t>(perspectiveCamera.GetUUID()));
 				stack.Begin(post->Settings, perspectiveCamera.GetComponent<CameraComponent>().GetProjection(aspect));
+			}
 
 			CameraComponent& perspective = perspectiveCamera.GetComponent<CameraComponent>();
 			if (perspective.ResetVolumetricHistory)

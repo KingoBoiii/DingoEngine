@@ -212,6 +212,10 @@ namespace Dingo
 	struct PostProcessComponent
 	{
 		PostProcessSettings Settings; ///< The chain's settings, handed to the renderer as they are.
+		/// Set it at a camera cut: SceneRenderer snaps this camera's auto exposure to the next
+		/// rendered frame's measurement (PostProcessStack::ResetAutoExposure) and clears the flag.
+		/// Only the HDR chain (Settings.Enabled) has an exposure to snap. Not saved in scene files.
+		bool ResetAutoExposure = false;
 
 		/// Default settings, with the chain disabled.
 		PostProcessComponent() = default;

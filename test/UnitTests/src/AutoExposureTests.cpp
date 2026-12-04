@@ -274,4 +274,26 @@ TEST_SUITE("AutoExposure settings")
 		CHECK(push.Size.x == 640u);
 		CHECK(push.Size.y == 360u);
 	}
+
+	TEST_CASE("exposure keys: callers and ordinals separate views, the same inputs give the same key")
+	{
+		const uint64_t swapChain = MakeExposureKey(0, 0, 0);
+		const uint64_t offscreen = MakeExposureKey(0, 7, 0);
+		CHECK(swapChain != offscreen);
+		CHECK(MakeExposureKey(0, 7, 0) == offscreen);
+		CHECK(MakeExposureKey(0, 7, 1) != offscreen);
+		CHECK(MakeExposureKey(0, 7, 1) != MakeExposureKey(0, 7, 2));
+		CHECK(MakeExposureKey(42, 7, 0) != offscreen);
+		CHECK(MakeExposureKey(42, 7, 0) != MakeExposureKey(43, 7, 0));
+		CHECK(MakeExposureKey(42, 0, 0) != MakeExposureKey(0, 42, 0));
+		CHECK(MakeExposureKey(1, 0, 0) != MakeExposureKey(0, 0, 1));
+	}
+
+	TEST_CASE("a view is idle only after more than the idle frames without a step")
+	{
+		CHECK_FALSE(IsExposureViewIdle(100, 100));
+		CHECK_FALSE(IsExposureViewIdle(100 + k_ExposureViewMaxIdleFrames, 100));
+		CHECK(IsExposureViewIdle(101 + k_ExposureViewMaxIdleFrames, 100));
+		CHECK_FALSE(IsExposureViewIdle(5, 10));
+	}
 }

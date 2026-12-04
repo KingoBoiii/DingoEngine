@@ -21,9 +21,14 @@ namespace Dingo::Internal
 		// Reads every view's exposure state back every 4th frame while on. The read blocks on the GPU copy, so it
 		// is for the test app and the debug panel while it is open, never on by default.
 		static void SetExposureReadback(PostProcessStack& post, bool enabled);
-		// The last state read back for the view-th Begin of a frame that measured exposure; empty before a read
-		// lands, or with the readback off.
-		static std::optional<ExposureReadout> GetExposureState(const PostProcessStack& post, uint32_t view = 0);
+		// The last state read back for the view of `key` (Internal::MakeExposureKey); empty before a read lands,
+		// for a view that doesn't exist, or with the readback off.
+		static std::optional<ExposureReadout> GetExposureState(const PostProcessStack& post, uint64_t key);
+		// Views with an exposure state, freed ones not counted.
+		static uint32_t GetExposureViewCount(const PostProcessStack& post);
+		// The view key the next Begin mixes into its exposure key (SceneRenderer: the camera's UUID), so a
+		// camera keeps its eye whatever order the frame's Begins come in. Taken by that Begin, effective or not.
+		static void SetNextViewKey(PostProcessStack& post, uint64_t viewKey);
 		// Every view snaps to its measurement at its next step instead of adapting.
 		static void ResetExposure(PostProcessStack& post);
 		// Whether `target` is the scene target of an open Begin that runs the HDR chain: the only case where

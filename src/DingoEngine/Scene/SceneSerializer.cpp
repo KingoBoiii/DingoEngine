@@ -1266,7 +1266,8 @@ namespace Dingo
 		template<> struct BuiltinSerializer<PostProcessComponent> : Row<RowKind::Full>
 		{
 			static constexpr const char* Name = "PostProcess";
-			static_assert(sizeof(PostProcessComponent) == 128, "PostProcessComponent changed: add the new field to its list below");
+			// ResetAutoExposure is a one-frame request, never saved.
+			static_assert(sizeof(PostProcessComponent) == 132, "PostProcessComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
