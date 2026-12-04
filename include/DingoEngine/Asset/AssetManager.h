@@ -22,6 +22,7 @@ namespace Dingo
 	class Font;
 	class AudioClip;
 	class Environment;
+	class IrradianceVolume;
 	class Prefab;
 	class AudioEngine;
 
@@ -37,8 +38,8 @@ namespace Dingo
 		/// build, set this via Platform::FindDirectoryUpward("assets").
 		std::filesystem::path RootDirectory = "assets";
 
-		/// Watches loaded textures, shaders, models and environments (with a model's .events sidecar) for on-disk
-		/// changes and reloads them in place (existing Texture*/Shader*/Model*/Environment* pointers stay valid;
+		/// Watches loaded textures, shaders, models, environments and irradiance volumes (with a model's .events sidecar) for on-disk
+		/// changes and reloads them in place (existing Texture*/Shader*/Model*/Environment*/IrradianceVolume* pointers stay valid;
 		/// pipelines rebuild lazily). A shader compile error or a model that fails to load keeps
 		/// the previous version. Intended for development - leave off in shipping builds.
 		bool EnableHotReload = false;
@@ -202,6 +203,9 @@ namespace Dingo
 		/// A hot reload keeps the pointer and its cube map's Texture::GetId, and the environment bakes
 		/// again at the next use.
 		Environment* GetEnvironment(AssetHandle handle) const;
+		/// The loaded .dgi, or nullptr as for the getters above; never delete it. A hot reload keeps
+		/// the pointer and replaces the GPU data inside (IrradianceVolume::GetGeneration changes).
+		IrradianceVolume* GetIrradianceVolume(AssetHandle handle) const;
 		/// The loaded .dprefab, or nullptr as for the getters above; never delete it. A Reload
 		/// keeps the pointer and swaps the tree inside (Prefab::GetId changes), and instances
 		/// already made are untouched. Unloading frees it, so do not hold the pointer across it.
@@ -211,7 +215,7 @@ namespace Dingo
 		/// it.
 		std::shared_ptr<AudioClip> GetAudioClip(AssetHandle handle) const;
 
-		/// GetTexture, GetShader, GetModel, GetFont, GetEnvironment or GetPrefab by type; a type that isn't one of these six
+		/// GetTexture, GetShader, GetModel, GetFont, GetEnvironment, GetIrradianceVolume or GetPrefab by type; a type that isn't one of these seven
 		/// (use GetAudioClip for audio) does not compile.
 		template<typename T>
 		T* Get(AssetHandle handle) const
@@ -226,10 +230,12 @@ namespace Dingo
 				return GetFont(handle);
 			else if constexpr (std::is_same_v<T, Environment>)
 				return GetEnvironment(handle);
+			else if constexpr (std::is_same_v<T, IrradianceVolume>)
+				return GetIrradianceVolume(handle);
 			else if constexpr (std::is_same_v<T, Prefab>)
 				return GetPrefab(handle);
 			else
-				static_assert(k_AlwaysFalseAsset<T>, "AssetManager::Get<T> supports Texture, Shader, Model, Font, Environment and Prefab; use GetAudioClip for audio (shared ownership)");
+				static_assert(k_AlwaysFalseAsset<T>, "AssetManager::Get<T> supports Texture, Shader, Model, Font, Environment, IrradianceVolume and Prefab; use GetAudioClip for audio (shared ownership)");
 		}
 
 		// --- Queries ----------------------------------------------------------
@@ -249,7 +255,7 @@ namespace Dingo
 		AssetHandle FindByPath(const std::filesystem::path& path) const;
 		/// The handle whose loaded object is `object`, found by address and never dereferenced, so a
 		/// stale pointer is just a miss; k_InvalidAsset when no registered asset holds it. T is
-		/// Texture, Model, Font, Environment or AudioClip (pass `clip.get()`); anything else does not
+		/// Texture, Model, Font, Environment, IrradianceVolume or AudioClip (pass `clip.get()`); anything else does not
 		/// compile. A linear scan of that type's assets: main thread only, and not for per-frame use.
 		template<typename T>
 		AssetHandle FindHandle(const T* object) const
@@ -262,10 +268,12 @@ namespace Dingo
 				return FindHandleByAddress(AssetType::Font, object);
 			else if constexpr (std::is_same_v<T, Environment>)
 				return FindHandleByAddress(AssetType::Environment, object);
+			else if constexpr (std::is_same_v<T, IrradianceVolume>)
+				return FindHandleByAddress(AssetType::IrradianceVolume, object);
 			else if constexpr (std::is_same_v<T, AudioClip>)
 				return FindHandleByAddress(AssetType::AudioClip, object);
 			else
-				static_assert(k_AlwaysFalseAsset<T>, "AssetManager::FindHandle<T> supports Texture, Model, Font, Environment and AudioClip");
+				static_assert(k_AlwaysFalseAsset<T>, "AssetManager::FindHandle<T> supports Texture, Model, Font, Environment, IrradianceVolume and AudioClip");
 		}
 		/// The model one of whose GetSubMeshes() meshes is `mesh`, with the submesh's index in
 		/// subMeshIndex when it is not null; k_InvalidAsset when no loaded model holds it. By address,
@@ -273,7 +281,7 @@ namespace Dingo
 		AssetHandle FindModelOfMesh(const Mesh* mesh, uint32_t* subMeshIndex = nullptr) const;
 
 		/// True for exactly the types ReloadInPlace can refresh without destroying the
-		/// loaded object (Texture2D, Shader, Model, Environment and Prefab today). Tooling that offers a Reload
+		/// loaded object (Texture2D, Shader, Model, Environment, IrradianceVolume and Prefab today). Tooling that offers a Reload
 		/// action - such as the debug panel - should check this first: Reload() on any
 		/// other type destroys and recreates the object, invalidating borrowed pointers.
 		static bool SupportsInPlaceReload(AssetType type);

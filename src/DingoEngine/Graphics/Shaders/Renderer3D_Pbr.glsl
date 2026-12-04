@@ -5,7 +5,8 @@
 // sit where the five material slots (bindings 2 to 11) leave room: ShadowData 12, its sampler 13, the
 // environment sampler 14, the irradiance coefficients 15, the atlas 16, DE_ObjectData 17, DE_InstanceData 18,
 // DE_SkinPalette 19, the environment's specular cube 20, BRDF table 21, the froxel fog volume 22 (read with
-// the environment sampler) and the second shadow depth layer 23; 24 up is reserved.
+// the environment sampler), the second shadow depth layer 23, and the irradiance volumes 24 to 29
+// (GlobalIllumination.glsl: records, probes and four visibility atlases, read with the environment sampler).
 //
 // PbrMaterialData mirrors Internal::PbrMaterialData (PbrShaders.h).
 
@@ -62,6 +63,12 @@ layout(binding = 21) uniform texture2D u_EnvironmentBrdf;
 #define DE_VOLUMETRIC_FOG_SAMPLER u_EnvironmentSampler
 #include <DingoEngine/Volumetrics.glsl>
 
+#define DE_GI_VOLUMES_BINDING 24
+#define DE_GI_PROBES_BINDING 25
+#define DE_GI_VISIBILITY_BINDING 26
+#define DE_GI_SAMPLER u_EnvironmentSampler
+#include <DingoEngine/GlobalIllumination.glsl>
+
 layout(location = 0) out vec4 o_Color;
 
 // One light's Cook-Torrance and Lambert terms, times its irradiance (cosine included, colour not).
@@ -113,7 +120,9 @@ vec3 PerturbNormal(vec3 geometricNormal, vec3 position, vec2 uv, vec3 mapped, fl
 // (EnvironmentParams.x), else the flat ambient colour. Every fetch is taken before the final select, which
 // keeps the flat path exactly as it was. Radiance is linear and enters undecoded; EnvironmentParams.y scales
 // it before the shared encode. The horizon term fades reflections that point below the geometric surface.
-vec3 PbrAmbient(vec3 diffuseColor, vec3 F0, float roughness, float NoV, float occlusion, vec3 normal, vec3 geometricNormal, vec3 toCamera)
+// Inside an irradiance volume (GIParams.x) the diffuse irradiance blends toward the volume's by its weight,
+// and the reflections dim with its sky visibility by GIParams.z; without one the result is unchanged.
+vec3 PbrAmbient(vec3 diffuseColor, vec3 F0, float roughness, float NoV, float occlusion, vec3 normal, vec3 geometricNormal, vec3 toCamera, vec3 world)
 {
 	vec3 flatAmbient = SrgbToLinear(AmbientColor.rgb) * (diffuseColor + EnvBRDFApprox(F0, roughness, NoV)) * occlusion;
 
@@ -130,7 +139,36 @@ vec3 PbrAmbient(vec3 diffuseColor, vec3 F0, float roughness, float NoV, float oc
 	horizon *= horizon;
 	vec3 ibl = EnvironmentParams.y * (diffuseColor * irradiance * occlusion + prefiltered * (F0 * dfg.x + vec3(dfg.y)) * (specularOcclusion * horizon));
 
-	return EnvironmentParams.x > 0.5 ? ibl : flatAmbient;
+	vec3 ambient = EnvironmentParams.x > 0.5 ? ibl : flatAmbient;
+	if (GIParams.x > 0.5)
+	{
+		DE_GISample gi = DE_SampleGlobalIllumination(world, normal, geometricNormal, toCamera);
+		if (gi.Weight > 0.0)
+		{
+			bool lit = EnvironmentParams.x > 0.5;
+			vec3 skyIrradiance = lit ? EnvironmentParams.y * irradiance : SrgbToLinear(AmbientColor.rgb);
+			vec3 specular = lit ? EnvironmentParams.y * prefiltered * (F0 * dfg.x + vec3(dfg.y)) * (specularOcclusion * horizon)
+				: SrgbToLinear(AmbientColor.rgb) * EnvBRDFApprox(F0, roughness, NoV) * occlusion;
+			float skyVisibility = mix(1.0, gi.SkyVisibility, gi.Weight * GIParams.z);
+			ambient = diffuseColor * mix(skyIrradiance, gi.IrradianceOverPi, gi.Weight) * occlusion + specular * skyVisibility;
+		}
+	}
+	return ambient;
+}
+
+// The GI debug view (GIParams.y): the diffuse irradiance / pi a white surface gets, from the volumes where they
+// cover it and the sky or ambient colour elsewhere, without lights, emission or fog.
+vec3 PbrGIView(vec3 normal, vec3 geometricNormal, vec3 toCamera, vec3 world)
+{
+	vec3 sky = EnvironmentParams.x > 0.5
+		? EnvironmentParams.y * max(DE_ShIrradiance(Sh[0].rgb, Sh[1].rgb, Sh[2].rgb, Sh[3].rgb, Sh[4].rgb, Sh[5].rgb, Sh[6].rgb, Sh[7].rgb, Sh[8].rgb, normal), vec3(0.0))
+		: SrgbToLinear(AmbientColor.rgb);
+	if (GIParams.x > 0.5)
+	{
+		DE_GISample gi = DE_SampleGlobalIllumination(world, normal, geometricNormal, toCamera);
+		sky = mix(sky, gi.IrradianceOverPi, gi.Weight);
+	}
+	return sky;
 }
 
 // The froxel volume first, then the distance fog over it, so a fragment past the distance fog's end
@@ -205,7 +243,7 @@ void main()
 	vec3 toCamera = CameraPosition.w > 0.5 ? normalize(CameraPosition.xyz - v_WorldPosition) : CameraPosition.xyz;
 	float NoV = clamp(dot(normal, toCamera), 1e-4, 1.0);
 
-	vec3 lighting = PbrAmbient(diffuseColor, F0, roughness, NoV, occlusion, normal, geometricNormal, toCamera);
+	vec3 lighting = PbrAmbient(diffuseColor, F0, roughness, NoV, occlusion, normal, geometricNormal, toCamera, v_WorldPosition);
 
 	int directionalCount = min(LightCounts.x, MAX_DIRECTIONAL_LIGHTS);
 	for (int i = 0; i < directionalCount; ++i)
@@ -244,6 +282,8 @@ void main()
 	if ((ShadowCounts.z & 2) != 0)
 		finalColor *= ShadowPenumbraTint(v_WorldPosition, geometricNormal);
 	finalColor = ApplySceneFog(finalColor);
+	if (GIParams.y > 0.5)
+		finalColor = LinearToSrgb(PbrGIView(normal, geometricNormal, toCamera, v_WorldPosition));
 
 	float alpha = PbrFlags.y != 0 ? v_Color.a * PbrBaseColor.a * albedoSample.a : v_Color.a;
 	o_Color = vec4(finalColor, alpha);

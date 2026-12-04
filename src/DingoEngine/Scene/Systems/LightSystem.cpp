@@ -234,6 +234,54 @@ namespace Dingo::Internal::LightSystem
 				renderer.SubmitFogVolume(volume.Settings, memo.Transform(entity, *transform));
 			}
 		}
+
+		bool IsTranslationOnly(const glm::mat4& world)
+		{
+			constexpr float k_Epsilon = 1e-4f;
+			for (int column = 0; column < 3; ++column)
+			{
+				for (int row = 0; row < 3; ++row)
+				{
+					if (std::abs(world[column][row] - (column == row ? 1.0f : 0.0f)) > k_Epsilon)
+						return false;
+				}
+			}
+			return true;
+		}
+
+		void SubmitGIVolumes(const entt::registry& registry, Renderer3D& renderer, HierarchySystem::WorldMemo& memo)
+		{
+			for (entt::entity entity : InEntityOrder<GIVolumeComponent>(registry))
+			{
+				const GIVolumeComponent& volume = registry.get<const GIVolumeComponent>(entity);
+				if (!volume.Enabled || !volume.Data || HierarchySystem::IsInactive(registry, entity))
+					continue;
+
+				const Transform3DComponent* transform = registry.try_get<const Transform3DComponent>(entity);
+				if (!transform)
+				{
+					static bool s_Warned = false;
+					if (!s_Warned)
+					{
+						DE_CORE_WARN("A GI volume component sits on an entity without a Transform3DComponent, so it can't be placed and is ignored.");
+						s_Warned = true;
+					}
+					continue;
+				}
+
+				const glm::mat4 world = memo.Transform(entity, *transform);
+				if (!IsTranslationOnly(world))
+				{
+					static bool s_Warned = false;
+					if (!s_Warned)
+					{
+						DE_CORE_WARN("A GI volume's entity is rotated or scaled; the volume stays axis-aligned and unscaled at the entity's position.");
+						s_Warned = true;
+					}
+				}
+				renderer.SubmitIrradianceVolume(volume.Data, glm::vec3(world[3]), volume.ToSettings());
+			}
+		}
 	}
 
 	void SubmitLights(const entt::registry& registry, Renderer3D& renderer, HierarchySystem::WorldMemo& memo, const glm::vec3& clearColor, ShadowProbeState* probes, entt::entity camera)
@@ -369,6 +417,7 @@ namespace Dingo::Internal::LightSystem
 
 		SubmitFog(registry, renderer, clearColor, camera);
 		SubmitFogVolumes(registry, renderer, memo);
+		SubmitGIVolumes(registry, renderer, memo);
 		SubmitSkybox(registry, renderer, camera, moon, stars);
 	}
 

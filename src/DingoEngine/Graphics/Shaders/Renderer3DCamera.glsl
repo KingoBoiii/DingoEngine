@@ -45,4 +45,5 @@ layout(std140, binding = 0) uniform CameraData
 	vec4 EnvironmentParams; // x = 1: lit by the environment, y = intensity, z/w = cos/sin of the lookup's turn (DE_RotateY)
 	vec4 VolumeParams; // x = 1: the froxel volume is sampled, y = near, z = 1 / log2(far / near), w = far
 	vec4 VolumeGrid;   // xyz = grid size, w = 1 / the first slice's far depth
+	vec4 GIParams;     // x = irradiance volumes sampled (0 = off), y = debug view, z = specular occlusion strength
 };

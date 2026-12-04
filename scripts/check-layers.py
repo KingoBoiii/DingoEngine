@@ -31,6 +31,7 @@ TOP_LAYER_FILES = {"EntryPoint.h"}
 ENGINE_INTERNAL = {
     "Core/AssetPath.h",
     "Core/CacheManager.h",
+    "Core/Crc32.h",
     "Core/CrashHandler.h",
     "Core/CrashReportText.h",
     "Core/CrashReporter.h",
@@ -54,7 +55,10 @@ ENGINE_INTERNAL = {
     "Graphics/EnvironmentLayout.h",
     "Graphics/FramebufferFormat.h",
     "Graphics/FullscreenPass.h",
+    "Graphics/GIBaker.h",
+    "Graphics/GICompose.h",
     "Graphics/GraphicsDevice.h",
+    "Graphics/IrradianceVolumeAccess.h",
     "Graphics/LightMath.h",
     "Graphics/MSDFData.h",
     "Graphics/NVRHI/NvrhiCommandList.h",

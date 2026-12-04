@@ -27,6 +27,7 @@
 
 #include "DingoEngine/Scene/Components.h"
 #include "DingoEngine/Scene/Entity.h"
+#include "DingoEngine/Scene/GlobalIllumination.h"
 #include "DingoEngine/Scene/ScriptableEntity.h"
 #include "DingoEngine/Scene/Scene.h"
 #include "DingoEngine/Scene/SceneManager.h"
@@ -76,6 +77,7 @@
 #include "DingoEngine/Graphics/Material.h"
 #include "DingoEngine/Graphics/PbrMaterial.h"
 #include "DingoEngine/Graphics/Environment.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/StaticBatch.h"
 #include "DingoEngine/Graphics/SurfaceOverride.h"
 #include "DingoEngine/Graphics/Model.h"

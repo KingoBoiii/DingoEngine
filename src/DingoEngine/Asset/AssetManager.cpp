@@ -18,6 +18,8 @@
 #include "DingoEngine/Graphics/Environment.h"
 #include "DingoEngine/Graphics/EnvironmentAccess.h"
 #include "DingoEngine/Graphics/EnvironmentLayout.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
+#include "DingoEngine/Graphics/IrradianceVolumeAccess.h"
 #include "DingoEngine/Asset/Prefab.h"
 #include "DingoEngine/Asset/PrefabAccess.h"
 #include "DingoEngine/Audio/AudioEngine.h"
@@ -487,6 +489,63 @@ namespace Dingo
 				},
 				.IsLoaded = [](const AssetManagerData& data, AssetHandle handle) -> bool { return data.Prefabs.contains(handle); },
 				.HotReloadWatched = true
+			},
+			{
+				.Type = AssetType::IrradianceVolume,
+				.Load = [](AssetManagerData& data, const Internal::AssetRecord& metadata) -> bool
+				{
+					const std::optional<IrradianceVolumeData> volumeData = IrradianceVolumeData::Load(metadata.AbsolutePath);
+					if (!volumeData)
+						return false;
+
+					IrradianceVolume* volume = IrradianceVolume::Create(*volumeData);
+					if (!volume)
+						return false;
+
+					data.IrradianceVolumes[metadata.Handle] = volume;
+					return true;
+				},
+				.ReloadInPlace = [](AssetManagerData& data, const Internal::AssetRecord& metadata) -> RefreshResult
+				{
+					auto it = data.IrradianceVolumes.find(metadata.Handle);
+					if (it == data.IrradianceVolumes.end())
+						return RefreshResult::NotLoaded;
+
+					const std::optional<IrradianceVolumeData> volumeData = IrradianceVolumeData::Load(metadata.AbsolutePath);
+					if (!volumeData || !Internal::IrradianceVolumeAccess::Reload(it->second, *volumeData))
+					{
+						DE_CORE_ERROR("AssetManager: reload failed for IrradianceVolume '{}' - keeping the loaded version.", Internal::PathToGenericUtf8(metadata.FilePath));
+						return RefreshResult::KeptPrevious;
+					}
+					return RefreshResult::Refreshed;
+				},
+				.Unload = [](AssetManagerData& data, AssetHandle handle)
+				{
+					auto it = data.IrradianceVolumes.find(handle);
+					if (it == data.IrradianceVolumes.end())
+						return;
+					delete it->second;
+					data.IrradianceVolumes.erase(it);
+				},
+				.IsLoaded = [](const AssetManagerData& data, AssetHandle handle) -> bool { return data.IrradianceVolumes.contains(handle); },
+				.Decode = [](AssetManagerData&, const AsyncJob& job, AsyncResult& result)
+				{
+					result.Volume = IrradianceVolumeData::Load(job.AbsolutePath);
+					result.Success = result.Volume.has_value();
+				},
+				.Publish = [](AssetManagerData& data, AsyncResult& result)
+				{
+					auto existing = data.IrradianceVolumes.find(result.Handle);
+					if (existing != data.IrradianceVolumes.end())
+					{
+						if (!Internal::IrradianceVolumeAccess::Reload(existing->second, *result.Volume))
+							DE_CORE_ERROR("AssetManager: reload failed for IrradianceVolume '{}' - keeping the loaded version.", result.DebugName);
+					}
+					else if (IrradianceVolume* volume = IrradianceVolume::Create(*result.Volume))
+						data.IrradianceVolumes[result.Handle] = volume;
+				},
+				.HotReloadWatched = true,
+				.NeedsGraphicsDevice = true
 			}
 		};
 
@@ -1006,6 +1065,9 @@ namespace Dingo
 		for (auto& [handle, environment] : data.Environments)
 			delete environment;
 		data.Environments.clear();
+		for (auto& [handle, volume] : data.IrradianceVolumes)
+			delete volume;
+		data.IrradianceVolumes.clear();
 		for (auto& [handle, prefab] : data.Prefabs)
 			delete prefab;
 		data.Prefabs.clear();
@@ -1197,6 +1259,12 @@ namespace Dingo
 		return it != m_Data->Fonts.end() ? it->second : nullptr;
 	}
 
+	IrradianceVolume* AssetManager::GetIrradianceVolume(AssetHandle handle) const
+	{
+		auto it = m_Data->IrradianceVolumes.find(handle);
+		return it != m_Data->IrradianceVolumes.end() ? it->second : nullptr;
+	}
+
 	Environment* AssetManager::GetEnvironment(AssetHandle handle) const
 	{
 		auto it = m_Data->Environments.find(handle);
@@ -1254,6 +1322,7 @@ namespace Dingo
 		case AssetType::Model: return scan(m_Data->Models);
 		case AssetType::Font: return scan(m_Data->Fonts);
 		case AssetType::Environment: return scan(m_Data->Environments);
+		case AssetType::IrradianceVolume: return scan(m_Data->IrradianceVolumes);
 		case AssetType::AudioClip: return scan(m_Data->AudioClips);
 		default: return k_InvalidAsset;
 		}
@@ -1344,7 +1413,7 @@ namespace Dingo
 	uint32_t AssetManager::GetLoadedCount() const
 	{
 		const AssetManagerData& data = *m_Data;
-		return static_cast<uint32_t>(data.Textures.size() + data.Shaders.size() + data.Models.size() + data.Fonts.size() + data.AudioClips.size() + data.Environments.size() + data.Prefabs.size());
+		return static_cast<uint32_t>(data.Textures.size() + data.Shaders.size() + data.Models.size() + data.Fonts.size() + data.AudioClips.size() + data.Environments.size() + data.IrradianceVolumes.size() + data.Prefabs.size());
 	}
 
 	uint32_t AssetManager::GetPendingCount() const

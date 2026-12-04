@@ -11,6 +11,7 @@ namespace Dingo
 		void Attach(Entity camera);
 		void Update(float deltaTime);
 		void JumpToPreset(int preset);
+		void SetView(const glm::vec3& position, float yawDegrees, float pitchDegrees);
 
 		static constexpr int k_PresetCount = 4;
 		static glm::vec3 GetPresetPosition(int preset);

@@ -20,6 +20,7 @@ namespace Dingo
 			case AssetType::AudioClip: return "AudioClip";
 			case AssetType::Environment: return "Environment";
 			case AssetType::Prefab:    return "Prefab";
+			case AssetType::IrradianceVolume: return "IrradianceVolume";
 		}
 		return "Unknown";
 	}
@@ -57,6 +58,8 @@ namespace Dingo
 			return AssetType::Environment;
 		if (ext == ".dprefab")
 			return AssetType::Prefab;
+		if (ext == ".dgi")
+			return AssetType::IrradianceVolume;
 
 		return AssetType::None;
 	}

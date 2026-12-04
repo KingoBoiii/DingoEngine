@@ -68,6 +68,7 @@ namespace
 		static constexpr std::string_view k_Qualities[] = { "low", "medium", "high" };
 		LaunchOptions options;
 		ParseFlag(args, "check", options.Check);
+		ParseFlag(args, "bake-gi", options.BakeGI);
 		ParseFlag(args, "no-raymarch", options.NoRaymarch);
 		ParseFlag(args, "no-auto-exposure", options.NoAutoExposure);
 		ParseFlag(args, "freeze", options.Freeze);

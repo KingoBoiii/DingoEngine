@@ -213,6 +213,22 @@ namespace Dingo
 		ParticleEventComponent events;
 		events.Bind("open", sparks.GetUUID(), 4u);
 		crate.AddComponent<ParticleEventComponent>(events);
+		GIVolumeComponent room;
+		room.Size = { 9.5f, 3.5f, 6.5f };
+		room.Spacing = { 1.5f, 0.75f, 2.0f };
+		room.Intensity = 1.75f;
+		room.NormalBias = 0.35f;
+		room.ViewBias = 0.15f;
+		room.Priority = 7;
+		room.PathTolerance = 12.5f;
+		room.Enabled = false;
+		room.Bake.RaysPerProbe = 512u;
+		room.Bake.Bounces = 5u;
+		room.Bake.SunAngles = 11u;
+		room.Bake.Seed = 1234u;
+		room.Bake.IncludeEmissive = false;
+		room.Bake.SunDirections = { glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.6f, -0.8f, 0.0f) };
+		crate.AddComponent<GIVolumeComponent>(room);
 
 		Entity tether = source.CreateEntity("Tether");
 		tether.AddComponent<Transform3DComponent>(Transform3DComponent({ 1.5f, 1.0f, 0.0f }, { 0.3f, 0.3f, 0.3f }));
@@ -310,6 +326,16 @@ namespace Dingo
 			&& one.GetComponent<ParticleEventComponent>().Bindings[0].Emitter == sparksOne.GetUUID()
 			&& two.GetComponent<ParticleEventComponent>().Bindings[0].Emitter == sparksTwo.GetUUID();
 		Check(internalRefs, "references: the hinge's partner and the event binding's emitter point at the instance's own copies");
+		const auto sameVolume = [](const GIVolumeComponent& x, const GIVolumeComponent& y)
+		{
+			return !y.Data && x.Size == y.Size && x.Spacing == y.Spacing && x.Intensity == y.Intensity && x.NormalBias == y.NormalBias
+				&& x.ViewBias == y.ViewBias && x.Priority == y.Priority && x.PathTolerance == y.PathTolerance && x.Enabled == y.Enabled
+				&& x.Bake.RaysPerProbe == y.Bake.RaysPerProbe && x.Bake.Bounces == y.Bake.Bounces && x.Bake.SunAngles == y.Bake.SunAngles
+				&& x.Bake.Seed == y.Bake.Seed && x.Bake.IncludeEmissive == y.Bake.IncludeEmissive && x.Bake.SunDirections == y.Bake.SunDirections;
+		};
+		Check(one.HasComponent<GIVolumeComponent>() && two.HasComponent<GIVolumeComponent>()
+				&& sameVolume(room, one.GetComponent<GIVolumeComponent>()) && sameVolume(room, two.GetComponent<GIVolumeComponent>()),
+			"components: a GIVolumeComponent on the prefab root survives instancing with every field");
 		Check(tetherOne.GetComponent<Constraint3DComponent>().Other == anchorB.GetUUID()
 				&& Named(twoParts, "Tether").GetComponent<Constraint3DComponent>().Other == anchorB.GetUUID(),
 			"references: the tether keeps its outside reference, the scene's Anchor");

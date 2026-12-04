@@ -2,7 +2,9 @@
 // depth inside its slice, blended with the reprojected previous frame. VolumetricIntegrate.glsl accumulates
 // the result along each ray. The medium is the global fog plus each local froxel volume; a scene without
 // volumes takes the single-medium path unless a debug view is on; the debug view replaces the light with a false
-// colour of its shadow sample, scaled by the sun's in-scatter coefficient. Every include sits at the top: the expander pastes each file once,
+// colour of its shadow sample, scaled by the sun's in-scatter coefficient. Inside an irradiance volume the ambient
+// light is the probes' mean radiance (GlobalIllumination.glsl's records at 11 and probes at 12, no visibility),
+// so fog in a dark room stays dark. Every include sits at the top: the expander pastes each file once,
 // before #if.
 
 #type compute
@@ -16,6 +18,12 @@
 #include <DingoEngine/Shadows.glsl>
 #include <DingoEngine/VolumetricMath.glsl>
 #include <DingoEngine/VolumetricMedia.glsl>
+#include <DingoEngine/Brdf.glsl>
+#include <DingoEngine/Ibl.glsl>
+#define DE_GI_VOLUMES_BINDING 11
+#define DE_GI_PROBES_BINDING 12
+#define DE_GI_NO_VISIBILITY
+#include <DingoEngine/GlobalIllumination.glsl>
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
@@ -41,6 +49,22 @@ vec3 DE_FroxelRay(vec2 uv)
 	return mix(mix(FrustumRays[0].xyz, FrustumRays[1].xyz, uv.x), mix(FrustumRays[2].xyz, FrustumRays[3].xyz, uv.x), uv.y);
 }
 
+// DE_VolumeAmbient blended toward the irradiance volumes' mean radiance by their cover, in the same encoded
+// domain; outside every volume, or with none, it is DE_VolumeAmbient unchanged.
+vec3 DE_FroxelAmbient(vec3 world)
+{
+	vec3 ambient = DE_VolumeAmbient();
+	if (GIParams.x > 0.5)
+	{
+		vec4 gi = DE_SampleGlobalIlluminationAmbient(world);
+		if (gi.a > 0.0)
+		{
+			ambient = mix(ambient, LinearToSrgb(gi.rgb), gi.a);
+		}
+	}
+	return ambient;
+}
+
 float DE_FroxelDensity(vec3 world)
 {
 	return DE_HeightFogDensity(Medium.x, Medium.z, Medium.y, world.y);
@@ -48,7 +72,7 @@ float DE_FroxelDensity(vec3 world)
 
 vec3 DE_FroxelInScatter(vec3 world, vec3 rayDirection, float rotation)
 {
-	vec3 light = DE_VolumeAmbient() * Intensities.x;
+	vec3 light = DE_FroxelAmbient(world) * Intensities.x;
 	for (int i = 0; i < LightCounts.x; ++i)
 	{
 		float visibility = 1.0;
@@ -116,7 +140,7 @@ vec4 DE_FroxelMediaSample(vec3 world, vec3 rayDirection, float cameraDistance, f
 	float strength = ShadowParams.x;
 	vec3 sunLit = coefSun * (parts.x * (1.0 - parts.y) + parts.y * (1.0 - strength)) + coefSunOutside * (parts.y * strength);
 
-	vec3 light = DE_VolumeAmbient() * coefAmbient;
+	vec3 light = DE_FroxelAmbient(world) * coefAmbient;
 	for (int i = 0; i < LightCounts.x; ++i)
 	{
 		float phase = DE_PI * DE_HenyeyGreenstein(dot(DirectionalLights[i].Direction.xyz, -rayDirection), g);
