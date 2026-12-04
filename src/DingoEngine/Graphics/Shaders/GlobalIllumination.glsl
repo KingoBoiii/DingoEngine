@@ -8,6 +8,9 @@
 //
 // Call DE_SampleGlobalIllumination only inside the uniform branch GIParams.x > 0.5, so a scene without a volume
 // fetches nothing. It reads with explicit LOD only, so it may sit in non-uniform flow.
+//
+// Defining DE_GI_NO_VISIBILITY first leaves out the atlases and DE_SampleGlobalIllumination: only
+// DE_SampleGlobalIlluminationAmbient remains, for media that have no surface to test visibility from.
 
 #include <DingoEngine/GlobalIlluminationMath.glsl>
 
@@ -45,6 +48,61 @@ layout(std430, binding = DE_GI_PROBES_BINDING) readonly buffer DE_GIProbes
 	vec4 GIProbes[];
 };
 
+// 1 inside the probe grid's box, falling to 0 half a probe spacing outside it.
+float DE_GIVolumeFade(DE_GIVolumeRecord volume, vec3 world)
+{
+	vec3 low = volume.Origin.xyz;
+	vec3 high = low + vec3(volume.Counts.xyz - ivec3(1)) * volume.Spacing.xyz;
+	vec3 outside = max(max(low - world, world - high), vec3(0.0));
+	vec3 fade = clamp(vec3(1.0) - outside / (0.5 * volume.Spacing.xyz), vec3(0.0), vec3(1.0));
+	return fade.x * fade.y * fade.z;
+}
+
+// The mean radiance (SH band 0) at a point, trilinear over the active probes without visibility, in rgb, and how
+// much of the point the volumes cover in a. Volumes chain in GIVolumes order as in DE_SampleGlobalIllumination.
+vec4 DE_SampleGlobalIlluminationAmbient(vec3 world)
+{
+	vec3 radiance = vec3(0.0);
+	float remaining = 1.0;
+	int volumeCount = min(int(GIParams.x + 0.5), 4);
+	for (int v = 0; v < volumeCount; ++v)
+	{
+		DE_GIVolumeRecord volume = GIVolumes[v];
+		float fade = DE_GIVolumeFade(volume, world);
+		if (fade <= 0.0 || remaining <= 0.001)
+			continue;
+
+		ivec3 counts = volume.Counts.xyz;
+		vec3 grid = (world - volume.Origin.xyz) / volume.Spacing.xyz;
+		ivec3 base = DE_GICageBase(grid, counts);
+		vec3 alpha = DE_GICageAlpha(grid, base, counts);
+
+		vec3 sum = vec3(0.0);
+		float total = 0.0;
+		for (int corner = 0; corner < 8; ++corner)
+		{
+			vec4 c0 = GIProbes[(volume.Counts.w + DE_GIProbeIndex(DE_GICageCorner(base, corner, counts), counts)) * 4];
+			vec3 trilinear = DE_GICornerTrilinear(alpha, corner);
+			float weight = trilinear.x * trilinear.y * trilinear.z;
+			if (c0.w < 0.0 || !(weight > 0.0))
+				continue;
+			sum += weight * c0.rgb;
+			total += weight;
+		}
+		if (!(total > 0.0))
+			continue;
+
+		float share = remaining * fade;
+		radiance += share * (sum / total);
+		remaining -= share;
+	}
+
+	float covered = 1.0 - remaining;
+	return vec4(covered > 0.0 ? radiance * (DE_ShBasis(0, vec3(0.0, 0.0, 1.0)) / covered) : vec3(0.0), covered);
+}
+
+#ifndef DE_GI_NO_VISIBILITY
+
 layout(binding = DE_GI_VISIBILITY_BINDING) uniform texture2D u_GIVisibility0;
 layout(binding = DE_GI_VISIBILITY_BINDING + 1) uniform texture2D u_GIVisibility1;
 layout(binding = DE_GI_VISIBILITY_BINDING + 2) uniform texture2D u_GIVisibility2;
@@ -68,15 +126,6 @@ vec2 DE_GIReadMoments(int slot, vec2 uv)
 	}
 }
 
-// 1 inside the probe grid's box, falling to 0 half a probe spacing outside it.
-float DE_GIVolumeFade(DE_GIVolumeRecord volume, vec3 world)
-{
-	vec3 low = volume.Origin.xyz;
-	vec3 high = low + vec3(volume.Counts.xyz - ivec3(1)) * volume.Spacing.xyz;
-	vec3 outside = max(max(low - world, world - high), vec3(0.0));
-	vec3 fade = clamp(vec3(1.0) - outside / (0.5 * volume.Spacing.xyz), vec3(0.0), vec3(1.0));
-	return fade.x * fade.y * fade.z;
-}
 
 // The diffuse irradiance / pi at a surface point from the scene's volumes, in GIVolumes order (the renderer
 // sorts by priority, then size); each covers what the ones before it left. normal evaluates the SH;
@@ -148,3 +197,5 @@ DE_GISample DE_SampleGlobalIllumination(vec3 world, vec3 normal, vec3 geometricN
 	}
 	return result;
 }
+
+#endif

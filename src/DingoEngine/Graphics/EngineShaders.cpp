@@ -47,6 +47,7 @@ namespace
 #include "GlobalIlluminationMath.glsl.inl"
 #include "GlobalIllumination.glsl.inl"
 #include "GlobalIlluminationCompose.glsl.inl"
+#include "GlobalIlluminationProbes.glsl.inl"
 
 	struct EmbeddedShader
 	{
@@ -107,6 +108,7 @@ namespace
 		{ "GlobalIlluminationMath.glsl", View(k_GlobalIlluminationMath_glsl) },
 		{ "GlobalIllumination.glsl", View(k_GlobalIllumination_glsl) },
 		{ "GlobalIlluminationCompose.glsl", View(k_GlobalIlluminationCompose_glsl) },
+		{ "GlobalIlluminationProbes.glsl", View(k_GlobalIlluminationProbes_glsl) },
 	};
 }
 

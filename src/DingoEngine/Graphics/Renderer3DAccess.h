@@ -1,6 +1,8 @@
 #pragma once
 #include "DingoEngine/Graphics/Renderer3D.h"
 
+#include <algorithm>
+
 namespace Dingo::Internal
 {
 
@@ -64,6 +66,16 @@ namespace Dingo::Internal
 		// Global illumination: on by default; off draws every scene as if it had no irradiance volume.
 		static bool GlobalIlluminationEnabled(const Renderer3D& renderer) { return renderer.m_GIEnabled; }
 		static void SetGlobalIlluminationEnabled(Renderer3D& renderer, bool enabled) { renderer.m_GIEnabled = enabled; }
+		static bool GlobalIlluminationDebugView(const Renderer3D& renderer) { return renderer.m_GIDebugView; }
+		static void SetGlobalIlluminationDebugView(Renderer3D& renderer, bool enabled) { renderer.m_GIDebugView = enabled; }
+		static bool GlobalIlluminationShowProbes(const Renderer3D& renderer) { return renderer.m_GIShowProbes; }
+		static void SetGlobalIlluminationShowProbes(Renderer3D& renderer, bool show) { renderer.m_GIShowProbes = show; }
+		using GIVolumeDebug = Renderer3D::GIVolumeDebug;
+		static uint32_t GlobalIlluminationDebugCount(const Renderer3D& renderer) { return renderer.m_GIDebugCount; }
+		static uint32_t GlobalIlluminationDebugLights(const Renderer3D& renderer) { return renderer.m_GIDebugLights; }
+		static const GIVolumeDebug& GlobalIlluminationDebug(const Renderer3D& renderer, uint32_t slot) { return renderer.m_GIDebug[slot]; }
+		static float GlobalIlluminationSpecularOcclusion(const Renderer3D& renderer) { return renderer.m_GISpecularOcclusion; }
+		static void SetGlobalIlluminationSpecularOcclusion(Renderer3D& renderer, float strength) { renderer.m_GISpecularOcclusion = std::clamp(strength, 0.0f, 1.0f); }
 		// Four composed vec4 per probe, the volumes of the last GI scene back to back (Internal::GI::ComposedProbe).
 		static GraphicsBuffer* GIProbeBuffer(const Renderer3D& renderer) { return renderer.m_GIProbeBuffer; }
 		// The last GI scene's Internal::GI::ComposeData and Internal::GI::VolumeRecord[k_MaxGIVolumes], as bytes.

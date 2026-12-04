@@ -954,6 +954,8 @@ namespace Dingo
 		void PrepareGlobalIllumination();
 		bool ComposeGlobalIllumination(const IrradianceVolume* const* volumes, uint32_t volumeCount);
 		void BindGlobalIllumination(Material* material);
+		void DrawGlobalIlluminationProbes();
+		static uint32_t CountInactiveProbes(const IrradianceVolumeData& data);
 
 		friend struct Internal::Renderer3DAccess;
 
@@ -1086,6 +1088,28 @@ namespace Dingo
 		static constexpr uint32_t k_MaxPendingGIVolumes = 64;
 		std::vector<SubmittedGIVolume> m_GIVolumes;
 		bool m_GIEnabled = true;
+		bool m_GIDebugView = false;
+		bool m_GIShowProbes = false;
+		// What the F4 panel shows of the last scene's volumes; Sun* per directional light, Fade 0 when off the path.
+		struct GIVolumeDebug
+		{
+			uint64_t VolumeId = 0;
+			uint64_t Generation = 0;
+			uint32_t Probes = 0;
+			uint32_t InactiveProbes = 0;
+			uint32_t SunChannels = 0;
+			uint64_t Bytes = 0;
+			uint32_t SunFirst[k_MaxDirectionalLights] = {};
+			float SunBlend[k_MaxDirectionalLights] = {};
+			float SunFade[k_MaxDirectionalLights] = {};
+		};
+		GIVolumeDebug m_GIDebug[k_MaxGIVolumes] = {};
+		uint32_t m_GIDebugCount = 0;
+		uint32_t m_GIDebugLights = 0;
+		Shader* m_GIProbeShader = nullptr;
+		bool m_GIProbeShaderAttempted = false;
+		Material* m_GIProbeMaterial = nullptr;
+		float m_GISpecularOcclusion = 1.0f;
 		bool m_GIWarned = false;
 		bool m_GIBudgetWarned = false;
 		bool m_GIFailedWarned = false;
@@ -1955,6 +1979,7 @@ namespace Dingo
 		ComputePass* m_VolumetricIntegrate[2] = {};
 		Texture* m_VolumetricAtlas = nullptr;
 		uint64_t m_VolumetricAtlasId = 0;
+		uint64_t m_VolumetricGIProbeId = 0;
 		bool m_VolumetricWarned = false;
 		bool m_VolumetricDispatchWarned = false;
 		bool m_VolumetricScene = false;           // this scene dispatches the volume

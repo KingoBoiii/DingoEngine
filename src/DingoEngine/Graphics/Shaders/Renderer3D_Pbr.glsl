@@ -156,6 +156,21 @@ vec3 PbrAmbient(vec3 diffuseColor, vec3 F0, float roughness, float NoV, float oc
 	return ambient;
 }
 
+// The GI debug view (GIParams.y): the diffuse irradiance / pi a white surface gets, from the volumes where they
+// cover it and the sky or ambient colour elsewhere, without lights, emission or fog.
+vec3 PbrGIView(vec3 normal, vec3 geometricNormal, vec3 toCamera, vec3 world)
+{
+	vec3 sky = EnvironmentParams.x > 0.5
+		? EnvironmentParams.y * max(DE_ShIrradiance(Sh[0].rgb, Sh[1].rgb, Sh[2].rgb, Sh[3].rgb, Sh[4].rgb, Sh[5].rgb, Sh[6].rgb, Sh[7].rgb, Sh[8].rgb, normal), vec3(0.0))
+		: SrgbToLinear(AmbientColor.rgb);
+	if (GIParams.x > 0.5)
+	{
+		DE_GISample gi = DE_SampleGlobalIllumination(world, normal, geometricNormal, toCamera);
+		sky = mix(sky, gi.IrradianceOverPi, gi.Weight);
+	}
+	return sky;
+}
+
 // The froxel volume first, then the distance fog over it, so a fragment past the distance fog's end
 // is the fog target whatever the volume did.
 vec3 ApplySceneFog(vec3 color)
@@ -267,6 +282,8 @@ void main()
 	if ((ShadowCounts.z & 2) != 0)
 		finalColor *= ShadowPenumbraTint(v_WorldPosition, geometricNormal);
 	finalColor = ApplySceneFog(finalColor);
+	if (GIParams.y > 0.5)
+		finalColor = LinearToSrgb(PbrGIView(normal, geometricNormal, toCamera, v_WorldPosition));
 
 	float alpha = PbrFlags.y != 0 ? v_Color.a * PbrBaseColor.a * albedoSample.a : v_Color.a;
 	o_Color = vec4(finalColor, alpha);

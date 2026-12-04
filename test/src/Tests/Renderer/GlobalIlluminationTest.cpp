@@ -31,8 +31,8 @@ namespace Dingo
 		constexpr uint32_t k_FramesBeforeChecks = 5;
 		constexpr int32_t k_Width = 320;
 		constexpr int32_t k_Height = 180;
-		constexpr int32_t k_ViewWidth = 640;
-		constexpr int32_t k_ViewHeight = 360;
+		constexpr int32_t k_TileWidth = 400;
+		constexpr int32_t k_TileHeight = 225;
 		constexpr float k_Aspect = 16.0f / 9.0f;
 		constexpr float k_SunIntensity = 2.0f;
 		constexpr float k_AmbientGrey = 0.2f;
@@ -42,6 +42,7 @@ namespace Dingo
 		const glm::vec3 k_SunB = glm::normalize(glm::vec3(-0.2f, -1.0f, 0.1f));
 		const glm::vec3 k_OpenPoint(1.2f, k_FloorY, -1.0f);
 		const glm::vec3 k_ClosedPoint(1.2f, k_FloorY, 1.4f);
+		const glm::vec3 k_LitPoint(0.1f, k_FloorY, -0.7f);
 		const glm::vec4 k_BaseColor(0.9f, 0.9f, 0.9f, 1.0f);
 		const glm::vec3 k_SceneOffset(20.0f, 0.0f, -6.0f);
 		const glm::vec3 k_VolumeLocal(1.0f, 0.0f, 2.0f);
@@ -146,6 +147,21 @@ namespace Dingo
 			return Mesh::Create(vertices, indices);
 		}
 
+		GI::BakeMesh FilterRoom(const GI::BakeMesh& room, bool facing)
+		{
+			const glm::vec3 eye(-6.0f, 5.0f, 0.5f);
+			GI::BakeMesh part;
+			part.Albedo = room.Albedo;
+			for (size_t quad = 0; quad * 4 < room.Positions.size(); ++quad)
+			{
+				const glm::vec3* q = &room.Positions[quad * 4];
+				const glm::vec3 normal = glm::cross(q[1] - q[0], q[2] - q[0]);
+				if ((glm::dot(normal, eye - q[0]) > 0.0f) == facing)
+					AddQuad(part, q[0], q[1], q[2], q[3]);
+			}
+			return part;
+		}
+
 		float Luma(const glm::vec3& c)
 		{
 			return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
@@ -165,6 +181,30 @@ namespace Dingo
 					sum += Luma(glm::vec3(pixels.GetPixel(static_cast<uint32_t>(std::clamp(cx + dx, 0, static_cast<int>(pixels.Width) - 1)),
 						static_cast<uint32_t>(std::clamp(cy + dy, 0, static_cast<int>(pixels.Height) - 1)))));
 			return sum / 9.0f;
+		}
+
+		glm::vec3 PixelAt(const TexturePixels& pixels, const glm::mat4& viewProjection, const glm::vec3& point)
+		{
+			if (pixels.Data.empty())
+				return glm::vec3(-1.0f);
+			const glm::vec4 clip = viewProjection * glm::vec4(point, 1.0f);
+			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+			const int cx = static_cast<int>(std::round((ndc.x * 0.5f + 0.5f) * static_cast<float>(pixels.Width) - 0.5f));
+			const int cy = static_cast<int>(std::round((1.0f - (ndc.y * 0.5f + 0.5f)) * static_cast<float>(pixels.Height) - 0.5f));
+			return glm::vec3(pixels.GetPixel(static_cast<uint32_t>(std::clamp(cx, 0, static_cast<int>(pixels.Width) - 1)),
+				static_cast<uint32_t>(std::clamp(cy, 0, static_cast<int>(pixels.Height) - 1))));
+		}
+
+		VolumetricFog FogSettings()
+		{
+			VolumetricFog fog;
+			fog.Density = 0.12f;
+			fog.Anisotropy = 0.0f;
+			fog.LightIntensity = 0.0f;
+			fog.Temporal = false;
+			fog.NearDistance = 3.0f;
+			fog.MaxDistance = 20.0f;
+			return fog;
 		}
 
 		bool SameBytes(const TexturePixels& a, const TexturePixels& b)
@@ -207,15 +247,22 @@ namespace Dingo
 		m_Alive = std::make_shared<int>(0);
 		m_Frame = 0;
 		m_NextStep = 0;
-		m_Steps = { [this] { StepOff(); }, [this] { StepOn(); }, [this] { StepSecondSun(); }, [this] { StepTwoScenes(); }, [this] { StepRepeat(); }, [this] { StepRegrowB(); }, [this] { StepRegrowC(); }, [this] { StepRegrowD(); }, [this] { StepRegrowCheck(); }, [this] { StepScene(); }, [this] { StepSceneCheck(); }, [this] { CheckPlainPbr(); } };
+		m_Steps = { [this] { StepOff(); }, [this] { StepOn(); }, [this] { StepSecondSun(); }, [this] { StepTwoScenes(); }, [this] { StepRepeat(); }, [this] { StepRegrowB(); }, [this] { StepRegrowC(); }, [this] { StepRegrowD(); }, [this] { StepRegrowCheck(); }, [this] { StepScene(); }, [this] { StepSceneCheck(); }, [this] { CheckPlainPbr(); }, [this] { StepFeatures(); }, [this] { StepFeaturesCheck(); } };
 
 		m_Renderer = Renderer3D::Create(RendererParams());
 		m_View = Renderer3D::Create(RendererParams());
 		m_Regrow = Renderer3D::Create(RendererParams());
+		{
+			Renderer3DParams fogParams = RendererParams();
+			fogParams.Capabilities.Volumetrics = true;
+			m_Fog = Renderer3D::Create(fogParams);
+		}
 		m_ViewProjection = CameraMatrix();
 
 		const GI::BakeMesh room = BuildRoom();
 		m_Room = BuildMesh(room);
+		m_RoomFront = BuildMesh(FilterRoom(room, true));
+		m_RoomBack = BuildMesh(FilterRoom(room, false));
 
 		GI::BakeInput input;
 		input.Size = glm::vec3(4.0f, 3.0f, 4.0f);
@@ -274,35 +321,53 @@ namespace Dingo
 		m_Material = material(m_Renderer, "GITest_Room");
 		m_ViewMaterial = material(m_View, "GITest_RoomView");
 		m_RegrowMaterial = material(m_Regrow, "GITest_RoomRegrow");
+		m_FogView = material(m_Fog, "GITest_RoomFog");
+		const auto lit = [](Renderer3D* renderer, const char* name, const glm::vec4& color)
+		{
+			return renderer->CreateLitMaterial(MaterialParams().SetDebugName(name).SetBaseColor(color).SetSpecular(0.0f));
+		};
+		m_LitMaterial = lit(m_Renderer, "GITest_RoomLit", k_BaseColor);
+		m_ViewLit = lit(m_View, "GITest_RoomLitView", k_BaseColor);
+		m_FogBlack = lit(m_Fog, "GITest_RoomFogBlack", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
 
 		for (size_t i = 0; i < k_Targets; ++i)
 			m_Targets[i] = CreateTarget("GITest target", k_Width, k_Height);
-		m_ViewOn = CreateTarget("GITest view on", k_ViewWidth, k_ViewHeight);
-		m_ViewOff = CreateTarget("GITest view off", k_ViewWidth, k_ViewHeight);
+		for (Framebuffer*& tile : m_Tiles)
+			tile = CreateTarget("GITest tile", k_TileWidth, k_TileHeight);
 	}
 
-	Renderer3D::Statistics GlobalIlluminationTest::RenderScene(Renderer3D& renderer, Material* material, Framebuffer* target, const glm::vec3& sun, bool volume)
+	Renderer3D::Statistics GlobalIlluminationTest::RenderScene(Renderer3D& renderer, Material* material, Framebuffer* target, const glm::vec3& sun, bool volume, Material* casters)
 	{
 		VolumeList volumes;
 		if (volume)
 			volumes.emplace_back(m_Volume, glm::vec3(0.0f));
-		return RenderVolumes(renderer, material, target, sun, volumes);
+		return RenderVolumes(renderer, material, target, sun, volumes, casters);
 	}
 
-	Renderer3D::Statistics GlobalIlluminationTest::RenderVolumes(Renderer3D& renderer, Material* material, Framebuffer* target, const glm::vec3& sun, const VolumeList& volumes)
+	Renderer3D::Statistics GlobalIlluminationTest::RenderVolumes(Renderer3D& renderer, Material* material, Framebuffer* target, const glm::vec3& sun, const VolumeList& volumes, Material* casters)
 	{
 		Framebuffer* previous = Renderer::GetRenderTarget();
 		Renderer::SetRenderTarget(target);
 		renderer.BeginScene(m_ViewProjection);
 		renderer.Clear(glm::vec4(0.04f, 0.05f, 0.07f, 1.0f));
 		renderer.SetAmbientLight(glm::vec3(k_AmbientGrey), 1.0f);
+		if (m_FogScene)
+			renderer.SetVolumetricFog(FogSettings());
 		DirectionalLight light;
 		light.Direction = sun;
 		light.Color = glm::vec3(1.0f);
 		light.Intensity = k_SunIntensity;
 		light.CastShadows = true;
 		renderer.SubmitLight(light);
-		renderer.SubmitMesh(m_Room, glm::mat4(1.0f), glm::vec4(1.0f), material);
+		if (casters)
+		{
+			renderer.SubmitMesh(m_RoomFront, glm::mat4(1.0f), glm::vec4(1.0f), material);
+			renderer.SubmitMesh(m_RoomBack, glm::mat4(1.0f), glm::vec4(1.0f), casters);
+		}
+		else
+		{
+			renderer.SubmitMesh(m_Room, glm::mat4(1.0f), glm::vec4(1.0f), material);
+		}
 		for (const auto& [volume, origin] : volumes)
 			renderer.SubmitIrradianceVolume(volume, origin);
 		renderer.EndScene();
@@ -335,12 +400,9 @@ namespace Dingo
 	void GlobalIlluminationTest::Update(float)
 	{
 		StepPbrBake();
-		if (m_Renderer && m_View && m_Volume && m_ViewOn && m_ViewOff && !Renderer::IsFrameSkipped())
+		if (m_Renderer && m_View && m_Fog && m_Volume && m_Tiles[0] && !Renderer::IsFrameSkipped())
 		{
-			RenderScene(*m_View, m_ViewMaterial, m_ViewOn, k_SunA, true);
-			Access::SetGlobalIlluminationEnabled(*m_View, false);
-			RenderScene(*m_View, m_ViewMaterial, m_ViewOff, k_SunA, true);
-			Access::SetGlobalIlluminationEnabled(*m_View, true);
+			RenderPanel();
 
 			if (++m_Frame > k_FramesBeforeChecks && m_NextStep < m_Steps.size())
 				m_Steps[m_NextStep++]();
@@ -354,14 +416,44 @@ namespace Dingo
 		Renderer2D& renderer2D = Application::Get().GetRenderer2D();
 		renderer2D.BeginScene(glm::ortho(-m_AspectRatio, m_AspectRatio, -1.0f, 1.0f, -1.0f, 1.0f));
 		renderer2D.Clear(m_ClearColor);
-		if (m_ViewOn && m_ViewOff)
+		if (m_Tiles[0])
 		{
-			const float width = std::min(m_AspectRatio * 0.98f, 1.7f);
+			constexpr float gap = 0.01f;
+			const float width = std::min((2.0f * m_AspectRatio - 0.05f) * 0.25f, (1.96f - gap) * 0.5f * k_Aspect);
 			const float height = width / k_Aspect;
-			renderer2D.DrawQuad({ -width * 0.5f - 0.01f, 0.0f }, { width, height }, m_ViewOn->GetAttachment(0));
-			renderer2D.DrawQuad({ width * 0.5f + 0.01f, 0.0f }, { width, height }, m_ViewOff->GetAttachment(0));
+			for (size_t i = 0; i < k_Tiles; ++i)
+			{
+				const float column = static_cast<float>(i % 4) - 1.5f;
+				const float row = i < 4 ? 0.5f : -0.5f;
+				renderer2D.DrawQuad({ column * (width + gap), row * (height + gap) }, { width, height }, m_Tiles[i]->GetAttachment(0));
+			}
 		}
 		renderer2D.EndScene();
+	}
+
+	void GlobalIlluminationTest::RenderPanel()
+	{
+		RenderScene(*m_View, m_ViewMaterial, m_Tiles[0], k_SunA, true);
+		Access::SetGlobalIlluminationEnabled(*m_View, false);
+		RenderScene(*m_View, m_ViewMaterial, m_Tiles[1], k_SunA, true);
+		Access::SetGlobalIlluminationEnabled(*m_View, true);
+		RenderScene(*m_View, m_ViewLit, m_Tiles[2], k_SunA, true, m_ViewMaterial);
+
+		Access::SetGlobalIlluminationDebugView(*m_View, true);
+		RenderScene(*m_View, m_ViewMaterial, m_Tiles[3], k_SunA, true);
+		RenderScene(*m_View, m_ViewLit, m_Tiles[4], k_SunA, true, m_ViewMaterial);
+		Access::SetGlobalIlluminationDebugView(*m_View, false);
+
+		Access::SetGlobalIlluminationShowProbes(*m_View, true);
+		RenderScene(*m_View, m_ViewMaterial, m_Tiles[5], k_SunA, true);
+		Access::SetGlobalIlluminationShowProbes(*m_View, false);
+
+		m_FogScene = true;
+		RenderScene(*m_Fog, m_FogView, m_Tiles[6], k_SunA, true);
+		Access::SetGlobalIlluminationEnabled(*m_Fog, false);
+		RenderScene(*m_Fog, m_FogView, m_Tiles[7], k_SunA, true);
+		Access::SetGlobalIlluminationEnabled(*m_Fog, true);
+		m_FogScene = false;
 	}
 
 	void GlobalIlluminationTest::StepOff()
@@ -828,18 +920,201 @@ namespace Dingo
 		Check(slot == 0 ? sunA : sunB, std::format("{} lights only its own sun's channel (sun A scale {:.3f}, sun B scale {:.3f})", label, scales[2].r, scales[3].r));
 	}
 
+	void GlobalIlluminationTest::StepFeatures()
+	{
+		m_Stats[14] = RenderScene(*m_Renderer, m_LitMaterial, m_Targets[11], k_SunA, false, m_Material);
+		Access::SetGlobalIlluminationEnabled(*m_Renderer, false);
+		m_Stats[15] = RenderScene(*m_Renderer, m_LitMaterial, m_Targets[12], k_SunA, true, m_Material);
+		Access::SetGlobalIlluminationEnabled(*m_Renderer, true);
+		m_Stats[16] = RenderScene(*m_Renderer, m_LitMaterial, m_Targets[13], k_SunA, true, m_Material);
+
+		Access::SetGlobalIlluminationDebugView(*m_Renderer, true);
+		for (Material* material : { m_Material, m_LitMaterial })
+		{
+			const size_t first = material == m_Material ? 14 : 17;
+			Material* casters = material == m_Material ? nullptr : m_Material;
+			RenderScene(*m_Renderer, material, m_Targets[first], k_SunA, true, casters);
+			Access::SetGlobalIlluminationEnabled(*m_Renderer, false);
+			RenderScene(*m_Renderer, material, m_Targets[first + 1], k_SunA, true, casters);
+			Access::SetGlobalIlluminationEnabled(*m_Renderer, true);
+			RenderScene(*m_Renderer, material, m_Targets[first + 2], k_SunA, false, casters);
+		}
+		Access::SetGlobalIlluminationDebugView(*m_Renderer, false);
+
+		m_Stats[17] = RenderScene(*m_Renderer, m_Material, m_Targets[20], k_SunA, true);
+		Access::SetGlobalIlluminationShowProbes(*m_Renderer, true);
+		m_Stats[18] = RenderScene(*m_Renderer, m_Material, m_Targets[21], k_SunA, true);
+		Access::SetGlobalIlluminationShowProbes(*m_Renderer, false);
+		m_DebugCount = Access::GlobalIlluminationDebugCount(*m_Renderer);
+		const Access::GIVolumeDebug& debug = Access::GlobalIlluminationDebug(*m_Renderer, 0);
+		m_DebugProbes = debug.Probes;
+		m_DebugInactive = debug.InactiveProbes;
+		m_DebugSunChannels = debug.SunChannels;
+		m_DebugBytes = debug.Bytes;
+
+		m_FogScene = true;
+		m_Stats[19] = RenderScene(*m_Fog, m_FogBlack, m_Targets[22], k_SunA, true, m_FogView);
+		Access::SetGlobalIlluminationEnabled(*m_Fog, false);
+		m_Stats[20] = RenderScene(*m_Fog, m_FogBlack, m_Targets[23], k_SunA, true, m_FogView);
+		Access::SetGlobalIlluminationEnabled(*m_Fog, true);
+		m_Stats[21] = RenderScene(*m_Fog, m_FogBlack, m_Targets[24], k_SunA, false, m_FogView);
+		m_FogScene = false;
+
+		for (size_t i = 11; i < k_Targets; ++i)
+			ReadTarget(i, m_Targets[i]);
+	}
+
+	void GlobalIlluminationTest::StepFeaturesCheck()
+	{
+		CheckLit();
+		CheckGiView();
+		CheckProbes();
+		CheckFog();
+	}
+
+	void GlobalIlluminationTest::CheckLit()
+	{
+		const float off = LumaAt(m_Pixels[12], m_ViewProjection, k_OpenPoint);
+		const float on = LumaAt(m_Pixels[13], m_ViewProjection, k_OpenPoint);
+		const float offClosed = LumaAt(m_Pixels[12], m_ViewProjection, k_ClosedPoint);
+		const float onClosed = LumaAt(m_Pixels[13], m_ViewProjection, k_ClosedPoint);
+		DE_INFO("GI measured: lit open point off {:.5f} on {:.5f}; closed point off {:.5f} on {:.5f}", off, on, offClosed, onClosed);
+
+		Check(m_Stats[14].GIVolumes == 0 && m_Stats[15].GIVolumes == 0 && m_Stats[16].GIVolumes == 1 && SameBytes(m_Pixels[11], m_Pixels[12]),
+			std::format("GI 9a: a lit scene with no volume and one with GI disabled render the same bytes (volumes {}, {}, GI scene {})", m_Stats[14].GIVolumes, m_Stats[15].GIVolumes, m_Stats[16].GIVolumes));
+		Check(off > 0.0f && on > off * 1.15f,
+			std::format("GI 9b: the open half's shadowed floor of a lit material is brighter with GI than with the ambient colour (on {:.4f}, off {:.4f}, x{:.2f})", on, off, off > 0.0f ? on / off : 0.0f));
+		Check(onClosed >= 0.0f && onClosed <= offClosed && onClosed < 0.5f * on,
+			std::format("GI 9c: the lit closed half's floor is not brighter with GI and stays under half the open point (on {:.4f}, off {:.4f}, open point on {:.4f})", onClosed, offClosed, on));
+	}
+
+	void GlobalIlluminationTest::CheckGiView()
+	{
+		struct View
+		{
+			const char* Label;
+			char Letter;
+			size_t Normal;
+			size_t On;
+			size_t Disabled;
+			size_t NoVolume;
+		};
+		for (const View& view : { View{ "PBR", 'a', 2, 14, 15, 16 }, View{ "lit", 'd', 13, 17, 18, 19 } })
+		{
+			const float normal = LumaAt(m_Pixels[view.Normal], m_ViewProjection, k_LitPoint);
+			const float sunlit = LumaAt(m_Pixels[view.On], m_ViewProjection, k_LitPoint);
+			const float open = LumaAt(m_Pixels[view.On], m_ViewProjection, k_OpenPoint);
+			const float closed = LumaAt(m_Pixels[view.On], m_ViewProjection, k_ClosedPoint);
+			const float flatOpen = LumaAt(m_Pixels[view.Disabled], m_ViewProjection, k_OpenPoint);
+			const float flatClosed = LumaAt(m_Pixels[view.Disabled], m_ViewProjection, k_ClosedPoint);
+			DE_INFO("GI measured: {} GI-only view sunlit point {:.5f} (normal render {:.5f}), open {:.5f}, closed {:.5f}; GI disabled open {:.5f}, closed {:.5f}",
+				view.Label, sunlit, normal, open, closed, flatOpen, flatClosed);
+
+			Check(sunlit >= 0.0f && normal > 0.0f && sunlit < 0.5f * normal,
+				std::format("GI 10{}: the {} GI-only view of a directly sunlit floor point reads far below its normal render (view {:.4f}, normal {:.4f})", view.Letter, view.Label, sunlit, normal));
+			Check(closed >= 0.0f && open > 2.0f * closed && open > flatOpen,
+				std::format("GI 10{}: the {} GI-only view keeps the open half above the closed half and above the flat ambient (open {:.4f}, closed {:.4f}, flat {:.4f})", static_cast<char>(view.Letter + 1), view.Label, open, closed, flatOpen));
+			Check(SameBytes(m_Pixels[view.Disabled], m_Pixels[view.NoVolume]) && !SameBytes(m_Pixels[view.On], m_Pixels[view.Disabled])
+					&& std::abs(flatOpen - flatClosed) <= 0.02f * flatOpen && std::abs(flatOpen - k_AmbientGrey) <= 0.02f,
+				std::format("GI 10{}: the {} GI-only view with GI disabled equals the one with no volume and shows the flat ambient colour (open {:.4f}, closed {:.4f}, ambient {:.2f})",
+					static_cast<char>(view.Letter + 2), view.Label, flatOpen, flatClosed, k_AmbientGrey));
+		}
+	}
+
+	void GlobalIlluminationTest::CheckProbes()
+	{
+		const TexturePixels& off = m_Pixels[20];
+		const TexturePixels& on = m_Pixels[21];
+		Check(m_Stats[18].DrawCalls == m_Stats[17].DrawCalls + 1 && !off.Data.empty() && !SameBytes(off, on),
+			std::format("GI 11a: the probe spheres add exactly one draw call and change the image (draw calls {} on, {} off)", m_Stats[18].DrawCalls, m_Stats[17].DrawCalls));
+
+		uint32_t cpuInactive = 0;
+		for (size_t i = 3; i < m_Baked.ProbeState.size(); i += 4)
+		{
+			const uint16_t visibility = m_Baked.ProbeState[i];
+			if ((visibility & 0x8000u) && (visibility & 0x7FFFu))
+				++cpuInactive;
+		}
+		Check(m_DebugCount == 1 && m_DebugProbes == m_ProbeCount && m_DebugInactive == cpuInactive && m_DebugSunChannels == 2 && m_DebugBytes > 0,
+			std::format("GI 11b: the volume's debug record matches the bake (volumes {}, probes {} of {}, inactive {} of {}, sun channels {}, {} bytes)",
+				m_DebugCount, m_DebugProbes, m_ProbeCount, m_DebugInactive, cpuInactive, m_DebugSunChannels, m_DebugBytes));
+
+		const size_t expectedBytes = static_cast<size_t>(m_ProbeCount) * sizeof(GI::ComposedProbe);
+		if (m_Probes[0].size() != expectedBytes || on.Data.empty())
+		{
+			Check(false, std::format("GI 11c: the probe readback holds {} bytes of {}", m_Probes[0].size(), expectedBytes));
+			return;
+		}
+		const float* gpu = reinterpret_cast<const float*>(m_Probes[0].data());
+		uint32_t active = 0;
+		uint32_t activeChanged = 0;
+		uint32_t inactive = 0;
+		uint32_t inactiveRed = 0;
+		for (uint32_t probe = 0; probe < m_ProbeCount; ++probe)
+		{
+			const float* record = gpu + static_cast<size_t>(probe) * 16;
+			const glm::uvec3 counts = m_Baked.Counts;
+			const glm::vec3 coords(static_cast<float>(probe % counts.x), static_cast<float>((probe / counts.x) % counts.y), static_cast<float>(probe / (counts.x * counts.y)));
+			const glm::vec3 centre = m_Baked.LocalOrigin + coords * m_Baked.Spacing + glm::vec3(record[7], record[11], record[15]);
+			const glm::vec3 a = PixelAt(on, m_ViewProjection, centre);
+			const glm::vec3 b = PixelAt(off, m_ViewProjection, centre);
+			const glm::vec3 delta = glm::abs(a - b);
+			const bool changed = std::max(delta.x, std::max(delta.y, delta.z)) > 0.05f;
+			if (record[3] < 0.0f)
+			{
+				++inactive;
+				inactiveRed += (changed && a.r > 0.6f && a.g < 0.25f && a.b < 0.25f) ? 1 : 0;
+			}
+			else
+			{
+				++active;
+				activeChanged += changed ? 1 : 0;
+			}
+		}
+		DE_INFO("GI measured: probe spheres change {} of {} active probe centres; {} of {} inactive probes are red", activeChanged, active, inactiveRed, inactive);
+		Check(inactive == cpuInactive && activeChanged * 4 >= active && active > 0,
+			std::format("GI 11c: the image differs from the probes-off image at a quarter or more of the active probe centres, the rest hidden by walls (changed {} of {}, inactive probes {} of {})", activeChanged, active, inactive, cpuInactive));
+		if (inactive > 0)
+			Check(inactiveRed > 0, std::format("GI 11d: an inactive probe's sphere is red (red {} of {} inactive)", inactiveRed, inactive));
+	}
+
+	void GlobalIlluminationTest::CheckFog()
+	{
+		const float onOpen = LumaAt(m_Pixels[22], m_ViewProjection, k_OpenPoint);
+		const float offOpen = LumaAt(m_Pixels[23], m_ViewProjection, k_OpenPoint);
+		const float onClosed = LumaAt(m_Pixels[22], m_ViewProjection, k_ClosedPoint);
+		const float offClosed = LumaAt(m_Pixels[23], m_ViewProjection, k_ClosedPoint);
+		DE_INFO("GI measured: fog over the open point on {:.5f} off {:.5f}; over the closed point on {:.5f} off {:.5f}", onOpen, offOpen, onClosed, offClosed);
+
+		Check(m_Stats[19].Volumetrics && m_Stats[19].GIVolumes == 1 && m_Stats[20].GIVolumes == 0 && m_Stats[21].GIVolumes == 0 && offOpen > 0.0f && offClosed > 0.0f,
+			std::format("GI 12a: the fog scenes draw volumetric fog (volumetrics {}, volumes {}, {}, {}, flat fog {:.4f}, {:.4f})",
+				m_Stats[19].Volumetrics, m_Stats[19].GIVolumes, m_Stats[20].GIVolumes, m_Stats[21].GIVolumes, offOpen, offClosed));
+		Check(SameBytes(m_Pixels[23], m_Pixels[24]),
+			"GI 12b: a fog scene with no volume and one with GI disabled render the same bytes");
+		Check(onOpen > offOpen * 1.03f,
+			std::format("GI 12c: the fog over the open half is brighter with GI than with the flat ambient (on {:.4f}, off {:.4f}, x{:.3f})", onOpen, offOpen, offOpen > 0.0f ? onOpen / offOpen : 0.0f));
+		Check(onClosed < offClosed * 0.97f,
+			std::format("GI 12d: the fog over the closed half is darker with GI than with the flat ambient (on {:.4f}, off {:.4f}, x{:.3f})", onClosed, offClosed, offClosed > 0.0f ? onClosed / offClosed : 0.0f));
+	}
+
 	void GlobalIlluminationTest::Cleanup()
 	{
 		m_Alive.reset();
 		m_Steps.clear();
 		for (Framebuffer*& target : m_Targets)
 			DestroyAndDelete(target);
-		DestroyAndDelete(m_ViewOn);
-		DestroyAndDelete(m_ViewOff);
+		for (Framebuffer*& tile : m_Tiles)
+			DestroyAndDelete(tile);
+		DestroyAndDelete(m_LitMaterial);
+		DestroyAndDelete(m_ViewLit);
+		DestroyAndDelete(m_FogBlack);
+		DestroyAndDelete(m_FogView);
 		DestroyAndDelete(m_Material);
 		DestroyAndDelete(m_ViewMaterial);
 		DestroyAndDelete(m_RegrowMaterial);
 		DestroyAndDelete(m_Room);
+		DestroyAndDelete(m_RoomFront);
+		DestroyAndDelete(m_RoomBack);
 		m_Scene.reset();
 		m_SceneVolume = {};
 		m_SceneRoom = {};
@@ -857,7 +1132,7 @@ namespace Dingo
 			delete *volume;
 			*volume = nullptr;
 		}
-		for (Renderer3D** renderer : { &m_Renderer, &m_View, &m_Regrow })
+		for (Renderer3D** renderer : { &m_Renderer, &m_View, &m_Regrow, &m_Fog })
 		{
 			if (*renderer)
 			{
@@ -876,7 +1151,7 @@ namespace Dingo
 
 	void GlobalIlluminationTest::ImGuiRender()
 	{
-		ImGui::TextWrapped("Irradiance volume in a split room, sun A: GI on (left), flat ambient (right). The checks render off-screen.");
+		ImGui::TextWrapped("Irradiance volume in a split room, sun A, eight tiles. Top row: PBR with GI, PBR with flat ambient, lit with GI, GI-only view (PBR). Bottom row: GI-only view (lit), probe spheres (red = inactive), fog with GI, fog with flat ambient. The checks render off-screen.");
 		GraphicsTest::ImGuiRender();
 
 		ImGui::Separator();

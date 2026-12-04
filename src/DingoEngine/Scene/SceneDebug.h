@@ -19,6 +19,7 @@ namespace Dingo
 {
 
 	class Scene;
+	class GIBake;
 
 	namespace Internal
 	{
@@ -239,6 +240,29 @@ namespace Dingo
 			// under the scenes lock; the scene reads them at its next step and pose. False when the scene
 			// or the entity is gone or has no RagdollComponent.
 			bool WriteRagdoll(uint64_t sceneSerial, UUID id, const RagdollView& ragdoll);
+
+			struct GIVolumeRow
+			{
+				uint64_t Serial = 0;
+				UUID Id;
+				std::string SceneName;
+				std::string Name;
+				bool Enabled = false;
+				bool HasData = false;
+			};
+
+			// Every GIVolumeComponent in the live scenes.
+			void CollectGIVolumes(std::vector<GIVolumeRow>& out);
+
+			// Scene::IsGlobalIlluminationStale for the entity; false when the scene or the entity is gone. Hashes every static mesh.
+			bool IsGIVolumeStale(uint64_t sceneSerial, UUID id);
+
+			// GIBake::Start on the entity's volume; false when the scene or the entity is gone or Start fails.
+			bool StartGIBake(GIBake& bake, uint64_t sceneSerial, UUID id);
+
+			// Replaces the GPU data of the entity's GIVolumeComponent::Data in place with a finished bake's result,
+			// keeping its owner. False when the scene, the entity or its Data is gone, or the bake did not finish.
+			bool ApplyGIBake(const GIBake& bake, uint64_t sceneSerial, UUID id);
 
 		}
 

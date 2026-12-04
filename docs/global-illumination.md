@@ -1,10 +1,9 @@
 # Global illumination
 
-Baked irradiance volumes light a scene's PBR materials with sky light, emissive light and sunlight
+Baked irradiance volumes light a scene's PBR and lit materials, and its froxel fog, with sky light, emissive light and sunlight
 bounced off static geometry. A dark hall then gets darker than an open field, and a sunlit floor
 brightens the walls around it. The work is in progress (plan
-`.claude/plans/2026-12-03-global-illumination-plan.md`): lit materials, debug views and the
-showcase come in later phases. This page covers what exists now.
+`.claude/plans/2026-12-03-global-illumination-plan.md`): the showcase comes in a later phase. This page covers what exists now.
 
 ## Data
 
@@ -133,16 +132,45 @@ work when nothing they depend on changed:
 
 Everything is multiplied by `Intensity`.
 
-## What PBR materials get
+## What materials and fog get
 
 Inside a volume, a PBR material's diffuse ambient blends from the environment (or the flat ambient)
 to the volume's irradiance by the volume's coverage, and its environment reflections dim with the
 probes' sky visibility, so a closed room shows no sky in its floor. Direct lights, shadows,
-emissive, fog and the ambient floor are unchanged. Lit materials don't sample volumes yet.
+emissive and the ambient floor are unchanged.
+
+A lit material's ambient colour blends to the volume's irradiance / π the same way (lit lights in
+the encoded colour space, so the irradiance is encoded first). Outside every volume it is the
+ambient colour, unchanged.
+
+Froxel fog (`VolumetricFog`) inside a volume takes its ambient light from the probes' mean
+radiance instead of the sky ambient, so fog in a closed room stays dark. It reads no visibility,
+so it can bleed through a thin wall by up to one probe spacing. Ray-marched fog volumes
+(`FogVolume` with `Raymarch`) still use the sky ambient.
 
 A custom shader can read volumes through `<DingoEngine/GlobalIllumination.glsl>`
 (`DE_SampleGlobalIllumination`, inside `if (GIParams.x > 0.5)`); it must declare the whole set of
 bindings it lists or none of them.
+
+## Debug panel
+
+The F4 panel's "Renderer3D global illumination" section shows each volume's probes (inactive
+ones counted), sun keys and memory, and for each directional light the pair of baked sun keys it
+blends and the weights, or "off the baked path". It has:
+
+- **Irradiance volumes**: turns GI off for the renderer, as if no volume were submitted.
+- **GI only**: draws every PBR and lit surface as a white surface lit only by its ambient: the
+  volumes' irradiance / π where they cover it, the sky or ambient colour elsewhere. Albedo, direct
+  light, shadows, emission and fog drop out.
+- **Probe spheres**: one small sphere per probe, shaded with its irradiance by normal; inactive
+  probes (inside geometry) are red.
+- **Specular occlusion**: how much the probes' sky visibility dims PBR reflections (0 to 1,
+  default 1).
+- A volume-entity list with **Check staleness** (hashes every static mesh, so it runs only on the
+  button) and **Bake**. Bake runs `GIBake` for about 8 ms per frame while the panel is drawn and
+  reloads the component's existing `Data` in place; it does not save the `.dgi`, and it needs a
+  component that already has `Data`. It pauses while the panel is closed and cancels when no
+  volume is listed.
 
 ## Statistics
 

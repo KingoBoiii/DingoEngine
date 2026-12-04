@@ -361,6 +361,9 @@ shader. `MaterialParams` carries the surface settings:
 | `Specular` | 0 | Highlight strength. 0 turns specular off, which keeps existing scenes unchanged. |
 | `EmissiveColor`, `EmissiveStrength` | black, 0 | Additive glow, independent of any light. |
 
+Inside an [irradiance volume](global-illumination.md) the ambient colour blends to the volume's
+baked irradiance, so a closed room's floor gets darker than an open one.
+
 ```cpp
 Renderer3D& renderer = Application::Get().GetRenderer3D();
 

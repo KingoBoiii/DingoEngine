@@ -4,7 +4,9 @@
 #include "DingoEngine/Graphics/EngineShaders.h"
 #include "DingoEngine/Graphics/GICompose.h"
 #include "DingoEngine/Graphics/IrradianceVolumeAccess.h"
+#include "DingoEngine/Graphics/Material.h"
 #include "DingoEngine/Graphics/MaterialAccess.h"
+#include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Graphics/UnmanagedShaderWatch.h"
 
 #include <algorithm>
@@ -19,7 +21,6 @@ namespace Dingo
 		static_assert(Renderer3D::k_MaxGIVolumes == Internal::GI::k_MaxVolumes, "the shaders size their arrays for four volumes");
 
 		constexpr float k_MaxGIIntensity = 16.0f;
-		constexpr float k_GISpecularOcclusion = 1.0f;
 
 		template<typename T>
 		void AppendBytes(std::vector<uint8_t>& bytes, const T& value)
@@ -106,6 +107,13 @@ namespace Dingo
 			DestroyAndDelete(m_GIComposeShader);
 		}
 		m_GIComposeShaderAttempted = false;
+		DestroyAndDelete(m_GIProbeMaterial);
+		if (m_GIProbeShader)
+		{
+			Internal::UnwatchUnmanagedShader(m_GIProbeShader);
+			DestroyAndDelete(m_GIProbeShader);
+		}
+		m_GIProbeShaderAttempted = false;
 		DestroyAndDelete(m_GIVolumeBuffer);
 		DestroyAndDelete(m_GIProbeBuffer);
 		DestroyAndDelete(m_GIComposeBuffer);
@@ -123,7 +131,10 @@ namespace Dingo
 
 	void Renderer3D::PrepareGlobalIllumination()
 	{
-		m_CameraData.GIParams = glm::vec4(0.0f);
+		const float debugView = m_GIDebugView ? 1.0f : 0.0f;
+		m_CameraData.GIParams = glm::vec4(0.0f, debugView, 0.0f, 0.0f);
+		m_GIDebugCount = 0;
+		m_GIDebugLights = 0;
 		for (Texture*& atlas : m_GIAtlases)
 			atlas = m_GIPlaceholderAtlas;
 		if (!m_GIEnabled || m_GIVolumes.empty() || !m_GIVolumeBuffer || !m_GIProbeBuffer || !m_GIComposeBuffer || !m_IblIrradiance)
@@ -175,6 +186,46 @@ namespace Dingo
 			m_GIAtlases[v] = Internal::IrradianceVolumeAccess::GetVisibility(kept[v].Volume);
 			probeCount += data.GetProbeCount();
 		}
+
+		GIVolumeDebug previous[k_MaxGIVolumes];
+		std::copy(std::begin(m_GIDebug), std::end(m_GIDebug), std::begin(previous));
+		for (uint32_t v = 0; v < volumeCount; ++v)
+		{
+			const IrradianceVolume* volume = kept[v].Volume;
+			const IrradianceVolumeData& data = volume->GetData();
+			GIVolumeDebug debug;
+			debug.VolumeId = volume->GetId();
+			debug.Generation = volume->GetGeneration();
+			debug.Probes = data.GetProbeCount();
+			debug.SunChannels = data.Channels.size() > 2 ? static_cast<uint32_t>(data.Channels.size()) - 2 : 0;
+			debug.Bytes = static_cast<uint64_t>(debug.Probes) * (data.Channels.size() * 24 + 8 + sizeof(Internal::GI::ComposedProbe)) +
+				static_cast<uint64_t>(data.GetVisibilityWidth()) * data.GetVisibilityHeight() * 4;
+			const auto cached = std::find_if(std::begin(previous), std::end(previous), [&](const GIVolumeDebug& entry)
+			{
+				return entry.VolumeId == debug.VolumeId && entry.Generation == debug.Generation;
+			});
+			debug.InactiveProbes = cached != std::end(previous) ? cached->InactiveProbes : CountInactiveProbes(data);
+
+			glm::vec3 keys[IrradianceVolumeData::k_MaxSunChannels];
+			uint32_t keyCount = 0;
+			for (size_t c = 2; c < data.Channels.size() && keyCount < IrradianceVolumeData::k_MaxSunChannels; ++c)
+				keys[keyCount++] = data.Channels[c].Direction;
+			const float tolerance = Internal::GI::ResolvePathTolerance(keys, keyCount, kept[v].Settings.PathTolerance);
+			for (uint32_t i = 0; i < lightCount && keyCount > 0; ++i)
+			{
+				const glm::vec3 direction(lightDirections[i]);
+				const float length = glm::length(direction);
+				if (!(length > 1e-6f))
+					continue;
+				const Internal::GI::SunMatch match = Internal::GI::MatchSunPath(keys, keyCount, direction / length, tolerance);
+				debug.SunFirst[i] = match.First;
+				debug.SunBlend[i] = match.Blend;
+				debug.SunFade[i] = match.Fade;
+			}
+			m_GIDebug[v] = debug;
+		}
+		m_GIDebugCount = volumeCount;
+		m_GIDebugLights = lightCount;
 
 		// Scenes earlier in the frame keep the buffer they drew with, as the object buffer does.
 		if (probeCount > m_GIProbeCapacity)
@@ -237,7 +288,7 @@ namespace Dingo
 		}
 
 		Renderer::Upload(m_GIVolumeBuffer, records, sizeof(records));
-		m_CameraData.GIParams = glm::vec4(static_cast<float>(volumeCount), 0.0f, k_GISpecularOcclusion, 0.0f);
+		m_CameraData.GIParams = glm::vec4(static_cast<float>(volumeCount), debugView, m_GISpecularOcclusion, 0.0f);
 		m_Statistics.GIVolumes = volumeCount;
 		m_Statistics.GIProbes = probeCount;
 	}
@@ -298,6 +349,50 @@ namespace Dingo
 				return false;
 		}
 		return true;
+	}
+
+
+	uint32_t Renderer3D::CountInactiveProbes(const IrradianceVolumeData& data)
+	{
+		uint32_t inactive = 0;
+		for (size_t i = 3; i < data.ProbeState.size(); i += 4)
+		{
+			const uint16_t visibility = data.ProbeState[i];
+			if ((visibility & 0x8000u) && (visibility & 0x7FFFu))
+				++inactive;
+		}
+		return inactive;
+	}
+
+	void Renderer3D::DrawGlobalIlluminationProbes()
+	{
+		// ClearSceneLights has zeroed m_CameraData.GIParams by now; the statistics still hold this scene's volumes.
+		if (!m_GIShowProbes || m_Statistics.GIVolumes == 0 || m_Statistics.GIProbes == 0)
+			return;
+		if (!m_GIProbeShaderAttempted)
+		{
+			m_GIProbeShaderAttempted = true;
+			m_GIProbeShader = Internal::CreateEngineShader(ShaderParams().SetName("GlobalIlluminationProbesShader"), "GlobalIlluminationProbes.glsl");
+			if (m_GIProbeShader)
+				Internal::WatchUnmanagedShader(m_GIProbeShader);
+		}
+		if (!m_GIProbeShader || !m_GIProbeShader->IsValid())
+			return;
+		if (!m_GIProbeMaterial)
+		{
+			m_GIProbeMaterial = Material::Create(MaterialParams()
+				.SetDebugName("Renderer3D_GIProbes")
+				.SetShader(m_GIProbeShader)
+				.SetCullMode(CullMode::None)
+				.SetBlendMode(BlendMode::Opaque)
+				.SetDepthTest(true)
+				.SetDepthWrite(true));
+		}
+		Internal::MaterialAccess::SetSceneUniformBuffer(m_GIProbeMaterial, m_SceneUniformBuffer);
+		m_GIProbeMaterial->SetStorageBuffer(1, m_GIVolumeBuffer);
+		m_GIProbeMaterial->SetStorageBuffer(2, m_GIProbeBuffer);
+		Renderer::Draw(m_GIProbeMaterial, 96, m_Statistics.GIProbes);
+		++m_Statistics.DrawCalls;
 	}
 
 }

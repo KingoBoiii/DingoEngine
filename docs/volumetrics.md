@@ -228,6 +228,10 @@ place of the flat ambient colour, so a blue noon sky and a red dusk light the ha
 encoded to display space like the PBR surfaces' ambient: a uniform sky of radiance 1 scatters as a white
 ambient colour of 1. Froxel and Raymarch volumes both take it.
 
+Inside an [irradiance volume](global-illumination.md#what-materials-and-fog-get), froxel fog takes its
+ambient light from the volume's probes instead, so fog in a closed room stays dark. Raymarch volumes
+keep the sky ambient.
+
 [Ambient occlusion](post-processing.md#ambient-occlusion) fades under the volume by the transmittance
 at each pixel's depth, as it does under distance fog: the darkening is scaled by T, so a mesh seen
 through dense fog keeps no AO and haze no surface shows through takes none. Between, it is an

@@ -5,6 +5,7 @@
 #include "DingoEngine/Scene/SceneServices.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 #include "DingoEngine/Graphics/AnimationClip.h"
+#include "DingoEngine/Graphics/IrradianceVolumeAccess.h"
 #include "DingoEngine/Graphics/Material.h"
 #include "DingoEngine/Graphics/Model.h"
 #include "DingoEngine/Graphics/Particles.h"
@@ -12,6 +13,7 @@
 #include "DingoEngine/Physics/3D/CharacterController3D.h"
 #include "DingoEngine/Physics/3D/Physics3D.h"
 #include "DingoEngine/Scene/Components.h"
+#include "DingoEngine/Scene/GlobalIllumination.h"
 #include "DingoEngine/Scene/Scene.h"
 #include "DingoEngine/Scene/SceneData.h"
 #include "DingoEngine/Scene/ScriptableEntity.h"
@@ -499,6 +501,62 @@ namespace Dingo
 				constraint->TargetRotation = glm::angleAxis(motor.TargetAngle, axis);
 				constraint->TargetAngularVelocity = axis * motor.TargetVelocity;
 				return true;
+			}
+
+			void CollectGIVolumes(std::vector<GIVolumeRow>& out)
+			{
+				out.clear();
+				std::lock_guard lock(ScenesMutex());
+				for (const LiveScene& live : LiveScenes())
+				{
+					const entt::registry& registry = live.Data->Registry;
+					for (entt::entity handle : registry.view<const GIVolumeComponent>())
+					{
+						const GIVolumeComponent& volume = registry.get<const GIVolumeComponent>(handle);
+						GIVolumeRow& row = out.emplace_back();
+						row.Serial = live.Serial;
+						row.Id = EntityId(registry, handle);
+						row.SceneName = live.Instance->GetName();
+						row.Name = EntityName(registry, handle);
+						row.Enabled = volume.Enabled;
+						row.HasData = volume.Data != nullptr;
+					}
+				}
+			}
+
+			bool IsGIVolumeStale(uint64_t sceneSerial, UUID id)
+			{
+				std::lock_guard lock(ScenesMutex());
+				const LiveScene* live = FindScene(sceneSerial);
+				if (!live)
+					return false;
+				const Entity entity = live->Instance->GetEntityByUUID(id);
+				return entity && live->Instance->IsGlobalIlluminationStale(entity);
+			}
+
+			bool StartGIBake(GIBake& bake, uint64_t sceneSerial, UUID id)
+			{
+				std::lock_guard lock(ScenesMutex());
+				const LiveScene* live = FindScene(sceneSerial);
+				if (!live)
+					return false;
+				const Entity entity = live->Instance->GetEntityByUUID(id);
+				return entity && bake.Start(*live->Instance, entity);
+			}
+
+			bool ApplyGIBake(const GIBake& bake, uint64_t sceneSerial, UUID id)
+			{
+				if (bake.GetState() != GIBakeState::Done || !bake.GetResult())
+					return false;
+				std::lock_guard lock(ScenesMutex());
+				const LiveScene* live = FindScene(sceneSerial);
+				if (!live)
+					return false;
+				const auto found = live->Data->EntityMap.find(id);
+				if (found == live->Data->EntityMap.end() || !live->Data->Registry.valid(found->second))
+					return false;
+				GIVolumeComponent* volume = live->Data->Registry.try_get<GIVolumeComponent>(found->second);
+				return volume && volume->Data && IrradianceVolumeAccess::Reload(volume->Data, *bake.GetResult());
 			}
 
 			bool WriteRagdoll(uint64_t sceneSerial, UUID id, const RagdollView& ragdoll)

@@ -2,8 +2,10 @@
 // that vertex stage only applies the camera. With DE_SKINNED the GPU skins each vertex with the
 // joint palette its instance has in the scene's skin arena (Skinning.glsl), one draw per mesh; with DE_INSTANCED it places each copy
 // of a repeated mesh from its record (Instancing.glsl), one draw per mesh. The fragment stage is shared. The
-// fragment stage takes the scene's shadows from Shadows.glsl at bindings 5 to 7 and 14. A static vertex
-// names its mesh's DE_ObjectData record, which holds a SurfaceOverride; 0 is none, the material's own.
+// fragment stage takes the scene's shadows from Shadows.glsl at bindings 5 to 7 and 14, and the irradiance
+// volumes from GlobalIllumination.glsl at 15 to 20 (records, probes and four visibility atlases, read with the
+// fog volume's clamp sampler). A static vertex names its mesh's DE_ObjectData record, which holds a
+// SurfaceOverride; 0 is none, the material's own.
 //
 // CameraData mirrors Renderer3D::CameraData. Its first three members are a frozen prefix that
 // custom material shaders declare on their own, so members are only ever appended.
@@ -31,6 +33,13 @@ layout(binding = 3) uniform sampler u_AlbedoSampler;
 #define DE_SHADOW_LAYER_BINDING 14
 #include <DingoEngine/Shadows.glsl>
 #include <DingoEngine/Volumetrics.glsl>
+#include <DingoEngine/Brdf.glsl>
+#include <DingoEngine/Ibl.glsl>
+#define DE_GI_VOLUMES_BINDING 15
+#define DE_GI_PROBES_BINDING 16
+#define DE_GI_VISIBILITY_BINDING 17
+#define DE_GI_SAMPLER u_VolumetricFogSampler
+#include <DingoEngine/GlobalIllumination.glsl>
 
 layout(location = 0) out vec4 o_Color;
 
@@ -72,7 +81,16 @@ void main()
 	float shininess = exp2(10.0 * (1.0 - roughness) + 1.0);
 	vec3 toCamera = CameraPosition.w > 0.5 ? normalize(CameraPosition.xyz - v_WorldPosition) : CameraPosition.xyz;
 
-	vec3 lighting = AmbientColor.rgb;
+	// Lit lights in the encoded domain, so inside an irradiance volume the ambient blends toward the encoded
+	// irradiance / pi by the volume's weight; without one it is the ambient colour, unchanged.
+	vec3 ambient = AmbientColor.rgb;
+	if (GIParams.x > 0.5)
+	{
+		DE_GISample gi = DE_SampleGlobalIllumination(v_WorldPosition, normal, normal, toCamera);
+		if (gi.Weight > 0.0)
+			ambient = mix(ambient, LinearToSrgb(gi.IrradianceOverPi), gi.Weight);
+	}
+	vec3 lighting = ambient;
 	vec3 specular = vec3(0.0);
 
 	int directionalCount = min(LightCounts.x, MAX_DIRECTIONAL_LIGHTS);
@@ -129,5 +147,7 @@ void main()
 	}
 	// Alpha is the mesh colour's alone, never an albedo map's. Only a translucent material's meshes
 	// are sorted and leave depth unwritten, so blend correctly.
+	if (GIParams.y > 0.5)
+		finalColor = ambient;
 	o_Color = vec4(finalColor, v_Color.a);
 }

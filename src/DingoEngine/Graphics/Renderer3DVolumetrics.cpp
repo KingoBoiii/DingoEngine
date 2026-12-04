@@ -267,8 +267,13 @@ namespace Dingo
 
 		Shader* inject = Internal::GetVolumetricShader(Internal::VolumetricShaderKind::Inject);
 		Shader* integrate = Internal::GetVolumetricShader(Internal::VolumetricShaderKind::Integrate);
-		if (!m_IblIrradiance)
+		if (!m_IblIrradiance || !m_GIVolumeBuffer || !m_GIProbeBuffer)
+		{
+			if (!m_VolumetricWarned)
+				DE_CORE_WARN("Renderer3D: the environment or global illumination buffers are missing; scenes draw without volumetric fog.");
+			m_VolumetricWarned = true;
 			return false;
+		}
 		if (!inject || !integrate)
 		{
 			if (!m_VolumetricWarned)
@@ -304,6 +309,8 @@ namespace Dingo
 				injectPass->SetUniformBuffer(8, m_FogVolumeBuffer);
 				injectPass->SetTexture(9, m_VolumeNoise);
 				injectPass->SetSampler(10, m_VolumeNoiseSampler);
+				injectPass->SetStorageBuffer(11, m_GIVolumeBuffer);
+				injectPass->SetStorageBuffer(12, m_GIProbeBuffer);
 				injectPass->SetStorageBuffer(13, m_IblIrradiance);
 				m_VolumetricInject[i] = injectPass;
 
@@ -315,6 +322,7 @@ namespace Dingo
 				m_VolumetricIntegrate[i] = integratePass;
 			}
 			m_VolumetricAtlasId = 0;
+			m_VolumetricGIProbeId = m_GIProbeBuffer ? m_GIProbeBuffer->GetId() : 0;
 		}
 		else if (!HasGrid(m_VolumetricScatter[0], grid))
 		{
@@ -446,6 +454,15 @@ namespace Dingo
 				pass->SetTexture(3, shadowAtlas);
 			m_VolumetricAtlas = shadowAtlas;
 			m_VolumetricAtlasId = atlasId;
+		}
+
+		// The probe buffer is replaced when it grows; scenes earlier in the frame keep the one they read.
+		const uint64_t probeId = m_GIProbeBuffer->GetId();
+		if (probeId != m_VolumetricGIProbeId)
+		{
+			for (ComputePass* pass : m_VolumetricInject)
+				pass->SetStorageBuffer(12, m_GIProbeBuffer);
+			m_VolumetricGIProbeId = probeId;
 		}
 
 		Renderer::Upload(m_VolumetricDataBuffer, &m_VolumetricData, sizeof(VolumetricData));

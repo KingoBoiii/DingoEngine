@@ -849,6 +849,7 @@ namespace Dingo
 		}
 
 		DrawSkinnedSubmissions();
+		DrawGlobalIlluminationProbes();
 		if (drawSky && !skyFirst)
 			m_Statistics.Skybox = DrawSkybox(environment);
 		DrawVolumeRaymarch(shadowAtlas);
