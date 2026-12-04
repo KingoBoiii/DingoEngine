@@ -522,9 +522,10 @@ namespace Dingo
 	DE_INSTANTIATE_COMPONENT(SkyboxComponent)
 	DE_INSTANTIATE_COMPONENT(DayNightCycleComponent)
 	DE_INSTANTIATE_COMPONENT(FogVolumeComponent)
+	DE_INSTANTIATE_COMPONENT(GIVolumeComponent)
 	DE_INSTANTIATE_COMPONENT(AudioSourceComponent)
 	DE_INSTANTIATE_COMPONENT(AudioListenerComponent)
-	static_assert(Internal::BuiltinComponents::Size == 30 + 5, "Internal::BuiltinComponents lists a type DE_INSTANTIATE_COMPONENT does not");
+	static_assert(Internal::BuiltinComponents::Size == 30 + 6, "Internal::BuiltinComponents lists a type DE_INSTANTIATE_COMPONENT does not");
 #undef DE_INSTANTIATE_COMPONENT
 
 }

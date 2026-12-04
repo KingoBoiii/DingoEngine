@@ -194,6 +194,7 @@ namespace Dingo
 						Set<SkyboxComponent>(Component::Skybox);
 						Set<DayNightCycleComponent>(Component::DayNightCycle);
 						Set<FogVolumeComponent>(Component::FogVolume);
+						Set<GIVolumeComponent>(Component::GIVolume);
 						Set<RigidBody2DComponent>(Component::RigidBody2D);
 						Set<BoxCollider2DComponent>(Component::BoxCollider2D);
 						Set<CircleCollider2DComponent>(Component::CircleCollider2D);
@@ -310,6 +311,7 @@ namespace Dingo
 					case Component::Skybox: return "Skybox";
 					case Component::DayNightCycle: return "DayNightCycle";
 					case Component::FogVolume: return "FogVolume";
+					case Component::GIVolume: return "GIVolume";
 					case Component::RigidBody2D: return "RigidBody2D";
 					case Component::BoxCollider2D: return "BoxCollider2D";
 					case Component::CircleCollider2D: return "CircleCollider2D";
@@ -730,6 +732,16 @@ namespace Dingo
 					Add(section, "Far fade", std::format("{:.2f} to {:.2f} keep {:.2f}", settings.FarFadeStart, settings.FarFadeEnd, settings.FarFadeKeep));
 					Add(section, "Noise", std::format("scale {:.2f}, velocity {}, {:.2f} to {:.2f}", settings.NoiseScale, Text(settings.NoiseVelocity), settings.NoiseMin, settings.NoiseMax));
 					Add(section, "Shadow softness", Text(settings.ShadowSoftness));
+				}
+
+				if (const GIVolumeComponent* volume = registry.try_get<GIVolumeComponent>(handle))
+				{
+					Section& section = AddSection(out, "GIVolume");
+					Add(section, "Enabled", Text(volume->Enabled));
+					Add(section, "Size", Text(volume->Size));
+					Add(section, "Spacing", Text(volume->Spacing));
+					Add(section, "Data", volume->Data ? std::format("#{} {} probes", volume->Data->GetId(), volume->Data->GetData().GetProbeCount()) : std::string("none"));
+					Add(section, "Intensity", Text(volume->Intensity));
 				}
 
 				if (const SkyboxComponent* sky = registry.try_get<SkyboxComponent>(handle))

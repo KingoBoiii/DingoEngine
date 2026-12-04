@@ -7,6 +7,7 @@
 #include "DingoEngine/Graphics/Mesh.h"
 #include "DingoEngine/Graphics/Light.h"
 #include "DingoEngine/Graphics/Environment.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/SurfaceOverride.h"
 #include "DingoEngine/Graphics/PostProcess.h"
 #include "DingoEngine/Graphics/Enums/ShadowCasting.h"
@@ -397,6 +398,47 @@ namespace Dingo
 		/// A volume with the given settings.
 		explicit FogVolumeComponent(const FogVolume& settings)
 			: Settings(settings) {}
+	};
+
+	/// A box of baked irradiance probes that lights PBR materials inside it with sky, emissive and
+	/// bounced sun light (Renderer3D::SubmitIrradianceVolume). The box is Size, centred on the
+	/// entity's world position. Only the translation places it: a rotated or scaled entity warns once
+	/// and the volume stays axis-aligned and unscaled. Data comes from a GIBake or an
+	/// IrradianceVolume asset (.dgi); without Data the volume lights nothing. Scene::SubmitLights
+	/// submits every enabled one with Data after the fog volumes (the renderer keeps
+	/// Renderer3D::k_MaxGIVolumes). Ignored without a Transform3DComponent. The component does not
+	/// own Data: keep it alive while the scene renders, as for a Mesh.
+	struct GIVolumeComponent
+	{
+		/// Edge lengths of the box in metres, centred on the entity; what the next bake covers.
+		glm::vec3 Size{ 8.0f, 4.0f, 8.0f };
+		/// Metres between neighbouring probes along each axis, for the next bake.
+		glm::vec3 Spacing{ 1.0f };
+		/// The baked probes; null lights nothing. The caller or the AssetManager owns it.
+		IrradianceVolume* Data = nullptr;
+		float Intensity = 1.0f; ///< As GIVolumeSettings::Intensity.
+		float NormalBias = -1.0f; ///< As GIVolumeSettings::NormalBias; negative takes the bake's.
+		float ViewBias = -1.0f; ///< As GIVolumeSettings::ViewBias; negative takes the bake's.
+		int32_t Priority = 0; ///< As GIVolumeSettings::Priority.
+		float PathTolerance = 0.0f; ///< As GIVolumeSettings::PathTolerance, in degrees; 0 picks it from the bake.
+		/// False takes this volume out of the scene without removing the component.
+		bool Enabled = true;
+		/// How GIBake bakes this volume.
+		GIBakeSettings Bake;
+
+		/// An 8 x 4 x 8 m box at 1 m spacing with no data.
+		GIVolumeComponent() = default;
+		/// Copies all fields; Data is shared, not owned.
+		GIVolumeComponent(const GIVolumeComponent&) = default;
+		/// A box of `size` metres with probes `spacing` metres apart.
+		GIVolumeComponent(const glm::vec3& size, const glm::vec3& spacing)
+			: Size(size), Spacing(spacing) {}
+
+		/// The runtime fields as the settings Renderer3D::SubmitIrradianceVolume takes.
+		GIVolumeSettings ToSettings() const
+		{
+			return GIVolumeSettings{ .Intensity = Intensity, .NormalBias = NormalBias, .ViewBias = ViewBias, .Priority = Priority, .PathTolerance = PathTolerance };
+		}
 	};
 
 	/// An Environment drawn as the scene's sky (Renderer3D::SetEnvironment). One on the camera entity

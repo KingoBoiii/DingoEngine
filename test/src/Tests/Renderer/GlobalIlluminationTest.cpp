@@ -13,7 +13,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -40,6 +43,47 @@ namespace Dingo
 		const glm::vec3 k_OpenPoint(1.2f, k_FloorY, -1.0f);
 		const glm::vec3 k_ClosedPoint(1.2f, k_FloorY, 1.4f);
 		const glm::vec4 k_BaseColor(0.9f, 0.9f, 0.9f, 1.0f);
+		const glm::vec3 k_SceneOffset(20.0f, 0.0f, -6.0f);
+		const glm::vec3 k_VolumeLocal(1.0f, 0.0f, 2.0f);
+		const glm::vec3 k_PbrOffset(-30.0f, 0.0f, 12.0f);
+		const glm::vec4 k_PbrBase(0.8f, 0.7f, 0.6f, 1.0f);
+		const glm::vec4 k_PbrMeshColor(0.9f, 0.8f, 0.9f, 1.0f);
+		constexpr uint8_t k_AlbedoTexel[4] = { 200, 150, 100, 255 };
+		constexpr uint8_t k_MetallicRoughnessTexel[4] = { 0, 128, 64, 255 };
+		constexpr uint32_t k_PbrBakeFrames = 120;
+
+		std::string ReadText(const std::filesystem::path& path)
+		{
+			std::ifstream file(path, std::ios::binary);
+			std::ostringstream text;
+			text << file.rdbuf();
+			return text.str();
+		}
+
+		void ConfigureVolume(GIVolumeComponent& volume)
+		{
+			volume.Bake.RaysPerProbe = 96;
+			volume.Bake.Bounces = 2;
+			volume.Bake.Seed = 11;
+			volume.Bake.SunDirections = { k_SunA, k_SunB };
+		}
+
+		GI::BakeInput DirectInput()
+		{
+			GI::BakeInput input;
+			input.Size = glm::vec3(4.0f, 3.0f, 4.0f);
+			input.Spacing = glm::vec3(1.0f);
+			input.Settings.RaysPerProbe = 96;
+			input.Settings.Bounces = 2;
+			input.Settings.Seed = 11;
+			input.Settings.SunDirections = { k_SunA, k_SunB };
+			return input;
+		}
+
+		bool SameVolume(const IrradianceVolumeData& a, const IrradianceVolumeData& b)
+		{
+			return a.Counts == b.Counts && a.ProbeState == b.ProbeState && a.ChannelSh == b.ChannelSh && a.Visibility == b.Visibility;
+		}
 
 		void AddQuad(GI::BakeMesh& mesh, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec3& d)
 		{
@@ -163,7 +207,7 @@ namespace Dingo
 		m_Alive = std::make_shared<int>(0);
 		m_Frame = 0;
 		m_NextStep = 0;
-		m_Steps = { [this] { StepOff(); }, [this] { StepOn(); }, [this] { StepSecondSun(); }, [this] { StepTwoScenes(); }, [this] { StepRepeat(); }, [this] { StepRegrowB(); }, [this] { StepRegrowC(); }, [this] { StepRegrowD(); }, [this] { StepRegrowCheck(); } };
+		m_Steps = { [this] { StepOff(); }, [this] { StepOn(); }, [this] { StepSecondSun(); }, [this] { StepTwoScenes(); }, [this] { StepRepeat(); }, [this] { StepRegrowB(); }, [this] { StepRegrowC(); }, [this] { StepRegrowD(); }, [this] { StepRegrowCheck(); }, [this] { StepScene(); }, [this] { StepSceneCheck(); }, [this] { CheckPlainPbr(); } };
 
 		m_Renderer = Renderer3D::Create(RendererParams());
 		m_View = Renderer3D::Create(RendererParams());
@@ -216,6 +260,7 @@ namespace Dingo
 				}
 			}
 		}
+		CheckSceneBake();
 		DE_INFO("Global illumination test: baked {} probes in {:.0f} ms{}", m_ProbeCount, m_BakeMs, error.empty() ? "" : " (" + error + ")");
 
 		const auto material = [](Renderer3D* renderer, const char* name)
@@ -289,6 +334,7 @@ namespace Dingo
 
 	void GlobalIlluminationTest::Update(float)
 	{
+		StepPbrBake();
 		if (m_Renderer && m_View && m_Volume && m_ViewOn && m_ViewOff && !Renderer::IsFrameSkipped())
 		{
 			RenderScene(*m_View, m_ViewMaterial, m_ViewOn, k_SunA, true);
@@ -426,6 +472,309 @@ namespace Dingo
 		Check(SameBytes(m_Pixels[8], m_Pixels[7]), "GI 7g: the scene after the regrow renders the same bytes as a fresh frame of it");
 	}
 
+	void GlobalIlluminationTest::CheckSceneBake()
+	{
+		m_Scene = std::make_unique<Scene>("GITest scene");
+		m_SceneAnchor = m_Scene->CreateEntity("Anchor");
+		m_SceneAnchor.AddComponent<Transform3DComponent>().Position = k_SceneOffset - k_VolumeLocal;
+		m_SceneVolume = m_Scene->CreateEntity("GI volume");
+		m_SceneVolume.AddComponent<Transform3DComponent>().Position = k_VolumeLocal;
+		GIVolumeComponent& volume = m_SceneVolume.AddComponent<GIVolumeComponent>(GIVolumeComponent(glm::vec3(4.0f, 3.0f, 4.0f), glm::vec3(1.0f)));
+		ConfigureVolume(volume);
+		m_SceneVolume.SetParent(m_SceneAnchor, false);
+
+		m_SceneRoom = m_Scene->CreateEntity("Room");
+		m_SceneRoom.AddComponent<Transform3DComponent>();
+		m_SceneRoom.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_BaseColor)).Static = true;
+		m_SceneRoom.SetParent(m_SceneVolume, false);
+
+		Entity moving = m_Scene->CreateEntity("Dynamic crate");
+		moving.AddComponent<Transform3DComponent>().Position = k_SceneOffset;
+		moving.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_BaseColor));
+
+		Entity far = m_Scene->CreateEntity("Far crate");
+		far.AddComponent<Transform3DComponent>().Position = k_SceneOffset + glm::vec3(200.0f, 0.0f, 0.0f);
+		far.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_BaseColor)).Static = true;
+
+		DirectionalLightComponent& sun = m_Scene->CreateEntity("Sun").AddComponent<DirectionalLightComponent>();
+		sun.Direction = k_SunA;
+		sun.Color = glm::vec3(1.0f);
+		sun.Intensity = k_SunIntensity;
+		sun.CastShadows = true;
+		AmbientLightComponent& ambient = m_Scene->CreateEntity("Ambient").AddComponent<AmbientLightComponent>();
+		ambient.Color = glm::vec3(1.0f);
+		ambient.Intensity = k_AmbientGrey;
+
+		GIBake bake;
+		const bool baked = bake.Start(*m_Scene, m_SceneVolume) && bake.Run() && bake.GetResult();
+		const IrradianceVolumeData* result = bake.GetResult();
+		const bool same = baked && result->Counts == m_Baked.Counts && result->LocalOrigin == m_Baked.LocalOrigin && result->Spacing == m_Baked.Spacing
+			&& result->Channels.size() == m_Baked.Channels.size() && result->ProbeState == m_Baked.ProbeState && result->ChannelSh == m_Baked.ChannelSh
+			&& result->Visibility == m_Baked.Visibility && result->NormalBias == m_Baked.NormalBias && result->ViewBias == m_Baked.ViewBias;
+		Check(same, std::format("GI 8a: GIBake on the scene's static room at an offset bakes the direct baker's probes bit for bit (state {}, error '{}')",
+			static_cast<int>(bake.GetState()), bake.GetError()));
+		if (!baked)
+			return;
+
+		m_SceneBake = *result;
+		m_SceneData = IrradianceVolume::Create(*result);
+		m_SceneVolume.GetComponent<GIVolumeComponent>().Data = m_SceneData;
+
+		const bool fresh = !m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		m_SceneRoom.GetComponent<Transform3DComponent>().Position.x += 0.5f;
+		const bool movedMesh = m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		m_SceneRoom.GetComponent<Transform3DComponent>().Position.x -= 0.5f;
+		m_SceneVolume.GetComponent<Transform3DComponent>().Position += glm::vec3(3.0f, 1.0f, -2.0f);
+		const bool movedVolume = !m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		m_SceneVolume.GetComponent<Transform3DComponent>().Position = k_VolumeLocal;
+		far.GetComponent<Transform3DComponent>().Position.x += 5.0f;
+		const bool movedFar = !m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		far.GetComponent<Transform3DComponent>().Position.x -= 5.0f;
+		m_SceneVolume.GetComponent<GIVolumeComponent>().Bake.Seed = 12;
+		const bool newSeed = m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		m_SceneVolume.GetComponent<GIVolumeComponent>().Bake.Seed = 11;
+		m_SceneRoom.GetComponent<MeshRendererComponent>().Color = glm::vec4(0.5f, 0.9f, 0.9f, 1.0f);
+		const bool recoloured = m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		m_SceneRoom.GetComponent<MeshRendererComponent>().Color = k_BaseColor;
+		const bool restored = !m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+
+		Scene reordered("GITest reordered scene");
+		Entity dummy = reordered.CreateEntity("Dummy");
+		Entity room2 = reordered.CreateEntity("Room");
+		room2.AddComponent<Transform3DComponent>();
+		room2.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_BaseColor)).Static = true;
+		Entity far2 = reordered.CreateEntity("Far crate");
+		far2.AddComponent<Transform3DComponent>().Position = k_SceneOffset + glm::vec3(200.0f, 0.0f, 0.0f);
+		far2.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_BaseColor)).Static = true;
+		Entity volume2 = reordered.CreateEntity("GI volume");
+		volume2.AddComponent<Transform3DComponent>().Position = k_SceneOffset;
+		ConfigureVolume(volume2.AddComponent<GIVolumeComponent>(GIVolumeComponent(glm::vec3(4.0f, 3.0f, 4.0f), glm::vec3(1.0f))));
+		room2.SetParent(volume2, false);
+		reordered.DestroyEntity(dummy);
+		volume2.GetComponent<GIVolumeComponent>().Data = m_SceneData;
+		const bool orderFresh = !reordered.IsGlobalIlluminationStale(volume2);
+
+		Check(fresh && movedMesh && movedVolume && movedFar && newSeed && recoloured && restored && orderFresh,
+			std::format("GI 8b: staleness follows the baked meshes and settings, not the volume's own placement, a mesh far outside it or the creation order (fresh {}, moved mesh {}, moved volume fresh {}, moved far mesh fresh {}, new seed {}, recoloured {}, restored {}, other order fresh {})",
+				fresh, movedMesh, movedVolume, movedFar, newSeed, recoloured, restored, orderFresh));
+
+		m_PbrScene = std::make_unique<Scene>("GITest PBR scene");
+		m_PbrVolume = m_PbrScene->CreateEntity("GI volume");
+		m_PbrVolume.AddComponent<Transform3DComponent>().Position = k_PbrOffset;
+		ConfigureVolume(m_PbrVolume.AddComponent<GIVolumeComponent>(GIVolumeComponent(glm::vec3(4.0f, 3.0f, 4.0f), glm::vec3(1.0f))));
+		m_AlbedoMap = Texture::CreateFromData(1, 1, k_AlbedoTexel, TextureFormat::RGBA8_UNORM, "GITest albedo");
+		m_MetallicRoughnessMap = Texture::CreateFromData(1, 1, k_MetallicRoughnessTexel, TextureFormat::RGBA8_UNORM, "GITest metallic roughness");
+		m_PbrMaterial = m_Renderer->CreatePbrMaterial(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("GITest_PbrBake"))
+			.SetBaseColor(k_PbrBase)
+			.SetMetallic(0.5f)
+			.SetEmissive(glm::vec3(0.2f, 0.1f, 0.0f))
+			.SetEmissiveStrength(2.0f)
+			.SetAlbedoMap(m_AlbedoMap)
+			.SetMetallicRoughnessMap(m_MetallicRoughnessMap));
+		Entity pbrRoom = m_PbrScene->CreateEntity("Room");
+		pbrRoom.AddComponent<Transform3DComponent>();
+		MeshRendererComponent& pbrMesh = pbrRoom.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_PbrMeshColor));
+		pbrMesh.Material = m_PbrMaterial;
+		pbrMesh.Static = true;
+		pbrRoom.SetParent(m_PbrVolume, false);
+		m_PbrFrames = 0;
+		m_PbrPending = m_PbrBake.Start(*m_PbrScene, m_PbrVolume);
+		if (!m_PbrPending)
+			Check(false, std::format("GI 8e: GIBake starts on the textured PBR room ({})", m_PbrBake.GetError()));
+	}
+
+	Renderer3D::Statistics GlobalIlluminationTest::RenderOffset(Framebuffer* target, bool viaScene)
+	{
+		Framebuffer* previous = Renderer::GetRenderTarget();
+		Renderer::SetRenderTarget(target);
+		m_Renderer->BeginScene(m_ViewProjection * glm::translate(glm::mat4(1.0f), -k_SceneOffset));
+		m_Renderer->Clear(glm::vec4(0.04f, 0.05f, 0.07f, 1.0f));
+		if (viaScene)
+		{
+			m_Scene->SubmitLights(*m_Renderer, false);
+		}
+		else
+		{
+			m_Renderer->SetAmbientLight(glm::vec3(k_AmbientGrey), 1.0f);
+			DirectionalLight light;
+			light.Direction = k_SunA;
+			light.Color = glm::vec3(1.0f);
+			light.Intensity = k_SunIntensity;
+			light.CastShadows = true;
+			m_Renderer->SubmitLight(light);
+			m_Renderer->SubmitIrradianceVolume(m_Volume, k_SceneOffset);
+		}
+		m_Renderer->SubmitMesh(m_Room, glm::translate(glm::mat4(1.0f), k_SceneOffset), glm::vec4(1.0f), m_Material);
+		m_Renderer->EndScene();
+		Renderer::SetRenderTarget(previous);
+		return m_Renderer->GetStatistics();
+	}
+
+	void GlobalIlluminationTest::StepScene()
+	{
+		if (!m_SceneData)
+			return;
+		m_Stats[12] = RenderOffset(m_Targets[9], false);
+		m_SceneCompose[0] = Access::GIComposeData(*m_Renderer);
+		m_Stats[13] = RenderOffset(m_Targets[10], true);
+		m_SceneCompose[1] = Access::GIComposeData(*m_Renderer);
+		ReadTarget(9, m_Targets[9]);
+		ReadTarget(10, m_Targets[10]);
+	}
+
+	void GlobalIlluminationTest::StepSceneCheck()
+	{
+		if (!m_SceneData)
+			return;
+		Check(m_Stats[13].GIVolumes == 1 && m_Stats[13].GIProbes == m_ProbeCount && !m_SceneCompose[1].empty() && m_SceneCompose[0] == m_SceneCompose[1],
+			std::format("GI 8c: Scene::SubmitLights submits the GIVolumeComponent at its world position and composes what SubmitIrradianceVolume does (volumes {}, probes {}, compose bytes {} and {})",
+				m_Stats[13].GIVolumes, m_Stats[13].GIProbes, m_SceneCompose[0].size(), m_SceneCompose[1].size()));
+		Check(SameBytes(m_Pixels[9], m_Pixels[10]), "GI 8d: the scene-driven volume renders the same bytes as the direct one");
+	}
+
+	void GlobalIlluminationTest::CheckPlainPbr()
+	{
+		Scene scene("GITest plain PBR scene");
+		Entity volume = scene.CreateEntity("GI volume");
+		volume.AddComponent<Transform3DComponent>().Position = k_SceneOffset;
+		ConfigureVolume(volume.AddComponent<GIVolumeComponent>(GIVolumeComponent(glm::vec3(4.0f, 3.0f, 4.0f), glm::vec3(1.0f))));
+		m_PlainMaterial = m_Renderer->CreatePbrMaterial(PbrMaterialParams()
+			.SetMaterial(MaterialParams().SetDebugName("GITest_PbrPlain"))
+			.SetBaseColor(k_PbrBase)
+			.SetMetallic(0.5f)
+			.SetEmissive(glm::vec3(0.2f, 0.1f, 0.0f)));
+		Entity room = scene.CreateEntity("Room");
+		room.AddComponent<Transform3DComponent>();
+		MeshRendererComponent& mesh = room.AddComponent<MeshRendererComponent>(MeshRendererComponent(m_Room, k_PbrMeshColor));
+		mesh.Material = m_PlainMaterial;
+		mesh.Static = true;
+		room.SetParent(volume, false);
+
+		GIBake bake;
+		const bool started = bake.Start(scene, volume);
+		const bool ran = started && bake.Run();
+		Check(started && ran && bake.GetState() == GIBakeState::Done && bake.GetResult(),
+			std::format("GI 8f: a PBR room with no textures started inside a frame bakes inside one Run(), reading back no placeholder texture (started {}, ran {}, state {}, error '{}')",
+				started, ran, static_cast<int>(bake.GetState()), bake.GetError()));
+	}
+
+	void GlobalIlluminationTest::StepPbrBake()
+	{
+		if (!m_PbrPending)
+			return;
+		const bool finished = m_PbrBake.Step(50.0);
+		++m_PbrFrames;
+		if (finished && m_PbrBake.GetState() == GIBakeState::Done)
+		{
+			m_PbrPending = false;
+			CheckPbrBake();
+		}
+		else if (finished || m_PbrFrames >= k_PbrBakeFrames)
+		{
+			m_PbrPending = false;
+			Check(false, std::format("GI 8e: the textured PBR room bakes within {} frames (state {}, frames {}, error '{}')",
+				k_PbrBakeFrames, static_cast<int>(m_PbrBake.GetState()), m_PbrFrames, m_PbrBake.GetError()));
+		}
+	}
+
+	void GlobalIlluminationTest::CheckPbrBake()
+	{
+		TexturePixels albedoPixels;
+		albedoPixels.Width = 1;
+		albedoPixels.Height = 1;
+		albedoPixels.Format = TextureFormat::RGBA8_UNORM;
+		albedoPixels.Data.assign(k_AlbedoTexel, k_AlbedoTexel + 4);
+		TexturePixels mrPixels = albedoPixels;
+		mrPixels.Data.assign(k_MetallicRoughnessTexel, k_MetallicRoughnessTexel + 4);
+
+		glm::dvec3 sum(0.0);
+		sum += glm::dvec3(GI::SrgbToLinear(glm::vec3(albedoPixels.GetPixel(0, 0))));
+		const glm::vec3 albedoAverage = glm::vec3(sum);
+		const float mrBlue = mrPixels.GetPixel(0, 0).z;
+		const float metallic = std::clamp(0.5f * mrBlue, 0.0f, 1.0f);
+
+		glm::vec3 albedo = GI::SrgbToLinear(glm::vec3(k_PbrMeshColor));
+		albedo *= glm::vec3(k_PbrBase);
+		albedo *= (1.0f - metallic);
+		albedo *= albedoAverage;
+		const glm::vec3 emission = glm::vec3(0.2f, 0.1f, 0.0f) * 2.0f;
+
+		GI::BakeMesh room = BuildRoom();
+		room.Albedo = albedo;
+		room.Emission = emission;
+		GI::BakeInput input = DirectInput();
+		input.Meshes.push_back(room);
+		GI::Baker baker;
+		const bool began = baker.Begin(std::move(input));
+		if (began)
+			baker.Run();
+		const IrradianceVolumeData* result = m_PbrBake.GetResult();
+		const bool ready = began && baker.IsDone() && result;
+		const IrradianceVolumeData* direct = ready ? &baker.GetResult() : nullptr;
+		const bool same = ready && result->ProbeState == direct->ProbeState && result->ChannelSh == direct->ChannelSh && result->Visibility == direct->Visibility;
+		double worst = 0.0;
+		if (ready && !same && result->ChannelSh.size() == direct->ChannelSh.size())
+		{
+			for (size_t i = 0; i < result->ChannelSh.size(); ++i)
+				worst = (std::max)(worst, std::abs(static_cast<double>(result->ChannelSh[i]) - static_cast<double>(direct->ChannelSh[i])));
+		}
+		if (!same)
+			DE_INFO("GI 8e measured: max abs ChannelSh difference {:.9f}; scene albedo expected ({:.9f} {:.9f} {:.9f}), emission ({:.4f} {:.4f} {:.4f}); metallic {:.6f}, albedo average ({:.9f} {:.9f} {:.9f})",
+				worst, albedo.x, albedo.y, albedo.z, emission.x, emission.y, emission.z, metallic, albedoAverage.x, albedoAverage.y, albedoAverage.z);
+		Check(same, std::format("GI 8e: a textured PBR room bakes to the direct baker's probes with the gather formula's albedo and emission (began {}, frames {}, albedo {:.6f} {:.6f} {:.6f})",
+			began, m_PbrFrames, albedo.x, albedo.y, albedo.z));
+		if (same)
+			CheckAssetVolume(*result);
+	}
+
+	void GlobalIlluminationTest::CheckAssetVolume(const IrradianceVolumeData& second)
+	{
+		AssetManager& assets = Application::Get().GetAssetManager();
+		const std::filesystem::path directory = TestTempDirectory("gi-volume");
+		const std::filesystem::path dgi = directory / FileSystem::PathFromUtf8("room.dgi");
+		const std::filesystem::path scenePath = directory / FileSystem::PathFromUtf8("scene.json");
+		std::error_code ec;
+
+		const bool saved = m_SceneBake.IsValid() && m_SceneBake.Save(dgi);
+		const AssetHandle handle = saved ? assets.Load(dgi) : AssetHandle();
+		IrradianceVolume* asset = saved ? assets.GetIrradianceVolume(handle) : nullptr;
+		Check(asset && asset->GetData().Counts == m_SceneBake.Counts && assets.FindHandle<IrradianceVolume>(asset) == handle,
+			std::format("GI 8g: a saved .dgi loads through the AssetManager with the baked counts and FindHandle finds it again (saved {}, loaded {})", saved, asset != nullptr));
+		if (!asset)
+		{
+			std::filesystem::remove_all(directory, ec);
+			return;
+		}
+
+		SceneResources resources(&assets, &Application::Get().GetAudioEngine());
+		Scene source("GITest asset scene");
+		Entity volume = source.CreateEntity("GI volume");
+		volume.AddComponent<Transform3DComponent>();
+		volume.AddComponent<GIVolumeComponent>(GIVolumeComponent(glm::vec3(4.0f, 3.0f, 4.0f), glm::vec3(1.0f))).Data = asset;
+		const bool written = SceneSerializer::Save(source, scenePath, resources);
+		const std::string text = ReadText(scenePath);
+		Scene loaded("GITest asset scene loaded");
+		std::string error;
+		const bool read = written && SceneSerializer::Load(loaded, scenePath, resources, &error);
+		Entity loadedVolume = read ? loaded.GetEntityByUUID(volume.GetUUID()) : Entity();
+		IrradianceVolume* loadedData = loadedVolume && loadedVolume.HasComponent<GIVolumeComponent>() ? loadedVolume.GetComponent<GIVolumeComponent>().Data : nullptr;
+		Check(written && text.find("asset:") != std::string::npos && read && loadedData == asset,
+			std::format("GI 8g: a scene file keeps the volume as an asset: reference and loads the same object (written {}, asset ref {}, read {}, same {}, error '{}')",
+				written, text.find("asset:") != std::string::npos, read, loadedData == asset, error));
+
+		const uint64_t id = asset->GetId();
+		const uint64_t generation = asset->GetGeneration();
+		const bool rewritten = second.Save(dgi);
+		const bool reloaded = rewritten && assets.Reload(handle);
+		Check(reloaded && assets.GetIrradianceVolume(handle) == asset && asset->GetId() == id && asset->GetGeneration() != generation && asset->GetData().ProbeState == second.ProbeState,
+			std::format("GI 8g: Reload keeps the pointer and id, bumps the generation and swaps in the new probes (rewritten {}, reloaded {}, generation {} to {})",
+				rewritten, reloaded, generation, asset->GetGeneration()));
+
+		assets.Remove(handle);
+		std::filesystem::remove_all(directory, ec);
+	}
+
 	void GlobalIlluminationTest::CheckCompose(size_t slot, const std::vector<uint8_t>& composeBytes, const std::string& label, uint32_t volumeSlot, uint32_t firstProbe, uint32_t totalProbes)
 	{
 		if (totalProbes == 0)
@@ -491,7 +840,19 @@ namespace Dingo
 		DestroyAndDelete(m_ViewMaterial);
 		DestroyAndDelete(m_RegrowMaterial);
 		DestroyAndDelete(m_Room);
-		for (IrradianceVolume** volume : { &m_Volume, &m_Volume2, &m_Big })
+		m_Scene.reset();
+		m_SceneVolume = {};
+		m_SceneRoom = {};
+		m_SceneAnchor = {};
+		m_PbrBake.Cancel();
+		m_PbrPending = false;
+		m_PbrScene.reset();
+		m_PbrVolume = {};
+		DestroyAndDelete(m_PbrMaterial);
+		DestroyAndDelete(m_PlainMaterial);
+		DestroyAndDelete(m_AlbedoMap);
+		DestroyAndDelete(m_MetallicRoughnessMap);
+		for (IrradianceVolume** volume : { &m_Volume, &m_Volume2, &m_Big, &m_SceneData })
 		{
 			delete *volume;
 			*volume = nullptr;

@@ -6,6 +6,7 @@
 #include "DingoEngine/Graphics/Font.h"
 #include "DingoEngine/Graphics/Model.h"
 #include "DingoEngine/Graphics/Environment.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/Particles.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 
@@ -51,6 +52,7 @@ namespace Dingo
 			ResourceTable<Font> Fonts;
 			ResourceTable<Model> Models;
 			ResourceTable<Environment> Environments;
+			ResourceTable<IrradianceVolume> IrradianceVolumes;
 			ResourceTable<ParticleEffect> Effects;
 			ResourceTable<AudioClip> Clips;
 
@@ -67,6 +69,7 @@ namespace Dingo
 		template<> ResourceTable<Font>& SceneResourcesData::Table<Font>() { return Fonts; }
 		template<> ResourceTable<Model>& SceneResourcesData::Table<Model>() { return Models; }
 		template<> ResourceTable<Environment>& SceneResourcesData::Table<Environment>() { return Environments; }
+		template<> ResourceTable<IrradianceVolume>& SceneResourcesData::Table<IrradianceVolume>() { return IrradianceVolumes; }
 		template<> ResourceTable<ParticleEffect>& SceneResourcesData::Table<ParticleEffect>() { return Effects; }
 		template<> ResourceTable<AudioClip>& SceneResourcesData::Table<AudioClip>() { return Clips; }
 
@@ -86,6 +89,7 @@ namespace Dingo
 		template<> const char* TypeName<Font>() { return "font"; }
 		template<> const char* TypeName<Model>() { return "model"; }
 		template<> const char* TypeName<Environment>() { return "environment"; }
+		template<> const char* TypeName<IrradianceVolume>() { return "irradiance volume"; }
 		template<> const char* TypeName<ParticleEffect>() { return "particle effect"; }
 		template<> const char* TypeName<AudioClip>() { return "audio clip"; }
 
@@ -145,6 +149,7 @@ namespace Dingo
 	bool SceneResources::Add(std::string_view name, Font* font) { return m_Data && AddResource(*m_Data, name, font, font); }
 	bool SceneResources::Add(std::string_view name, Model* model) { return m_Data && AddResource(*m_Data, name, model, model); }
 	bool SceneResources::Add(std::string_view name, Environment* environment) { return m_Data && AddResource(*m_Data, name, environment, environment); }
+	bool SceneResources::Add(std::string_view name, IrradianceVolume* volume) { return m_Data && AddResource(*m_Data, name, volume, volume); }
 	bool SceneResources::Add(std::string_view name, ParticleEffect* effect) { return m_Data && AddResource(*m_Data, name, effect, effect); }
 	bool SceneResources::Add(std::string_view name, std::shared_ptr<AudioClip> clip)
 	{
@@ -225,6 +230,7 @@ namespace Dingo
 	DE_INSTANTIATE_RESOURCE(Font)
 	DE_INSTANTIATE_RESOURCE(Model)
 	DE_INSTANTIATE_RESOURCE(Environment)
+	DE_INSTANTIATE_RESOURCE(IrradianceVolume)
 	DE_INSTANTIATE_RESOURCE(ParticleEffect)
 	DE_INSTANTIATE_RESOURCE(AudioClip)
 

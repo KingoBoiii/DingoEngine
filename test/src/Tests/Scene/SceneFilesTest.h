@@ -2,6 +2,8 @@
 #include "Tests/GraphicsTest.h"
 #include "Tests/TestChecks.h"
 
+#include "DingoEngine/Graphics/IrradianceVolume.h"
+
 #include <string>
 
 namespace Dingo
@@ -41,6 +43,7 @@ namespace Dingo
 		Mesh*  m_SphereMesh = nullptr;
 		Material*       m_Skin = nullptr;
 		Environment*    m_Sky = nullptr;
+		IrradianceVolume* m_GIVolume = nullptr;
 		ParticleEffect* m_Effect = nullptr;
 		AudioBusId      m_Bus = k_InvalidBus;
 		std::string m_FilePath;

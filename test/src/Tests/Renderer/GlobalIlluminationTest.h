@@ -22,9 +22,19 @@ namespace Dingo
 	//  4. the composed probe buffer matches the CPU compose, inactive probes included;
 	//  5. two scenes with different suns in one frame each recompose and render as they do alone, the probe
 	//     buffer holds the second scene's compose, and a repeated scene recomposes nothing;
+	//  6. the panel shows the room with GI on (left) and off (right) lit by sun A;
 	//  7. a probe buffer that regrows between two scenes of two volumes composes both volumes' ranges and
 	//     renders as a fresh frame does;
-	//  6. the panel shows the room with GI on (left) and off (right) lit by sun A.
+	//  8. a Scene with the room's static mesh under a GIVolumeComponent that is itself under an offset anchor
+	//     bakes through GIBake to the direct baker's probes (a), is not stale until a baked mesh or the bake
+	//     settings change (b: moving the volume with its room, or a mesh far outside it, keeps it fresh, and so
+	//     does the same content created in another entity order), and Scene::SubmitLights composes and renders
+	//     exactly what SubmitIrradianceVolume does at the volume's world position (c, d);
+	//     e. a room with a textured PBR material bakes, across frames, to the direct baker's probes with the
+	//        albedo and emission the gather formula gives;
+	//     f. a room whose PBR material has no textures bakes inside one Run();
+	//     g. a .dgi saved from check 8a loads through the AssetManager, is found again by FindHandle, round-trips
+	//        through a scene file as an `asset:` reference, and Reload swaps its data in place.
 	class GlobalIlluminationTest : public GraphicsTest
 	{
 	public:
@@ -54,10 +64,18 @@ namespace Dingo
 		void StepRegrowC();
 		void StepRegrowD();
 		void StepRegrowCheck();
+		void StepScene();
+		void StepSceneCheck();
+		Renderer3D::Statistics RenderOffset(Framebuffer* target, bool viaScene);
+		void CheckSceneBake();
+		void CheckPlainPbr();
+		void StepPbrBake();
+		void CheckPbrBake();
+		void CheckAssetVolume(const IrradianceVolumeData& second);
 		void CheckCompose(size_t slot, const std::vector<uint8_t>& composeBytes, const std::string& label, uint32_t volumeSlot = 0, uint32_t firstProbe = 0, uint32_t totalProbes = 0);
 
 	private:
-		static constexpr size_t k_Targets = 9;
+		static constexpr size_t k_Targets = 11;
 
 		TestChecks m_Checks;
 		std::shared_ptr<int> m_Alive;
@@ -84,10 +102,28 @@ namespace Dingo
 		TexturePixels m_Pixels[k_Targets];
 		std::vector<uint8_t> m_Probes[3];
 		std::vector<uint8_t> m_Compose[3];
-		Renderer3D::Statistics m_Stats[12];
+		Renderer3D::Statistics m_Stats[14];
 		glm::mat4 m_ViewProjection{ 1.0f };
 		uint32_t m_ProbeCount = 0;
 		double m_BakeMs = 0.0;
+
+		std::unique_ptr<Scene> m_Scene;
+		Entity m_SceneVolume;
+		Entity m_SceneRoom;
+		IrradianceVolume* m_SceneData = nullptr;
+		std::vector<uint8_t> m_SceneCompose[2];
+		Entity m_SceneAnchor;
+		IrradianceVolumeData m_SceneBake;
+
+		std::unique_ptr<Scene> m_PbrScene;
+		Entity m_PbrVolume;
+		GIBake m_PbrBake;
+		Texture* m_AlbedoMap = nullptr;
+		Texture* m_MetallicRoughnessMap = nullptr;
+		Material* m_PbrMaterial = nullptr;
+		Material* m_PlainMaterial = nullptr;
+		uint32_t m_PbrFrames = 0;
+		bool m_PbrPending = false;
 	};
 
 }

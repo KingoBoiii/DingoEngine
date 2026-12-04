@@ -194,6 +194,7 @@ namespace Dingo
 		CopyComponentIfExists<SkyboxComponent>(registry, dst, src);
 		CopyComponentIfExists<DayNightCycleComponent>(registry, dst, src);
 		CopyComponentIfExists<FogVolumeComponent>(registry, dst, src);
+		CopyComponentIfExists<GIVolumeComponent>(registry, dst, src);
 		CopyComponentIfExists<RigidBody2DComponent>(registry, dst, src);
 		CopyComponentIfExists<BoxCollider2DComponent>(registry, dst, src);
 		CopyComponentIfExists<CircleCollider2DComponent>(registry, dst, src);
@@ -1063,6 +1064,15 @@ namespace Dingo
 				Internal::AudioSync::PlaySource(m_Data->Registry, handle);
 		}
 		m_Data->PlayOnStartDone = true;
+
+#ifdef DE_DEBUG
+		for (entt::entity handle : m_Data->Registry.view<GIVolumeComponent>())
+		{
+			const Entity volume = Wrap(static_cast<std::uint32_t>(handle));
+			if (IsGlobalIlluminationStale(volume))
+				DE_CORE_WARN("Scene '{}': the GI volume on '{}' was baked from other geometry or settings; bake it again (GIBake).", m_Name, volume.GetName());
+		}
+#endif
 	}
 
 	void Scene::OnStop()

@@ -225,7 +225,7 @@ PBR materials were added in v1.3 Phase 2 (`docs/pbr.md`).
 
 ## Global illumination
 
-Baked irradiance volumes (plan `2026-12-03-global-illumination-plan.md`; Phase 1 baker and `.dgi` in `GIBaker.{h,cpp}`, `IrradianceVolume.cpp`; Phase 2 runtime below).
+Baked irradiance volumes (plan `2026-12-03-global-illumination-plan.md`; Phase 1 baker and `.dgi` in `GIBaker.{h,cpp}`, `IrradianceVolume.cpp`; Phase 2 runtime and Phase 3 scene below).
 
 - `IrradianceVolume::Create(data)` uploads at once (storage buffer: two `ProbeState` words per probe, then `ChannelSh`, as `GI::BuildSourceWords`; RG16F visibility atlas). `GetData()` keeps everything but `ChannelSh`/`Visibility`. `IrradianceVolumeAccess` exposes both GPU objects.
 - `Renderer3D::SubmitIrradianceVolume` (scene-scoped, cleared in `ClearSceneLights`). `PrepareGlobalIllumination` (in `EndScene` after `PrepareVolumetrics`, before the camera upload, so it sees `TintSun` and the procedural sun) sorts by priority then box volume, keeps 4, writes `GIParams` (`CameraData` @1888, 1904 B), the 4 `GI::VolumeRecord`s (`m_GIVolumeBuffer`) and, unless the compose key matches the last one, one `GlobalIlluminationCompose.glsl` dispatch per volume (`m_GIComposePasses[slot]`, volatile `GIComposeData` UBO at 0, source 1, `m_IblIrradiance` 2, `m_GIProbeBuffer` UAV 3, push = slot, probes, channels, first probe).
@@ -234,6 +234,8 @@ Baked irradiance volumes (plan `2026-12-03-global-illumination-plan.md`; Phase 1
 - PBR (`PbrAmbient`): the old result is computed unchanged; only inside `GIParams.x > 0.5` with `Weight > 0` it is rebuilt as diffuse `mix(sky, gi, w)` + specular × `mix(1, skyVisibility, w·GIParams.z)`.
 - The probe buffer grows by retiring the old one to `m_RetiredArenaBuffers`. `Renderer3DAccess::SetGlobalIlluminationEnabled` is the internal off switch.
 - Texture format `RG16F` was added for the atlas (sampled only; not a render target).
+- Scene (Phase 3): `GIVolumeComponent` (JSON `GIVolume`, `Data` an `asset:` `.dgi` or `res:`, nested `Bake`); `AssetType::IrradianceVolume` reloads in place through `IrradianceVolumeAccess::Reload` → `Upload` (validates first, bumps the generation). `LightSystem::SubmitGIVolumes` runs after the fog volumes and submits the world translation only (warns once on rotation/scale).
+- `GIBake` (`Scene/GlobalIllumination.cpp`) gathers once at `Start` (meshes within one `Size` diagonal of the box, PBR albedo/metallic/emissive factors, texture readbacks of the last mip; white placeholders skipped), then feeds `GI::Baker` from `Step`. The D9 hash folds sorted per-mesh hashes (entity order doesn't count) and is stored as `BakeHash`; `Scene::IsGlobalIlluminationStale` recomputes it without geometry, and Debug `Scene::OnStart` warns on a mismatch.
 
 ## Volumetric fog
 

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "DingoEngine/Asset/AssetTypes.h"
 #include "DingoEngine/Core/Crc32.h"
 #include "DingoEngine/Graphics/GIBaker.h"
 #include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
@@ -114,4 +115,11 @@ TEST_CASE(".dgi: a newer version, a bad CRC and a truncated file are refused")
 	CHECK_FALSE(DecodeIrradianceVolume(truncated.data(), truncated.size(), &error).has_value());
 
 	CHECK_FALSE(DecodeIrradianceVolume(good.data(), 10, &error).has_value());
+}
+
+TEST_CASE(".dgi maps to the IrradianceVolume asset type in any case, and it has a name")
+{
+	CHECK(AssetTypeFromExtension(".dgi") == AssetType::IrradianceVolume);
+	CHECK(AssetTypeFromExtension(".DGI") == AssetType::IrradianceVolume);
+	CHECK(std::string(ToString(AssetType::IrradianceVolume)) == "IrradianceVolume");
 }
