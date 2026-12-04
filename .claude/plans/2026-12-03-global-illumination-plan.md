@@ -1,4 +1,4 @@
-**Status**: ready — owner accepted O1–O10 as recommended (2026-12-03); next Phase 1 (designed against master `0c8063f4`)
+**Status**: in progress — Phase 1 done (uncommitted, 2026-12-04); next Phase 2 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
 
 # Global illumination: baked irradiance probes with day/night channels, DDGI-ready
 
@@ -83,7 +83,7 @@ All ten accepted as recommended on 2026-12-03; the *Alternatives* stay for the r
 - **D8. Bake API.** `GIBake::Step(budgetMs)` runs time-sliced on the main thread (no `ParallelFor` from a second thread; its safety there is *unverified*). `Run()` blocks, for `--bake-gi` and tests. The gather reads the registry on the main thread; workers only read the BVH and write their own probe slots.
 - **D9. Staleness.** The `.dgi` stores a 64-bit hash of volume + bake settings and, per baked entity, its world matrix relative to the volume, a mesh content hash (cached per `Mesh::GetId()`), albedo and emission. Debug warns once at scene start when stale; Release never hashes. Also `Scene::IsGlobalIlluminationStale(Entity)`.
 - **D10. `.dgi` v1 layout.**
-  - Header: magic `DGI1`, `Version`, counts, local origin and spacing, SH order, channel table (kind Sky=0 / Static=1 / Sun=2 / reserved Dynamic=3, plus a direction), bake hash, CRC32 (`Asset/Pack/Crc32.h`).
+  - Header: magic `DGI1`, `Version`, counts, local origin and spacing, SH order, channel table (kind Sky=0 / Static=1 / Sun=2 / reserved Dynamic=3, plus a direction), bake hash, CRC32 (`Core/Crc32.h`).
   - Section table (kind, offset, size): `ProbeState` (half offset + flags), `ChannelSh` (6 `uint` per probe per channel), `Visibility` (atlas, 10×10 RG16F tiles), `BakeSettings`.
   - Readers skip unknown sections and refuse a newer `Version`. Distances clamp to the volume diagonal so moment² stays in half-float range (65504, i.e. 255 m).
 
@@ -125,6 +125,18 @@ L2 would be ~1 KB per probe. A volume at the 65,536-probe cap is ~47 MB.
    - the GLSL helpers match the baker.
 
 *Owner:* run `Dingo-UnitTests` on MSVC (cross-compiler float tolerance).
+
+**As built (Phase 1, 2026-12-04, branch `feat/global-illumination`):**
+- Files: `Graphics/Shaders/GlobalIlluminationMath.glsl`, `Graphics/GIBaker.{h,cpp}` (`Internal::GI::Baker`: `Begin`/`Step(budgetMs)`/`Run`/`Cancel`/`GetProgress`/`GetResult`/`SampleField`), `include/DingoEngine/Graphics/IrradianceVolume.h` (`GIBakeSettings`, `GIChannelKind`, `GIChannel`, `IrradianceVolumeData` with `Load`/`Save`/`IsValid`), `Graphics/IrradianceVolume.cpp` and `IrradianceVolumeFormat.h` (`Internal::Encode/DecodeIrradianceVolume`). `Crc32` moved from `Asset/Pack/` to `Core/` (engine-internal list in `check-layers.py`) so Graphics can use it.
+- The baker takes `GI::BakeInput { Size, Spacing (vec3), Settings, Meshes }` with meshes already in volume-local space, CCW front faces. Phase 3's gather builds it and must flip the winding of a mirroring transform (negative determinant).
+- Grid: counts = round(Size / Spacing) + 1 per axis, centred on the entity (`GI::ComputeGrid`). Probes on a triangle's plane (a box that matches the room's inner faces) are first nudged 0.2 × min spacing along each touching face's normal, then RTXGI relocation runs (64 rays, 4 rounds, limit 0.45 × spacing). Offsets are rounded through half so bounces use what the GPU gets.
+- Channels are always Sky, Static, then one Sun per resolved direction (2 + N, N ≤ 16). The decoder and `IsValid` enforce that order, unit sun directions, a finite positive spacing and `VisibilityTilesPerRow == ceil(sqrt(probes))`.
+- `ProbeState` is 4 halves: offset xyz and **sky visibility (fraction of escaping rays) or -1 for inactive** in w, replacing D10's "flags"; compose copies w straight into D3's `C0.w`.
+- Header is 72 B (CRC at byte 64 over the file with that field zeroed, then a reserved word). `BakeSettings` also stores the bake's `NormalBias`/`ViewBias` (0.05 and 0.2 × min spacing), exposed as `IrradianceVolumeData::NormalBias/ViewBias`: Phase 2 should default the volume record's biases to them.
+- The cage (base, alpha, corner, probe index, trilinear, atlas texel) lives in `GlobalIlluminationMath.glsl`; the baker and `GIBakerTests.cpp`'s `ShaderSample` both call it, so Phase 2's `GlobalIllumination.glsl` loop must call the same helpers and copy `ShaderSample`'s structure. The 0.001 trilinear floor is on the product, not per axis.
+- Moments are rounded through half before the bounce passes read them. A bake refuses more than 2^26 cached hits (probes × rays, 1 GiB).
+- Tests: 13 doctests in `GIBakerTests.cpp` and `IrradianceVolumeFormatTests.cpp`; all pass on MSVC Debug (385/385 overall). Not built on Linux/GCC in this session.
+- Phase 2 must add `GlobalIlluminationMath.glsl` to `s_EmbeddedShaders` when a shader first includes it.
 
 ### Phase 2: GPU resource, compose and PBR sampling
 
