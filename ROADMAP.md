@@ -842,7 +842,7 @@ tests 282/282. Build Windows and Build Linux, with their smoke tests, passed on 
 ---
 
 ## v1.4.0 — Scene Files, Soft Shadows and a Performance Pass
-**Status**: release in progress.
+**Status**: released on 2026-12-04 (tag on `b98e8543`, pushed straight to master).
 
 A minor release. A level becomes data: scenes save to `.dscene` files and entity trees to `.dprefab`
 prefabs. Shadows gain opt-in PCSS soft shadows and a hard filter, fog shafts gain soft shadows, and the
@@ -925,6 +925,8 @@ default; the behaviour changes a game may notice are listed under **For games**.
   draws into one framebuffer) ([#364](https://github.com/KingoBoiii/DingoEngine/pull/364), [#361](https://github.com/KingoBoiii/DingoEngine/issues/361)).
 - `ReadPixels`, `ReadSubresource` and `ResolveTexture` no longer abort on Vulkan for a texture no frame has
   touched yet ([#366](https://github.com/KingoBoiii/DingoEngine/pull/366), [#363](https://github.com/KingoBoiii/DingoEngine/issues/363)).
+- On Linux the warning for an unregistered script type names the type readably instead of mangled
+  ([#386](https://github.com/KingoBoiii/DingoEngine/pull/386), [#385](https://github.com/KingoBoiii/DingoEngine/issues/385)).
 
 **CI**: setup downloads retry, with a PyPI fallback for `python3-xlib` ([#369](https://github.com/KingoBoiii/DingoEngine/pull/369)); the Vulkan SDK
 version is pinned and premake cached; a `layers` job in `lint.yml`; the Linux smoke test runs
@@ -946,7 +948,8 @@ version is pinned and premake cached; a `layers` job in `lint.yml`; the Linux sm
 validation, DX11 and DX12 with the debug layer, 0 failures and 0 VUIDs: #364, #366, #367, #368, #371,
 #372, #374, #375, #376, #377 (every test case), #379, #380 (Shadow Test 96 checks, plus Release Dustlight
 with the second depth layer) and #381. #378 ran its cases on the same three backends in its own session;
-#373 ran the unit tests only.
+#373 ran the unit tests only; #386 ran the unit tests on Linux (GCC). Build Windows and Build Linux, with
+their smoke tests, passed on the release commit. Release assets: 32.
 
 ---
 
