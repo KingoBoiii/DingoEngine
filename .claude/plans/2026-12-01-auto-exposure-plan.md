@@ -1,4 +1,4 @@
-**Status**: Phases 1 to 3 built and GPU-verified; next Phase 4. Owner accepted O1–O11 as recommended (2026-12-04)
+**Status**: Phases 1 to 4 built and GPU-verified; PR next, on the owner's word. Owner accepted O1–O11 as recommended (2026-12-04)
 
 # Auto exposure: GPU luminance histogram and eye adaptation
 
@@ -260,6 +260,16 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - `docs/post-processing.md`: new "Auto exposure" section (what it measures, every setting with units, compensation, lifecycle table, reset, costs row, "Checking it"), the bloom-threshold note, Limits. `docs/performance.md` cost row if there is a post table. Doxygen clean (`build/docs/warnings.txt` empty).
 - Dustlight: control panel section (checkbox, compensation = `Tone.Exposure`, the two speeds, percentile sliders, EV readout, Reset button), camera preset `4`, `--check` extension, README controls row.
 - Release notes line; `.claude/reference/rendering.md` last pass.
+
+### As built (Phase 4, 2026-12-04)
+
+- **Form B after all.** Form A measured 0.18 ms (`AutoExposure` timer, Vulkan, 1600x900, Dustlight looking out of a window). The histogram now sums each 16x16 group into `shared` bins before one global `atomicAdd` per non-empty bin, and the adapt pass is one 256-thread group that copies and clears the bins into `shared` before invocation 0 scans them: 0.010 ms, and `Post` within noise of auto off (0.158 against 0.172 ms). Over a whole Dustlight `--check` (the timer's mean at its end): DX11 0.011, DX12 0.020, Vulkan 0.026 ms. The readback F4 drives blocks every 4th frame while the tab is open (documented, not measured).
+- **F4.** The *Post chain* section has an `AutoExposure` row: scenes, views, and the adapted, target and average EV of the view stepped last. The panel can't tell when it closes, so instead of switching `SetExposureReadback` it renews `PostProcessAccess::KeepExposureReadback`, an 8-frame lease beside the explicit flag; `GetLatestExposureState` picks the view. The `Post` timer breakdown already lists `AutoExposure`.
+- **Dustlight.** Auto exposure is on by default (`--no-auto-exposure` restores the old look); preset `4` stands in front of the east window; the panel's *Auto exposure* section has the switch, compensation, speeds, percentiles, centre weight, a *Reset eye* button and the timer. Examples can't reach `Internal::`, so the EV readout points at F4 instead of showing a number. `--freeze` logs `Dustlight cost` every 600 held frames (the A/B above).
+- **Dustlight `--check`.** The swap chain's framebuffer has no readable attachment, so a reading stage draws the scene once more into a window-sized RGBA8 target with the reset flag set (the view snaps to that frame's measurement, as the settled on-screen view has) and reads it back. Room and window views, auto off then on, at 12.5 h: room 0.64 -> 0.47, window 0.71 (0.6 % white) -> 0.53; each auto view must be in 0.2..0.7, under 5 % pure white or black, and closer to `Key` than auto off. A control that never enables auto exposure failed 5 checks.
+- **Review** (engine-reviewer, no High): M1 the docs label is v1.5 (v1.4.0 shipped without it); every Low fixed: the explicit readback flag clears readouts on its own off-to-on, `>=` and "a view drawn most recently" for the latest view, Dustlight's read waits out a skipped frame and fails a target it can't create, `Checks::Release` from `OnDetach`, the adapt group sized by `DE_AE_BINS`, the percentile wording, the F4 stall documented.
+- **Not done:** the Post Test `--auto-exposure` / `--ae-comp` / `--ae-speed` flags (Dustlight's panel covers the hand checks), and a `docs/performance.md` row (no post table there).
+- **Release notes line** (for the release skill): *Auto exposure: `PostProcessSettings::AutoExposure` (off by default) measures each view's scene on the GPU with a percentile histogram and adapts its exposure over time, feeding the tone map, bloom's threshold and the MSAA resolve; `Tone.Exposure` becomes a compensation, `PostProcessStack::ResetAutoExposure()` and `PostProcessComponent::ResetAutoExposure` snap it at a cut. Dustlight turns it on (preset `4`, panel section, `--no-auto-exposure`).*
 
 ---
 
