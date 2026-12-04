@@ -1,4 +1,4 @@
-**Status**: Phase 1 built and GPU-verified (uncommitted), awaiting the owner; next Phase 2. Owner accepted O1–O11 as recommended (2026-12-04)
+**Status**: Phases 1 and 2 built and GPU-verified; next Phase 3. Owner accepted O1–O11 as recommended (2026-12-04)
 
 # Auto exposure: GPU luminance histogram and eye adaptation
 
@@ -228,6 +228,15 @@ One quarter-resolution histogram dispatch plus one single-invocation dispatch (a
 - Tone map, bloom prefilter threshold (O5) and the MSAA resolve read the state at binding 9; the stack's neutral state buffer and its binding at target creation; the `Exposure` vec4 appended to `ToneMapData`, `ResolveData::Params.y` and the `BloomData` auto flag; the manual-path bit-identity check.
 - Tests: `AutoExposureTest` checks 1, 2 (output), 3, 4, 5, 6, 12, 13; the existing Post Test, Antialiasing Test and Lighting Test unchanged (manual path).
 - Docs: rendering.md "Post chain" / "Bloom and ambient occlusion" updated in this phase.
+
+### As built (Phase 2, 2026-12-04)
+
+- **Binding.** `SceneTarget::Exposure` is the buffer its `ToneMap`, `Resolve` and bloom `Down[0]` read at binding 9: the stack's `NeutralExposure` (created with `Black`) from creation, the view's state from the first `End` with auto on (`BindExposure`). Switching auto off leaves the binding and clears the three flags. Phase 3's idle free must re-point targets that hold a freed view's buffer.
+- **Order in `End`.** The ordinal and the view (`EnsureExposureView`, split out of `MeasureExposure`) are taken before the MSAA resolve, so the resolve reads the previous frame's state (O9); the first frame of a view reads its initial state (0 EV).
+- **Bloom** (`PostBloom.glsl`): `ApplyThreshold` and the state block exist only in the prefilter variant; the brightness compared with `Threshold` is `Brightness * DE_ExposureMultiplier(1, flag, AdaptedEV)`, the kept colour stays in scene units.
+- **Check 4 changed:** the plan's 12 % band does not fit inside `HighPercentile` 0.9's 10 % (2 % of the band stays in the window: field 0.39, closed form 0.41). The band is 12 of 144 rows (8.3 %); at `High` 1 the closed form darkens the field by 0.68 stops, so the check asks for more than 0.5 (measured: target 1.195 EV against 0.520).
+- **Tests.** `AutoExposureTest` is a 15-step list (16 frames a step): checks 1 (auto off at `Tone.Exposure` +1.5 after the target held a +3 EV state is byte-identical to before it held any), 2 (output), 3, 4, 5, 6 (output of the first frame at 0.01/s), 12 (the luma-50 line under 4x MSAA at +3 EV: no halo, and its bytes match a manual +3 EV within 1 step, review M1; a control with the resolve ignoring its flag fails by 35 steps), 13 (auto +2 EV blooms a 0.3 patch, ring 0.100 above the far field; manual +2 EV doesn't, 0.000). 63/63 PASS on Vulkan (validation), DX11, DX12 (debug layer clean); Post 34, Antialiasing 39, Lighting 43 unchanged (`gpu-test.ps1` tag `ae-p2c`).
+- **Review** (engine-reviewer, no High): M1 the resolve check fixed as above; L2 a failed `NeutralExposure` makes `AcquireTarget` refuse HDR targets with one error instead of an incomplete binding set; L3 the off pair runs at +1.5; L4 re-pointing is safe (NVRHI binding sets are ref-counted); L5 accepted: 259 frames, so a llvmpipe run under ~13 fps in the smoke budget skips the last steps silently rather than failing.
 
 ## Phase 3: Views and lifecycle
 
