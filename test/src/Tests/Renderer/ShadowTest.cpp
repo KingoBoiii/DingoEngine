@@ -275,7 +275,7 @@ namespace Dingo
 
 		enum LayerImage : size_t
 		{
-			HiddenPcf, HiddenOff, HiddenOn, HiddenAgain, HiddenMoved, HiddenMirrored, HiddenInstanced, HiddenCacheOff, ReceiverOff, ReceiverOn,
+			HiddenPcf, HiddenOff, HiddenOn, HiddenAgain, HiddenMoved, HiddenMirrored, HiddenInstanced, HiddenCacheOff, ReceiverOff, ReceiverOn, ReceiverCacheOff,
 			PairLedgeOff, PairLedgeOn, PairRailOff, PairRailOn, PairCornerOff, PairCornerOn, LayerImageCount
 		};
 
@@ -1875,6 +1875,9 @@ namespace Dingo
 		Access::SetShadowCacheEnabled(renderer, true);
 		drawHidden(ReceiverOff, 4, false);
 		drawHidden(ReceiverOn, 4, true);
+		Access::SetShadowCacheEnabled(renderer, false);
+		drawHidden(ReceiverCacheOff, 4, true);
+		Access::SetShadowCacheEnabled(renderer, true);
 		m_Variant.Hidden = 0;
 
 		auto drawPair = [&](LayerImage off, LayerImage on, const PerspectiveCamera& camera)
@@ -1985,6 +1988,14 @@ namespace Dingo
 						lighter += images[ReceiverOn][b] > images[ReceiverOff][b] + 1 ? 1 : 0;
 					Check(size > 0 && lighter == 0,
 						std::format("with a floor that casts no shadow (ShadowCasting::Off) the second layer never lightens the hidden-rail scene: {} pixels lighter", lighter));
+					const int offLeaking = brighter(ReceiverOff, 8.0f / 255.0f, most);
+					const int onOver = brighter(ReceiverOn, 1.0f / 255.0f, most);
+					int apart = 0;
+					for (const glm::ivec2& pixel : umbraPixels)
+						apart += std::abs(PixelAt(images[ReceiverOn], k_CheckWidth, pixel).g - PixelAt(images[HiddenOn], k_CheckWidth, pixel).g) > 2.0f / 255.0f ? 1 : 0;
+					Check(points >= 20 && static_cast<size_t>(offLeaking) * 4 >= points && onOver == 0 && apart == 0 && images[ReceiverOn] == images[ReceiverCacheOff],
+						std::format("a floor that casts no shadow still bounds the second layer: of {} points in the rail's umbra {} leak without the layer, {} are brighter than PCF with it (most {:+.3f}), {} differ from the casting floor's by more than 2/255; cache on and off {}",
+							points, offLeaking, onOver, most, apart, images[ReceiverOn] == images[ReceiverCacheOff] ? "match to the byte" : "differ"));
 				}
 				Check(!images[PairCornerOn].empty() && images[PairCornerOn] == images[PairCornerOff],
 					"the second layer leaves the room corner to the byte: the wall's top under the ceiling is about as high as the ceiling, so it adds no penumbra of its own");

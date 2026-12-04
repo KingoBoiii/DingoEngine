@@ -235,8 +235,8 @@ namespace Dingo
 		bool DebugPenumbra = false;
 		/// Under PCSS with a sun SourceAngle above 0, keeps a second depth layer for the cascades: per
 		/// texel, the lowest caster between the first one and the farthest casting surface facing the
-		/// light, so a caster hidden under a higher one still gets its own, narrower penumbra. Only
-		/// shadow casters count: a receiver that doesn't cast (ShadowCasting::Off) gets no help from it.
+		/// light, so a caster hidden under a higher one still gets its own, narrower penumbra. Lit opaque
+		/// meshes that don't cast (ShadowCasting::Off) and that the camera sees count as receivers there.
 		/// Two D32 textures the size of the cascades' square (2 * CascadeResolution, or
 		/// CascadeResolution for one cascade): 32 MB at the defaults, 512 MB at most, made the first
 		/// time it is used, and two more depth passes over the cascades' casters whenever a cascade
@@ -1729,11 +1729,15 @@ namespace Dingo
 			AABB Bounds;
 			uint32_t Groups = 1;
 			bool Bounded = false;
+			bool Receiver = false; // drawn only into the second layer's far pass, so it reaches only cascade keys
 			uint64_t Key = 0;
 		};
-		void RecordStaticShadowCaster(uint32_t index, bool instanced);
+		void RecordStaticShadowCaster(uint32_t index, bool instanced, bool receiver = false);
 		void RecordSkinnedShadowCasters();
-		void AddShadowCaster(const AABB& bounds, bool bounded, uint32_t groups, uint64_t key);
+		void AddShadowCaster(const AABB& bounds, bool bounded, uint32_t groups, uint64_t key, bool receiver = false);
+		bool RecordsShadowReceivers() const;
+		static bool IsShadowReceiverMaterial(const Dingo::Material* material);
+		bool DrawsAsShadowReceiver(const ChunkDraw& draw) const;
 		bool SkinnedShadowDrawn(const SkinnedSubmission& submission) const;
 		void ResolveShadowCache();
 		void ClearShadowTiles();

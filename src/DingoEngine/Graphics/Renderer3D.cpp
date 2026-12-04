@@ -1262,6 +1262,8 @@ namespace Dingo
 					++m_Statistics.InstancedMeshes;
 					if (casts)
 						RecordStaticShadowCaster(index, true);
+					else if (submission.Shadows == ShadowCasting::Off && RecordsShadowReceivers() && IsShadowReceiverMaterial(submission.Batch->Material))
+						RecordStaticShadowCaster(index, true, true);
 					continue;
 				}
 				if (group.Dropped)
@@ -1273,6 +1275,8 @@ namespace Dingo
 			}
 			if (casts)
 				RecordStaticShadowCaster(index, false);
+			else if (submission.Shadows == ShadowCasting::Off && RecordsShadowReceivers() && IsShadowReceiverMaterial(submission.Batch->Material))
+				RecordStaticShadowCaster(index, false, true);
 			PlaceInSlot(submission.Slot, submission.Mesh->GetVertexCount(), submission.Mesh->GetIndexCount(), submission.Chunk, data.ChunkVertex, data.ChunkIndex);
 		}
 
@@ -3753,7 +3757,15 @@ namespace Dingo
 					{
 						m_DrawSlots[materialBatch.Slot].StaticDraws.push_back(draw);
 						if (casts)
+						{
 							recordCaster();
+						}
+						else if (range.Shadows == ShadowCasting::Off && RecordsShadowReceivers() && IsShadowReceiverMaterial(materialBatch.Material))
+						{
+							uint64_t key = Internal::ShadowCombine(batchData.Id, (static_cast<uint64_t>(cellIndex) << 32) | rangeIndex);
+							key = Internal::ShadowCombine(key, cell.BakeSerial);
+							AddShadowCaster(range.Bounds, true, ~0u, Internal::ShadowCombine(key, 0), true);
+						}
 						m_Statistics.ShadowCasters += casts ? range.Meshes : 0;
 						continue;
 					}
@@ -4504,13 +4516,16 @@ namespace Dingo
 			Renderer::Draw(m_ShadowLayerClearMaterial, 6, m_LayerViewCount);
 			for (const ChunkDraw& draw : m_ChunkDraws)
 			{
-				if (draw.Key.Shadows == ShadowCasting::Off)
+				const bool receiver = draw.Key.Shadows == ShadowCasting::Off;
+				if (receiver && (pass != ShadowPass::LayerFar || !DrawsAsShadowReceiver(draw)))
 					continue;
+				const uint32_t groups = receiver ? ~0u : draw.Key.ShadowGroups;
 
 				if (draw.Group != ~0u)
 				{
 					const InstanceGroup& group = m_InstanceGroups[draw.Group];
-					Material* layerMaterial = GetShadowMaterial(ShadowVariant::Instanced, draw.Key.ShadowGroups, pass);
+					EnsureStaticBuffers(group.Mesh);
+					Material* layerMaterial = GetShadowMaterial(ShadowVariant::Instanced, groups, pass);
 					drawn = drawn && layerMaterial->GetShader()->IsValid();
 					SetInstanceDraw(layerMaterial, group.FirstRecord, m_LayerViewCount);
 					Renderer::DrawIndexed(layerMaterial, m_MeshLayout, group.Mesh->m_StaticVertexBuffer, group.Mesh->m_StaticIndexBuffer,
@@ -4518,7 +4533,7 @@ namespace Dingo
 					continue;
 				}
 
-				Material* layerMaterial = GetShadowMaterial(ShadowVariant::Static, draw.Key.ShadowGroups, pass);
+				Material* layerMaterial = GetShadowMaterial(ShadowVariant::Static, groups, pass);
 				drawn = drawn && layerMaterial->GetShader()->IsValid();
 				Renderer::DrawIndexed(layerMaterial, m_Layout, draw.VertexBuffer ? draw.VertexBuffer : m_ArenaVertexBuffer,
 					draw.IndexBuffer ? draw.IndexBuffer : m_ArenaIndexBuffer, draw.IndexCount, m_LayerViewCount, draw.FirstIndex);
@@ -4557,12 +4572,30 @@ namespace Dingo
 			!(IsLitShader(material->GetShader()) && BindsPastItsSlots(*material));
 	}
 
-	void Renderer3D::AddShadowCaster(const AABB& bounds, bool bounded, uint32_t groups, uint64_t key)
+	void Renderer3D::AddShadowCaster(const AABB& bounds, bool bounded, uint32_t groups, uint64_t key, bool receiver)
 	{
-		m_ShadowCasterRecords.push_back({ bounds, groups, bounded, key });
+		m_ShadowCasterRecords.push_back({ bounds, groups, bounded, receiver, key });
 	}
 
-	void Renderer3D::RecordStaticShadowCaster(uint32_t index, bool instanced)
+	bool Renderer3D::RecordsShadowReceivers() const
+	{
+		return m_ShadowCacheEnabled && m_ShadowLayerSeed != 0;
+	}
+
+	// The far pass finds where the light lands, so a lit surface that casts no shadow (a ground left out of the
+	// casters) still bounds the layer from below. Only lit materials: an unlit backdrop takes no shadow and would
+	// push the far pass past the real receiver.
+	bool Renderer3D::IsShadowReceiverMaterial(const Material* material)
+	{
+		return material && !material->IsTranslucent() && IsLitShader(material->GetShader());
+	}
+
+	bool Renderer3D::DrawsAsShadowReceiver(const ChunkDraw& draw) const
+	{
+		return draw.Key.Shadows == ShadowCasting::Off && !draw.Translucent && IsShadowReceiverMaterial(draw.Key.Material);
+	}
+
+	void Renderer3D::RecordStaticShadowCaster(uint32_t index, bool instanced, bool receiver)
 	{
 		if (!m_ShadowCacheEnabled)
 			return;
@@ -4571,7 +4604,7 @@ namespace Dingo
 		uint64_t key = Internal::ShadowHashWords(&data.Transform, sizeof(glm::mat4), submission.Mesh->GetId());
 		key = Internal::ShadowCombine(key, data.Material ? data.Material->GetId() : 0);
 		key = Internal::ShadowCombine(key, (static_cast<uint64_t>(submission.ShadowGroups) << 8) | (static_cast<uint64_t>(submission.Shadows) << 1) | (instanced ? 1u : 0u));
-		AddShadowCaster(submission.Bounds, submission.Bounded, submission.ShadowGroups, key);
+		AddShadowCaster(submission.Bounds, submission.Bounded, receiver ? ~0u : submission.ShadowGroups, key, receiver);
 	}
 
 	void Renderer3D::RecordSkinnedShadowCasters()
@@ -4624,6 +4657,7 @@ namespace Dingo
 
 			std::array<bool, k_MaxShadowTiles> covered{};
 			const bool culling = m_CullingEnabled;
+			const uint32_t cascadeViews = static_cast<uint32_t>(std::max(m_ShadowData.ShadowCounts.x, 0));
 			for (const ShadowCasterRecord& record : m_ShadowCasterRecords)
 			{
 				const bool bounded = culling && record.Bounded;
@@ -4633,7 +4667,8 @@ namespace Dingo
 						continue;
 					if (bounded && light.Reach > 0.0f && (glm::any(glm::greaterThan(record.Bounds.Min, light.Position + light.Reach)) || glm::any(glm::lessThan(record.Bounds.Max, light.Position - light.Reach))))
 						continue;
-					for (uint32_t view = light.FirstView; view < light.FirstView + light.ViewCount; ++view)
+					const uint32_t lastView = record.Receiver ? std::min(light.FirstView + light.ViewCount, cascadeViews) : light.FirstView + light.ViewCount;
+					for (uint32_t view = light.FirstView; view < lastView; ++view)
 					{
 						if (!bounded || !BoxOutsideSides(m_ShadowCullViews[view].GetPlanes(), record.Bounds))
 							builders[view].AddCaster(record.Key);
@@ -4650,7 +4685,10 @@ namespace Dingo
 				if (covered[view] || (view < k_MaxShadowCascades && m_CascadeReused[view]))
 					continue;
 				for (const ShadowCasterRecord& record : m_ShadowCasterRecords)
-					builders[view].AddCaster(record.Key);
+				{
+					if (!record.Receiver || view < cascadeViews)
+						builders[view].AddCaster(record.Key);
+				}
 			}
 		}
 
