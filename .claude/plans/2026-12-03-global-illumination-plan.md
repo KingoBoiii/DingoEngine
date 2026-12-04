@@ -1,4 +1,4 @@
-**Status**: in progress — Phases 1–2 committed; Phase 3 done (uncommitted, 2026-12-04); next Phase 4 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
+**Status**: in progress — Phases 1–3 committed; Phase 4 done (uncommitted, 2026-12-04); next Phase 5 (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
 
 # Global illumination: baked irradiance probes with day/night channels, DDGI-ready
 
@@ -193,6 +193,17 @@ L2 would be ~1 KB per probe. A volume at the 65,536-probe cap is ~47 MB.
 3. Inject reads GI L0 for media inside a volume (`VolumetricInject.glsl:50`).
 4. `--test=gi` checks for lit and the fog A/B.
 
+**As built (Phase 4, 2026-12-04):**
+- Lit (`Renderer3D_Lit.glsl`): records 15, probes 16, atlases 17–20, sampler `u_VolumetricFogSampler` (always bound). Inside a volume `AmbientColor` blends to `LinearToSrgb(IrradianceOverPi)` by `Weight`; outside it is unchanged byte for byte.
+- `GIParams.y` = "GI only": PBR `PbrGIView` (white diffuse: volumes' irradiance / π, else sky SH or `SrgbToLinear(AmbientColor)`), lit writes its ambient. `GIParams.z` = specular occlusion (default 1). Both via `Renderer3DAccess` and the F4 panel; not public API.
+- Inject: `DE_FroxelAmbient` blends `DE_VolumeAmbient()` toward `LinearToSrgb` of the probes' L0 (`DE_SampleGlobalIlluminationAmbient`, new in `GlobalIllumination.glsl` under `DE_GI_NO_VISIBILITY`: trilinear over active probes, no atlases) at records 11 / probes 12. `m_VolumetricGIProbeId` rebinds 12 when the probe buffer regrows. Raymarch fog is **not** covered (it keeps `DE_VolumeAmbient`). Fog has no visibility, so it can bleed one probe spacing through a thin wall.
+- Probe spheres: `GlobalIlluminationProbes.glsl` (camera 0, records 1, probes 2; 96-vertex sphere from `gl_VertexIndex`, mixed winding, cull None), `Renderer::Draw(material, 96, GIProbes)` after skinned draws. Gated on `m_Statistics.GIVolumes` because `ClearSceneLights` has already zeroed `GIParams` there (found by the new check 11a).
+- F4 section after volumetrics: GI / GI only / probe spheres checkboxes, specular-occlusion slider, per-volume probes (inactive), sun keys and MB (`GIVolumeDebug`, inactive count cached by id + generation), per-light sun keys and weights, a volume-entity combo with an on-demand staleness check and a Bake button. The bake (`SceneDebug::StartGIBake`/`ApplyGIBake` under `ScenesMutex`) reloads the component's existing `Data` in place (no new volume, so no ownership change; needs `Data`; doesn't save the `.dgi`), steps 8 ms per frame only while the section draws, and cancels when no volume is listed.
+- Tests: `--test=gi` checks 9–12 (16 new; 49 in the case) pass on Vulkan, DX11 and DX12: 9 lit (no volume ≡ disabled bytes; open ×2.17; closed 0.011), 10 GI-only for PBR and lit (sunlit point 0.24 vs 1.88/2.19 rendered; open/closed/flat 0.433/0.011/0.200; lit ≡ PBR), 11 probe spheres (+1 draw call; 38 of 100 centres change, the rest behind walls; debug record matches the bake), 12 froxel fog A/B (no volume ≡ disabled bytes; open half ×1.70, closed ×0.49). The panel shows eight tiles (PBR on/off, lit, GI only ×2, probe spheres, fog on/off). Lit forces cull None, so the lit room submits only its camera-facing quads; the rest casts with PBR. Regressions `lighting` 43, `pbr` 75, `ibl` 29, `froxel` 99, `raymarch` 42, `scene` 67, `prefab` 27 pass on all three (prefab's one error line is its broken-JSON check). Not built on Linux/GCC; Doxygen not run; no control runs.
+- Not covered by a check: the red inactive-probe colour (this room bakes 0 inactive probes), specular occlusion < 1, the panel bake, fog after a probe-buffer regrowth.
+- Review (engine-reviewer, Opus high): no High/Medium. L1 (`unique_ptr` bake, freed on failed start), L2 (cancel when no volume is listed), L4 (`LinearToSrgb` in inject), L5 (single-key label), L6 (warn once when GI buffers are missing) fixed. L3 (`PbrGIView` samples GI a second time) and L7 (debug block runs every scene, O(probes) only on a new id/generation) left: debug-view-only cost and a tiny cost.
+- Open question: the GI-only view shows a dark spot on the floor right under the ceiling opening (0.24 vs 0.43 at the shadowed open point). Plausible (that patch gets no bounce from itself and only the 0.2 sky through the opening), but not proven; look before Phase 5's Dustlight bake.
+
 ### Phase 5: Dustlight, cost and docs
 
 1. Dustlight: `--bake-gi` writes `assets/gi/hall.dgi` from `SunCycle::Evaluate` keys at 8 hours; a control-panel GI section; `--check` asserts the hall floor away from the windows is lit and that luma changes continuously as the sun moves.
@@ -213,6 +224,7 @@ L2 would be ~1 KB per probe. A volume at the 65,536-probe cap is ~47 MB.
 - D3D12/Vulkan barriers when compose writes between two scenes' draws in one frame.
 - Bilinear filtering of the atlas at tile borders on all three backends.
 - Lit's encoded-domain GI look.
+- The F4 panel bake with frames in flight, especially when the probe count changes (D3D12, Vulkan validation).
 - Cost on the RX 7900 XTX (llvmpipe timings mean nothing).
 - Dustlight's look on 3 backends.
 
