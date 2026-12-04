@@ -30,12 +30,13 @@ namespace Dingo
 			glm::vec4 Tone{ 0.0f };  // x = operator, y = exposure multiplier, z = knee, w = white point
 			glm::vec4 Bloom{ 0.0f }; // x = intensity
 			glm::vec4 Output{ 0.0f }; // x = dither amplitude, 0 for none
+			glm::vec4 Exposure{ 0.0f }; // x = 1 when the view's adapted exposure applies
 		};
 
 		// std140, mirrored by ResolveData in PostResolve.glsl.
 		struct ResolveData
 		{
-			glm::vec4 Params{ 1.0f, 0.0f, 0.0f, 0.0f }; // x = exposure multiplier
+			glm::vec4 Params{ 1.0f, 0.0f, 0.0f, 0.0f }; // x = manual exposure multiplier, y = 1 when the view's adapted exposure applies
 		};
 
 		struct MsaaFailure
@@ -51,7 +52,7 @@ namespace Dingo
 		struct BloomData
 		{
 			glm::vec4 Source{ 0.0f };    // xy = one source texel in UV, z = upsample radius
-			glm::vec4 Threshold{ 0.0f }; // x = threshold, y = knee
+			glm::vec4 Threshold{ 0.0f }; // x = threshold, y = knee, z = 1 when it applies to the auto-exposed brightness
 		};
 
 		// std140, mirrored by AmbientOcclusionData in PostAmbientOcclusion.glsl.
@@ -135,6 +136,9 @@ namespace Dingo
 			Material* DepthCopyMaterial = nullptr;
 			Material* DepthRestore = nullptr; // writes this target's depth into the caller's
 			bool ToneMapBlooms = false;  // its slot 1 holds Bloom's level 0 rather than black
+			// The ExposureState that ToneMap, Resolve and Bloom's Down[0] read at binding 9: NeutralExposure until a
+			// view with auto exposure uses this target, then that view's. Switching auto off only clears the flags.
+			GraphicsBuffer* Exposure = nullptr;
 			uint64_t LastFrame = 0;
 		};
 
@@ -162,6 +166,9 @@ namespace Dingo
 		// What the AO apply pass's volume slot samples with no froxel volume: transmittance 1. The same
 		// format and dimension as Renderer3D's volume, so switching between them only re-bakes the set.
 		Texture* ClearVolume = nullptr;
+		// Never written: AdaptedEV 0, so a consumer with its flag off or no view of its own reads a valid buffer.
+		GraphicsBuffer* NeutralExposure = nullptr;
+		bool NeutralExposureWarned = false;
 
 		// One per view, apart from the scene targets: which target serves which Begin depends on the order of
 		// the frame's Begins, and a view's eye must not jump when its target changes. For now a view is the
@@ -283,10 +290,10 @@ namespace Dingo
 			return ExposureOrdinal++;
 		}
 
-		bool MeasureExposure(SceneTarget& target, uint64_t frame, uint32_t ordinal)
+		ExposureView* EnsureExposureView(uint32_t ordinal)
 		{
 			if (AutoExposureFailed)
-				return false;
+				return nullptr;
 			if (!AutoExposureHistogramShader)
 			{
 				AutoExposureHistogramShader = std::make_unique<Internal::FullscreenShader>("AutoExposureHistogram", "AutoExposure.glsl", std::vector<ShaderDefine>{ { "DE_AE_HISTOGRAM", "" } });
@@ -309,7 +316,7 @@ namespace Dingo
 					Release(view);
 					AutoExposureFailed = true;
 					DE_CORE_ERROR("PostProcessStack: creating the auto exposure passes failed; exposure stays manual.");
-					return false;
+					return nullptr;
 				}
 				view.Histogram->SetStorageBuffer(3, view.Bins);
 				view.Histogram->SetSampler(2, Renderer::GetClampSampler());
@@ -319,7 +326,21 @@ namespace Dingo
 				view.LastStepTime = -1.0;
 				view.Reset = true;
 			}
+			return &view;
+		}
 
+		void BindExposure(SceneTarget& target, GraphicsBuffer* state)
+		{
+			target.Exposure = state;
+			target.ToneMap->SetStorageBuffer(9, state);
+			if (target.Resolve)
+				target.Resolve->SetStorageBuffer(9, state);
+			if (target.Bloom)
+				target.Bloom->Down[0]->SetStorageBuffer(9, state);
+		}
+
+		bool MeasureExposure(SceneTarget& target, ExposureView& view, uint64_t frame)
+		{
 			Framebuffer* source = target.Resolved ? target.Resolved : target.Target;
 			Texture* sourceTexture = source->GetAttachment(0);
 			if (view.BoundSourceId != sourceTexture->GetId())
@@ -596,6 +617,8 @@ namespace Dingo
 				Material* down = shader.CreateMaterial(std::format("Post bloom down {}", level));
 				down->SetTexture(0, level == 0 ? (target.Resolved ? target.Resolved : target.Target)->GetAttachment(0) : bloom.Levels[level - 1]->GetAttachment(0));
 				down->SetSampler(0, Renderer::GetClampSampler());
+				if (level == 0)
+					down->SetStorageBuffer(9, target.Exposure);
 				bloom.Down[level] = down;
 			}
 
@@ -609,7 +632,7 @@ namespace Dingo
 			return bloom;
 		}
 
-		void DrawBloom(SceneTarget& target, const BloomSettings& settings)
+		void DrawBloom(SceneTarget& target, const BloomSettings& settings, float autoExposure)
 		{
 			DE_PROFILE_SCOPE("PostProcessStack::Bloom");
 			Renderer::BeginGpuTimer("Bloom");
@@ -623,7 +646,7 @@ namespace Dingo
 			{
 				BloomData data;
 				data.Source = TexelOf(level == 0 ? target.Target : bloom.Levels[level - 1]);
-				data.Threshold = glm::vec4(threshold, knee, 0.0f, 0.0f);
+				data.Threshold = glm::vec4(threshold, knee, level == 0 ? autoExposure : 0.0f, 0.0f);
 				SetUniformIfChanged(bloom.Down[level], data);
 				Internal::DrawFullscreen(bloom.Down[level], bloom.Levels[level]);
 			}
@@ -718,6 +741,7 @@ namespace Dingo
 				}
 				target.Resolve = ResolveShaders[index]->CreateMaterial("Post MSAA resolve");
 				Internal::MaterialAccess::BindTexture(target.Resolve, 0, target.Target->GetAttachment(0));
+				target.Resolve->SetStorageBuffer(9, target.Exposure);
 			}
 			return target.Resolve;
 		}
@@ -841,6 +865,19 @@ namespace Dingo
 				.SetHeight(static_cast<int32_t>(height))
 				.AddAttachment({ kind.Format })
 				.SetDepthSampleable(true);
+			// The tone map's binding set needs a buffer at binding 9; without one the HDR chain can't run.
+			if (kind.Hdr && !NeutralExposure)
+			{
+				const Internal::ExposureReadout neutral;
+				NeutralExposure = GraphicsBuffer::CreateStorageBuffer(sizeof(neutral), "AutoExposure neutral state", &neutral);
+				if (!NeutralExposure)
+				{
+					if (!NeutralExposureWarned)
+						DE_CORE_ERROR("PostProcessStack: creating the neutral exposure state failed; the HDR chain is skipped.");
+					NeutralExposureWarned = true;
+					return nullptr;
+				}
+			}
 			Framebuffer* framebuffer = kind.Samples > 1 ? Internal::CreateMultisampleFramebuffer(params, kind.Samples) : Framebuffer::Create(params);
 			if (!framebuffer)
 			{
@@ -862,7 +899,9 @@ namespace Dingo
 					const uint32_t black = 0xFF000000;
 					Black = Texture::CreateFromData(1, 1, &black, TextureFormat::RGBA, "Post black");
 				}
+				target.Exposure = NeutralExposure;
 				target.ToneMap = ToneMapShader->CreateMaterial("Post tone map");
+				target.ToneMap->SetStorageBuffer(9, target.Exposure);
 				if (kind.Samples > 1)
 				{
 					EnsureResolve(target);
@@ -919,6 +958,8 @@ namespace Dingo
 			shader.reset();
 		DestroyAndDelete(m_Data->Black);
 		DestroyAndDelete(m_Data->ClearVolume);
+		DestroyAndDelete(m_Data->NeutralExposure);
+		m_Data->NeutralExposureWarned = false;
 		m_Data->Active = false;
 	}
 
@@ -1191,11 +1232,21 @@ namespace Dingo
 		const bool multisampled = target.Samples > 1;
 		if (target.Hdr)
 		{
+			// The view's state is bound before the resolve, which reads the previous frame's exposure: this frame's
+			// is measured from the resolved image.
+			const uint64_t frame = Renderer::GetFrameIndex();
+			const uint32_t exposureOrdinal = data.NextExposureOrdinal(frame);
+			Data::ExposureView* exposureView = data.Settings.AutoExposure.Enabled ? data.EnsureExposureView(exposureOrdinal) : nullptr;
+			if (exposureView)
+				data.BindExposure(target, exposureView->State);
+			const float autoExposure = exposureView ? 1.0f : 0.0f;
+
 			if (multisampled)
 			{
 				Renderer::BeginGpuTimer("MSAA");
 				ResolveData resolveData;
 				resolveData.Params.x = std::exp2(std::clamp(FiniteOr(data.Settings.Tone.Exposure, 0.0f), -20.0f, 20.0f));
+				resolveData.Params.y = autoExposure;
 				SetUniformIfChanged(target.Resolve, resolveData);
 				Internal::DrawFullscreen(target.Resolve, target.Resolved);
 				Renderer::EndGpuTimer();
@@ -1203,16 +1254,14 @@ namespace Dingo
 			}
 
 			// After the resolve and AO, before bloom adds anything: the scene as it will be displayed.
-			const uint64_t frame = Renderer::GetFrameIndex();
-			const uint32_t exposureOrdinal = data.NextExposureOrdinal(frame);
-			if (data.Settings.AutoExposure.Enabled && data.MeasureExposure(target, frame, exposureOrdinal))
+			if (exposureView && data.MeasureExposure(target, *exposureView, frame))
 				++data.Stats.AutoExposureScenes;
 
 			const BloomSettings& bloom = data.Settings.Bloom;
 			const bool blooms = bloom.Enabled && FiniteOr(bloom.Intensity, 0.0f) > 0.0f;
 			if (blooms)
 			{
-				data.DrawBloom(target, bloom);
+				data.DrawBloom(target, bloom, autoExposure);
 				++data.Stats.BloomScenes;
 			}
 
@@ -1247,6 +1296,7 @@ namespace Dingo
 			}
 			const float dither = Internal::GetDitherAmplitude(data.Settings.Dither, Internal::GetDitherStep(destination));
 			toneData.Output = glm::vec4(dither, 0.0f, 0.0f, 0.0f);
+			toneData.Exposure = glm::vec4(autoExposure, 0.0f, 0.0f, 0.0f);
 			if (dither > 0.0f)
 				++data.Stats.DitheredScenes;
 

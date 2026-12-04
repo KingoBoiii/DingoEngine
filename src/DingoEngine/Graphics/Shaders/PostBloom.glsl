@@ -11,14 +11,26 @@
 #type fragment
 #version 450
 #include <DingoEngine/ToneMapping.glsl>
+#include <DingoEngine/AutoExposureMath.glsl>
 
 layout(location = 0) in vec2 v_TexCoord;
 
 layout(std140, binding = 0) uniform BloomData
 {
 	vec4 Source;    // xy = one texel of the source level in UV, z = upsample radius in texels
-	vec4 Threshold; // x = threshold, y = knee
+	vec4 Threshold; // x = threshold, y = knee, z = 1 when the threshold applies to the auto-exposed brightness
 };
+
+#if defined(DE_BLOOM_PREFILTER)
+// Auto exposure's state (AutoExposure.glsl), always bound: a neutral one while the view has none.
+layout(std430, binding = 9) readonly buffer ExposureState
+{
+	float AdaptedEV;
+	float TargetEV;
+	float AverageEV;
+	uint Initialised;
+};
+#endif
 
 layout(binding = 1) uniform texture2D u_Source;
 layout(binding = 2) uniform sampler u_SourceSampler;
@@ -35,17 +47,19 @@ float Brightness(vec3 color)
 	return max(color.r, max(color.g, color.b));
 }
 
+#if defined(DE_BLOOM_PREFILTER)
 // Nothing at or below the threshold; past it, a quadratic over the knee that joins the line
 // (excess - knee / 2) with slope 1, so the glow never switches on.
 vec3 ApplyThreshold(vec3 color)
 {
 	color = FiniteColor(color);
-	float brightness = Brightness(color);
+	float brightness = Brightness(color) * DE_ExposureMultiplier(1.0, Threshold.z, AdaptedEV);
 	float excess = max(brightness - Threshold.x, 0.0);
 	float knee = max(Threshold.y, 1e-4);
 	float kept = excess < knee ? excess * excess / (2.0 * knee) : excess - 0.5 * knee;
 	return color * (kept / max(brightness, 1e-4));
 }
+#endif
 
 // Karis' average: a group of four weighs less the brighter it is, so one firefly pixel can't flood
 // the level with its glow.
