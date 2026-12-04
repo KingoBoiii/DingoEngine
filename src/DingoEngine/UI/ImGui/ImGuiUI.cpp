@@ -107,4 +107,16 @@ namespace Dingo::UI
 		ImGui::NewLine();
 	}
 
+	// --- Input capture ---------------------------------------------------
+
+	bool WantsKeyboard()
+	{
+		return ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureKeyboard;
+	}
+
+	bool WantsMouse()
+	{
+		return ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse;
+	}
+
 }

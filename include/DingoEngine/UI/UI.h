@@ -79,4 +79,16 @@ namespace Dingo::UI
 	/// Starts a new line after a SameLine.
 	void NewLine();
 
+	// --- Input capture ---------------------------------------------------
+
+	/// True while the UI holds the keyboard (a widget is active, such as a text field or a
+	/// Ctrl-clicked slider being typed into, a modal is open, or keyboard navigation is on), so a
+	/// layer should ignore its own keys. Safe to call from OnUpdate as well as OnImGuiRender; the
+	/// answer comes from the UI's last frame. False when the UI backend isn't running
+	/// (EnableImGui and EnableDebugOverlays both false, or headless).
+	bool WantsKeyboard();
+	/// True while the UI holds the mouse (the pointer is over a UI window or a widget is being
+	/// dragged). Same timing and same false cases as WantsKeyboard.
+	bool WantsMouse();
+
 }
