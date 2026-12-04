@@ -1,5 +1,5 @@
 #include "depch.h"
-#include "DingoEngine/Asset/Pack/Crc32.h"
+#include "DingoEngine/Core/Crc32.h"
 
 #include <array>
 
