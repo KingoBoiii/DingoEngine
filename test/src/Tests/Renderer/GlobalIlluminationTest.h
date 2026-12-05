@@ -28,8 +28,8 @@ namespace Dingo
 	//     renders as a fresh frame does;
 	//  8. a Scene with the room's static mesh under a GIVolumeComponent that is itself under an offset anchor
 	//     bakes through GIBake to the direct baker's probes (a), is not stale until a baked mesh or the bake
-	//     settings change (b: moving the volume with its room, or a mesh far outside it, keeps it fresh, and so
-	//     does the same content created in another entity order), and Scene::SubmitLights composes and renders
+	//     settings change (b: moving the volume with its room, a mesh far outside it or a last-bit float
+	//     change keeps it fresh, and so does the same content created in another entity order), and Scene::SubmitLights composes and renders
 	//     exactly what SubmitIrradianceVolume does at the volume's world position (c, d);
 	//     e. a room with a textured PBR material bakes, across frames, to the direct baker's probes with the
 	//        albedo and emission the gather formula gives;

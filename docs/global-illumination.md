@@ -118,8 +118,10 @@ colour, material colour or emission). Entity order and static meshes beyond the 
 don't count, so a saved and reloaded scene or a room prefab placed elsewhere stays fresh. It compares
 against the component's own `Bake`, so a volume baked with other settings reads as stale; texture
 pixels are not compared; and a sun taken from a `DirectionalLightComponent` counts as it points now,
-so a scripted sun turns the volume stale as it moves. Debug builds warn at `Scene::OnStart` for each
-stale volume; Release never hashes.
+so a scripted sun turns the volume stale as it moves. Floats are hashed rounded to 1/4096 (a
+quarter millimetre, or 0.00024 of a colour), so a `.dgi` baked on Windows almost always reads fresh
+on Linux and the reverse, and a change smaller than that doesn't count. Debug builds warn at
+`Scene::OnStart` for each stale volume; Release never hashes.
 
 ## How the channels combine
 
