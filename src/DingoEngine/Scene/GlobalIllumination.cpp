@@ -16,6 +16,7 @@
 #include <glm/gtc/matrix_access.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace Dingo
@@ -42,11 +43,34 @@ namespace Dingo
 			return Fnv1a(hash, &value, sizeof(T));
 		}
 
+		// Floats are hashed rounded to 1/4096: sin, cos and pow differ in the last bits between
+		// MSVC's CRT and glibc, and a .dgi baked on one platform must read fresh on the other.
+		uint64_t FnvQuantised(uint64_t hash, float value)
+		{
+			const double clamped = std::isfinite(value) ? std::clamp(static_cast<double>(value), -1.0e12, 1.0e12) : 0.0;
+			return Fnv1aValue(hash, static_cast<int64_t>(std::llround(clamped * 4096.0)));
+		}
+
+		uint64_t FnvQuantised(uint64_t hash, const glm::vec3& value)
+		{
+			for (int i = 0; i < 3; ++i)
+				hash = FnvQuantised(hash, value[i]);
+			return hash;
+		}
+
+		uint64_t FnvQuantised(uint64_t hash, const glm::mat4& value)
+		{
+			for (int column = 0; column < 4; ++column)
+				for (int row = 0; row < 4; ++row)
+					hash = FnvQuantised(hash, value[column][row]);
+			return hash;
+		}
+
 		uint64_t MeshContentHash(const Mesh& mesh)
 		{
 			uint64_t hash = 0xCBF29CE484222325ull;
 			for (const MeshVertex& vertex : mesh.GetVertices())
-				hash = Fnv1aValue(hash, vertex.Position);
+				hash = FnvQuantised(hash, vertex.Position);
 			const std::vector<uint32_t>& indices = mesh.GetIndices();
 			return Fnv1a(hash, indices.data(), indices.size() * sizeof(uint32_t));
 		}
@@ -163,15 +187,16 @@ namespace Dingo
 			const float margin = glm::length(out.Size);
 
 			uint64_t hash = 0xCBF29CE484222325ull;
-			hash = Fnv1aValue(hash, out.Size);
-			hash = Fnv1aValue(hash, out.Spacing);
+			hash = FnvQuantised(hash, out.Size);
+			hash = FnvQuantised(hash, out.Spacing);
 			hash = Fnv1aValue(hash, out.Settings.RaysPerProbe);
 			hash = Fnv1aValue(hash, out.Settings.Bounces);
 			if (settings.SunDirections.empty())
 				hash = Fnv1aValue(hash, out.Settings.SunAngles);
 			hash = Fnv1aValue(hash, out.Settings.Seed);
 			hash = Fnv1aValue(hash, static_cast<uint32_t>(out.Settings.IncludeEmissive));
-			hash = Fnv1a(hash, out.Settings.SunDirections.data(), out.Settings.SunDirections.size() * sizeof(glm::vec3));
+			for (const glm::vec3& direction : out.Settings.SunDirections)
+				hash = FnvQuantised(hash, direction);
 
 			std::vector<uint64_t> meshHashes;
 			for (entt::entity entity : InEntityOrder<MeshRendererComponent>(registry))
@@ -222,11 +247,11 @@ namespace Dingo
 				gathered.Mesh.Albedo = albedo;
 
 				uint64_t meshHash = 0xCBF29CE484222325ull;
-				meshHash = Fnv1aValue(meshHash, relative);
+				meshHash = FnvQuantised(meshHash, relative);
 				meshHash = Fnv1aValue(meshHash, MeshContentHash(*renderer.Mesh));
-				meshHash = Fnv1aValue(meshHash, gathered.Mesh.Albedo);
-				meshHash = Fnv1aValue(meshHash, gathered.Mesh.Emission);
-				meshHash = Fnv1aValue(meshHash, gathered.Metallic);
+				meshHash = FnvQuantised(meshHash, gathered.Mesh.Albedo);
+				meshHash = FnvQuantised(meshHash, gathered.Mesh.Emission);
+				meshHash = FnvQuantised(meshHash, gathered.Metallic);
 				meshHash = Fnv1aValue(meshHash, static_cast<uint32_t>((gathered.AlbedoTexture != k_NoTexture ? 1u : 0u)
 					| (gathered.EmissiveTexture != k_NoTexture ? 2u : 0u) | (gathered.MetallicTexture != k_NoTexture ? 4u : 0u)));
 				meshHashes.push_back(meshHash);

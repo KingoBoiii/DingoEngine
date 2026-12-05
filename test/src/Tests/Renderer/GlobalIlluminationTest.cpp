@@ -629,6 +629,12 @@ namespace Dingo
 		const bool recoloured = m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
 		m_SceneRoom.GetComponent<MeshRendererComponent>().Color = k_BaseColor;
 		const bool restored = !m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		const glm::vec3 roomPosition = m_SceneRoom.GetComponent<Transform3DComponent>().Position;
+		m_SceneRoom.GetComponent<Transform3DComponent>().Position.x = std::nextafter(std::nextafter(roomPosition.x, 1.0e6f), 1.0e6f);
+		m_SceneRoom.GetComponent<MeshRendererComponent>().Color.r = std::nextafter(k_BaseColor.r, 2.0f);
+		const bool lastBitsFresh = !m_Scene->IsGlobalIlluminationStale(m_SceneVolume);
+		m_SceneRoom.GetComponent<Transform3DComponent>().Position = roomPosition;
+		m_SceneRoom.GetComponent<MeshRendererComponent>().Color = k_BaseColor;
 
 		Scene reordered("GITest reordered scene");
 		Entity dummy = reordered.CreateEntity("Dummy");
@@ -646,9 +652,9 @@ namespace Dingo
 		volume2.GetComponent<GIVolumeComponent>().Data = m_SceneData;
 		const bool orderFresh = !reordered.IsGlobalIlluminationStale(volume2);
 
-		Check(fresh && movedMesh && movedVolume && movedFar && newSeed && recoloured && restored && orderFresh,
-			std::format("GI 8b: staleness follows the baked meshes and settings, not the volume's own placement, a mesh far outside it or the creation order (fresh {}, moved mesh {}, moved volume fresh {}, moved far mesh fresh {}, new seed {}, recoloured {}, restored {}, other order fresh {})",
-				fresh, movedMesh, movedVolume, movedFar, newSeed, recoloured, restored, orderFresh));
+		Check(fresh && movedMesh && movedVolume && movedFar && newSeed && recoloured && restored && lastBitsFresh && orderFresh,
+			std::format("GI 8b: staleness follows the baked meshes and settings, not the volume's own placement, a mesh far outside it, last-bit float changes or the creation order (fresh {}, moved mesh {}, moved volume fresh {}, moved far mesh fresh {}, new seed {}, recoloured {}, restored {}, last bits fresh {}, other order fresh {})",
+				fresh, movedMesh, movedVolume, movedFar, newSeed, recoloured, restored, lastBitsFresh, orderFresh));
 
 		m_PbrScene = std::make_unique<Scene>("GITest PBR scene");
 		m_PbrVolume = m_PbrScene->CreateEntity("GI volume");
