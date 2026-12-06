@@ -1,9 +1,12 @@
 #include <doctest/doctest.h>
 
 #include "DingoEngine/Graphics/ColourGrade.h"
+#include "DingoEngine/Graphics/HalfFloat.h"
 
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <string>
 
 using namespace Dingo;
 using namespace Dingo::Internal;
@@ -128,4 +131,149 @@ TEST_CASE("the grade clamps every field to its range, and a non-finite field is 
 	broken.Gamma = glm::vec3(inf);
 	broken.Gain = glm::vec3(nan);
 	CHECK(ColourGradeFlagsOf(PackColourGrade(broken)) == 0u);
+}
+
+TEST_CASE("the LUT flag needs a usable size and a strength above zero")
+{
+	ColourGradeSettings grade;
+	grade.Enabled = true;
+	CHECK(ColourGradeFlagsOf(PackColourGrade(grade, 0)) == 0u);
+	CHECK(ColourGradeFlagsOf(PackColourGrade(grade, 1)) == 0u);
+	CHECK(ColourGradeFlagsOf(PackColourGrade(grade, 65)) == 0u);
+
+	const ColourGradeUniform packed = PackColourGrade(grade, 17);
+	CHECK(ColourGradeFlagsOf(packed) == static_cast<uint32_t>(ColourGradeLut));
+	CHECK(packed.Lift.w == 17.0f);
+	CHECK(packed.Params.z == 1.0f);
+
+	grade.LutStrength = 0.0f;
+	CHECK(ColourGradeFlagsOf(PackColourGrade(grade, 17)) == 0u);
+	grade.LutStrength = std::numeric_limits<float>::quiet_NaN();
+	CHECK(ColourGradeFlagsOf(PackColourGrade(grade, 17)) == 0u);
+	grade.LutStrength = 3.0f;
+	CHECK(PackColourGrade(grade, 17).Params.z == 1.0f);
+
+	grade.Enabled = false;
+	grade.LutStrength = 1.0f;
+	CHECK(ColourGradeFlagsOf(PackColourGrade(grade, 17)) == 0u);
+}
+
+namespace
+{
+	glm::vec3 CubeTexel(const LutData& lut, size_t index)
+	{
+		uint16_t halves[4];
+		std::memcpy(halves, lut.Texels.data() + index * sizeof(halves), sizeof(halves));
+		return glm::vec3(HalfToFloat(halves[0]), HalfToFloat(halves[1]), HalfToFloat(halves[2]));
+	}
+}
+
+TEST_CASE("ParseCubeLut reads a 3D .cube with a title, comments and CRLF, red fastest")
+{
+	const std::string text =
+		"TITLE \"A look with spaces\"\r\n"
+		"# a comment\r\n"
+		"LUT_3D_SIZE 2\r\n"
+		"DOMAIN_MIN 0 0 0\r\n"
+		"DOMAIN_MAX 1.0 1.0 1.0\r\n"
+		"LUT_3D_INPUT_RANGE 0 1\r\n"
+		"\r\n"
+		"0 0 0\r\n1 0 0 # red\r\n0 1 0\r\n1 1 0\r\n"
+		"0 0 1\r\n1 0 1\r\n0 1 1\r\n\t1 1 1  \r\n";
+	std::string error;
+	const std::optional<LutData> lut = ParseCubeLut(text, error);
+	REQUIRE(lut);
+	CHECK(error.empty());
+	CHECK(lut->Size == 2);
+	CHECK(lut->Format == TextureFormat::RGBA16F);
+	CHECK(lut->Texels.size() == 8 * 4 * sizeof(uint16_t));
+	CHECK(CubeTexel(*lut, 1) == glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(CubeTexel(*lut, 2) == glm::vec3(0.0f, 1.0f, 0.0f));
+	CHECK(CubeTexel(*lut, 4) == glm::vec3(0.0f, 0.0f, 1.0f));
+	CHECK(CubeTexel(*lut, 7) == glm::vec3(1.0f));
+}
+
+TEST_CASE("ParseCubeLut refuses what it can't sample")
+{
+	const auto fails = [](const std::string& text)
+	{
+		std::string error;
+		const bool failed = !ParseCubeLut(text, error);
+		return failed && !error.empty();
+	};
+	const std::string values = "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+
+	CHECK(fails(""));
+	CHECK(fails(values));
+	CHECK(fails("LUT_1D_SIZE 2\n0 0 0\n1 1 1\n"));
+	CHECK(fails("LUT_3D_SIZE 1\n0 0 0\n"));
+	CHECK(fails("LUT_3D_SIZE 65\n"));
+	CHECK(fails("LUT_3D_SIZE two\n" + values));
+	CHECK(fails("LUT_3D_SIZE 4294967298\n" + values));
+	CHECK(fails("LUT_3D_SIZE 2\nLUT_3D_SIZE 2\n" + values));
+	CHECK(fails("LUT_3D_SIZE 2\n0 0 0\n"));
+	CHECK(fails("LUT_3D_SIZE 2\n" + values + "1 1 1\n"));
+	CHECK(fails("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n" + values));
+	CHECK(fails("LUT_3D_SIZE 2\nDOMAIN_MIN -1 0 0\n" + values));
+	CHECK(fails("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 4\n" + values));
+	CHECK(fails("LUT_3D_SIZE 2\n0 0\n" + values));
+	CHECK(fails("LUT_3D_SIZE 2\n0 0 x\n" + values));
+
+	std::string error;
+	CHECK(ParseCubeLut("LUT_3D_SIZE 2\n" + values, error));
+	CHECK(ParseCubeLut("\xEF\xBB\xBFLUT_3D_SIZE 2\n" + values, error));
+}
+
+TEST_CASE("ParseCubeLut clamps values to 0..65000")
+{
+	std::string error;
+	const std::optional<LutData> lut = ParseCubeLut("LUT_3D_SIZE 2\n-1 0.5 1e9\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n", error);
+	REQUIRE(lut);
+	const glm::vec3 first = CubeTexel(*lut, 0);
+	CHECK(first.r == 0.0f);
+	CHECK(first.g == 0.5f);
+	CHECK(first.b == doctest::Approx(65000.0f).epsilon(0.001));
+}
+
+TEST_CASE("SplitLutStrip turns tile z into slice z, red along x and green down the rows")
+{
+	constexpr uint32_t n = 2;
+	uint8_t strip[n * n * n * 4] = {};
+	for (uint32_t y = 0; y < n; ++y)
+	{
+		for (uint32_t x = 0; x < n * n; ++x)
+		{
+			uint8_t* pixel = strip + (y * n * n + x) * 4;
+			pixel[0] = static_cast<uint8_t>((x % n) * 255);
+			pixel[1] = static_cast<uint8_t>(y * 255);
+			pixel[2] = static_cast<uint8_t>((x / n) * 255);
+			pixel[3] = 7;
+		}
+	}
+
+	std::string error;
+	const std::optional<LutData> lut = SplitLutStrip(n * n, n, strip, error);
+	REQUIRE(lut);
+	CHECK(lut->Size == n);
+	CHECK(lut->Format == TextureFormat::RGBA16F);
+	REQUIRE(lut->Texels.size() == n * n * n * 4 * sizeof(uint16_t));
+	for (uint32_t b = 0; b < n; ++b)
+	{
+		for (uint32_t g = 0; g < n; ++g)
+		{
+			for (uint32_t r = 0; r < n; ++r)
+			{
+				const size_t index = (b * n + g) * n + r;
+				CHECK(CubeTexel(*lut, index) == glm::vec3(static_cast<float>(r), static_cast<float>(g), static_cast<float>(b)));
+				uint16_t alpha = 0;
+				std::memcpy(&alpha, lut->Texels.data() + index * 8 + 6, sizeof(alpha));
+				CHECK(HalfToFloat(alpha) == 1.0f);
+			}
+		}
+	}
+
+	CHECK_FALSE(SplitLutStrip(n * n + 1, n, strip, error));
+	CHECK_FALSE(error.empty());
+	CHECK_FALSE(SplitLutStrip(1, 1, strip, error));
+	CHECK_FALSE(SplitLutStrip(n * n, n, nullptr, error));
 }

@@ -67,8 +67,8 @@ void main()
 			return data;
 		}
 
-		const char* k_PresetNames[] = { "Off", "Neutral", "Warm", "Cool", "Desaturated", "Contrast", "Lift/gamma/gain", "Faded" };
-		const char* k_PresetFlags[] = { "off", "neutral", "warm", "cool", "desat", "contrast", "lgg", "faded" };
+		const char* k_PresetNames[] = { "Off", "Neutral", "Warm", "Cool", "Desaturated", "Contrast", "Lift/gamma/gain", "Faded", "LUT identity", "LUT invert", "LUT invert at 0.5" };
+		const char* k_PresetFlags[] = { "off", "neutral", "warm", "cool", "desat", "contrast", "lgg", "faded", "lut-identity", "lut-invert", "lut-half" };
 		constexpr int k_PresetCount = static_cast<int>(sizeof(k_PresetNames) / sizeof(k_PresetNames[0]));
 
 		Framebuffer* MakeTarget(const char* name, uint32_t width, uint32_t height)
@@ -149,6 +149,12 @@ void main()
 			.SetBlendMode(BlendMode::Opaque));
 		m_ChartMaterial->SetUniform(MakePatches(1.0f));
 
+		m_IdentityCube = Texture::CreateColourLutFromFile("assets/lut/identity17.cube", "ColourGradingTest identity cube");
+		m_InvertCube = Texture::CreateColourLutFromFile("assets/lut/invert17.cube", "ColourGradingTest invert cube");
+		m_IdentityStrip = Texture::CreateColourLutFromFile("assets/lut/identity32-strip.png", "ColourGradingTest identity strip");
+		const uint32_t grey = 0xFF808080;
+		m_Flat2D = Texture::CreateFromData(1, 1, &grey, TextureFormat::RGBA8_UNORM, "ColourGradingTest 2D as LUT");
+
 		for (int i = 0; i < TargetCount; ++i)
 			m_Targets[i] = MakeTarget(std::format("ColourGradingTest strip {}", i).c_str(), k_Width, i == Split ? 2 * k_Height : k_Height);
 
@@ -178,6 +184,9 @@ void main()
 		case 5: grade.Contrast = 1.5f; break;
 		case 6: grade.Lift = glm::vec3(0.05f, 0.0f, 0.08f); grade.Gamma = glm::vec3(1.2f); grade.Gain = glm::vec3(1.1f, 1.0f, 0.9f); break;
 		case 7: grade.Lift = glm::vec3(0.1f); grade.Contrast = 0.8f; grade.Saturation = 0.7f; break;
+		case 8: grade.Lut = m_IdentityCube; break;
+		case 9: grade.Lut = m_InvertCube; break;
+		case 10: grade.Lut = m_InvertCube; grade.LutStrength = 0.5f; break;
 		default: break;
 		}
 	}
@@ -243,6 +252,35 @@ void main()
 			post.End();
 			Renderer::SetRenderTarget(previous);
 		}
+
+		const auto withLut = [](Texture* lut, float strength = 1.0f, ToneMapOperator op = ToneMapOperator::None)
+		{
+			PostProcessSettings settings = Chain(op);
+			settings.Grade.Enabled = true;
+			settings.Grade.Lut = lut;
+			settings.Grade.LutStrength = strength;
+			return settings;
+		};
+		const PostProcessStack& stats = Renderer::GetPostProcessStack();
+		DrawStrip(m_Targets[LutIdentityCube], withLut(m_IdentityCube));
+		m_LutSize = stats.GetStatistics().LutSize;
+		m_LutBytes = stats.GetStatistics().LutBytes;
+		DrawStrip(m_Targets[LutInvert], withLut(m_InvertCube));
+		DrawStrip(m_Targets[LutIdentityStrip], withLut(m_IdentityStrip));
+		DrawStrip(m_Targets[LutZero], withLut(m_InvertCube, 0.0f));
+		DrawStrip(m_Targets[LutHalf], withLut(m_InvertCube, 0.5f));
+		DrawStrip(m_Targets[TripleSoft], Chain(ToneMapOperator::Soft), 3.0f);
+		DrawStrip(m_Targets[LutAfterCurve], withLut(m_InvertCube, 1.0f, ToneMapOperator::Soft), 3.0f);
+		m_Graded2D = GradedScenes(m_Targets[Lut2D], withLut(m_Flat2D));
+		DrawStrip(m_Targets[LutSwapBack], withLut(m_IdentityCube));
+		DrawStrip(m_Targets[LutCleared], withLut(nullptr));
+		m_LutSizeAfterClear = stats.GetStatistics().LutSize;
+
+		Check(m_IdentityCube && m_InvertCube && m_IdentityStrip && m_IdentityCube->GetParams().Dimension == TextureDimension::Texture3D
+			&& m_IdentityCube->GetWidth() == 17 && m_IdentityStrip->GetWidth() == 32 && m_IdentityStrip->GetParams().Depth == 32,
+			"Texture::CreateColourLutFromFile loads the 17^3 .cube fixtures and the 32-strip PNG as cubic Texture3Ds");
+		Check(m_LutSize == 17 && m_LutBytes == 17ull * 17 * 17 * 8 && m_LutSizeAfterClear == 0,
+			std::format("Statistics::LutSize and LutBytes report the bound 17^3 RGBA16F LUT ({}, {} bytes) and 0 once it is cleared ({})", m_LutSize, m_LutBytes, m_LutSizeAfterClear));
 
 		Check(m_GradedPlain == 0 && m_GradedOff == 0 && m_GradedNeutral == 0 && m_GradedWarm == 1,
 			std::format("Statistics::ColourGradedScenes counts a graded scene ({} warm), not one without a grade ({}), off with fields set ({}) or on and neutral ({})", m_GradedWarm, m_GradedPlain, m_GradedOff, m_GradedNeutral));
@@ -336,6 +374,33 @@ void main()
 			Check(split <= k_Step && untouched,
 				std::format("A grade inside a viewport equals the full-target grade (worst {:.0f}/255) and leaves the rest of the target clear ({})", split * 255.0f, untouched ? "yes" : "no"));
 		}
+
+		{
+			float cube = 0.0f, strip = 0.0f, invert = 0.0f, half = 0.0f, curve = 0.0f;
+			for (uint32_t i = 0; i < k_Columns; ++i)
+			{
+				const glm::vec3 source = Column(plain, i);
+				cube = (std::max)(cube, MaxDifference(Column(m_Pixels[LutIdentityCube], i), source));
+				strip = (std::max)(strip, MaxDifference(Column(m_Pixels[LutIdentityStrip], i), source));
+				invert = (std::max)(invert, MaxDifference(Column(m_Pixels[LutInvert], i), glm::vec3(1.0f) - source));
+				half = (std::max)(half, MaxDifference(Column(m_Pixels[LutHalf], i), glm::vec3(0.5f)));
+				curve = (std::max)(curve, MaxDifference(Column(m_Pixels[LutAfterCurve], i), glm::vec3(1.0f) - Column(m_Pixels[TripleSoft], i)));
+			}
+			Check(cube <= k_Step && strip <= k_Step,
+				std::format("An identity LUT changes nothing: the 17^3 .cube by {:.0f}/255 at worst, the 32-strip PNG by {:.0f}/255", cube * 255.0f, strip * 255.0f));
+			Check(invert <= 2.0f * k_Step, std::format("The inverted .cube gives 1 - x on every patch (worst {:.0f}/255)", invert * 255.0f));
+			Check(m_Pixels[LutZero] == plain && half <= 2.0f * k_Step,
+				std::format("LutStrength 0 is byte-identical to no LUT ({}) and 0.5 of the inverse is midway, 0.5 (worst {:.0f}/255)", m_Pixels[LutZero] == plain ? "yes" : "no", half * 255.0f));
+			const float curved = Column(m_Pixels[TripleSoft], Grey07).r;
+			const float inverted = Column(m_Pixels[LutAfterCurve], Grey07).r;
+			Check(curve <= 2.0f * k_Step && curved < 0.99f && inverted > 2.0f * k_Step,
+				std::format("The LUT runs after the curve: under Soft a 2.1 patch (0.7 x 3) comes out as 1 - Soft(2.1) ({:.3f} from {:.3f}), not 1 - 1, on every patch (worst {:.0f}/255)", inverted, curved, curve * 255.0f));
+			Check(m_Pixels[Lut2D] == plain && m_Graded2D == 0,
+				std::format("A 2D texture as Lut is ignored: byte-identical to no grade ({}) and not counted as graded ({})", m_Pixels[Lut2D] == plain ? "yes" : "no", m_Graded2D));
+			Check(m_Pixels[LutSwapBack] == m_Pixels[LutIdentityCube] && m_Pixels[LutCleared] == plain,
+				std::format("Swapping LUTs on one target: back to the identity .cube gives its bytes again ({}) and clearing Lut gives no-grade bytes ({})",
+					m_Pixels[LutSwapBack] == m_Pixels[LutIdentityCube] ? "yes" : "no", m_Pixels[LutCleared] == plain ? "yes" : "no"));
+		}
 	}
 
 	void ColourGradingTest::Update(float deltaTime)
@@ -363,6 +428,10 @@ void main()
 		DestroyAndDelete(m_PatchShader);
 		DestroyAndDelete(m_ChartMaterial);
 		DestroyAndDelete(m_ChartShader);
+		DestroyAndDelete(m_IdentityCube);
+		DestroyAndDelete(m_InvertCube);
+		DestroyAndDelete(m_IdentityStrip);
+		DestroyAndDelete(m_Flat2D);
 		m_Checks.clear();
 	}
 
@@ -385,6 +454,7 @@ void main()
 		ImGui::SliderFloat3("Lift", &grade.Lift.x, -0.5f, 0.5f);
 		ImGui::SliderFloat3("Gamma", &grade.Gamma.x, 0.2f, 5.0f);
 		ImGui::SliderFloat3("Gain", &grade.Gain.x, 0.0f, 4.0f);
+		ImGui::SliderFloat("LUT strength", &grade.LutStrength, 0.0f, 1.0f);
 		ImGui::TextWrapped("Top: a grey ramp from 0 to 1.5 under Soft. Bottom: the checks' eight patches.");
 		ImGui::Text("Graded scenes last frame: %u", Renderer::GetPostProcessStack().GetStatistics().ColourGradedScenes);
 

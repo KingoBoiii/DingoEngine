@@ -729,6 +729,10 @@ namespace Dingo::Internal
 				ImGui::TextDisabled("Colour grade : off or neutral");
 			else
 				ImGui::Text("Colour grade : %u scenes graded", post.ColourGradedScenes);
+			if (post.LutSize == 0)
+				ImGui::TextDisabled("LUT          : none bound");
+			else
+				ImGui::Text("LUT          : %u^3 bound, %.1f KB", post.LutSize, static_cast<double>(post.LutBytes) / 1024.0);
 		}
 	}
 

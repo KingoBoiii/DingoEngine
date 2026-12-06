@@ -13,6 +13,7 @@
 #include "DingoEngine/Graphics/Light.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
 #include "DingoEngine/Graphics/SceneTargetKey.h"
+#include "DingoEngine/Graphics/TextureLayout.h"
 
 #include <algorithm>
 #include <array>
@@ -138,6 +139,7 @@ namespace Dingo
 			Material* DepthCopyMaterial = nullptr;
 			Material* DepthRestore = nullptr; // writes this target's depth into the caller's
 			bool ToneMapBlooms = false;  // its slot 1 holds Bloom's level 0 rather than black
+			uint64_t ToneMapLutId = 0;   // GetId() of the LUT in its slot 2, 0 for ClearVolume; the binding may outlive a deleted LUT, so never read it
 			// The ExposureState that ToneMap, Resolve and Bloom's Down[0] read at binding 9: NeutralExposure until a
 			// view with auto exposure uses this target, then that view's. Switching auto off only clears the flags.
 			GraphicsBuffer* Exposure = nullptr;
@@ -167,7 +169,9 @@ namespace Dingo
 		Texture* Black = nullptr;
 		// What the AO apply pass's volume slot samples with no froxel volume: transmittance 1. The same
 		// format and dimension as Renderer3D's volume, so switching between them only re-bakes the set.
+		// Also the tone map's LUT slot while the grade has no LUT.
 		Texture* ClearVolume = nullptr;
+		uint64_t LutWarnedId = 0;
 		// Never written: AdaptedEV 0, so a consumer with its flag off or no view of its own reads a valid buffer.
 		GraphicsBuffer* NeutralExposure = nullptr;
 		bool NeutralExposureWarned = false;
@@ -534,6 +538,13 @@ namespace Dingo
 			chain.Apply->SetSampler(0, Renderer::GetPointSampler());
 			chain.Apply->SetTexture(1, CopyDepth(target));
 			chain.Apply->SetSampler(1, Renderer::GetPointSampler());
+			chain.Apply->SetTexture(2, EnsureClearVolume());
+			chain.Apply->SetSampler(2, Renderer::GetClampSampler());
+			return chain;
+		}
+
+		Texture* EnsureClearVolume()
+		{
 			if (!ClearVolume)
 			{
 				const uint16_t clearTexel[4] = { 0x0000, 0x0000, 0x0000, 0x3C00 };
@@ -546,9 +557,30 @@ namespace Dingo
 					.SetDimension(TextureDimension::Texture3D)
 					.SetInitialData(clearTexel));
 			}
-			chain.Apply->SetTexture(2, ClearVolume);
-			chain.Apply->SetSampler(2, Renderer::GetClampSampler());
-			return chain;
+			return ClearVolume;
+		}
+
+		// The grade's LUT when it can be sampled, else nullptr (warned once per texture).
+		Texture* UsableLut(const ColourGradeSettings& grade)
+		{
+			Texture* lut = grade.Enabled ? grade.Lut : nullptr;
+			if (!lut)
+				return nullptr;
+
+			const TextureParams& params = lut->GetParams();
+			const bool cubic = params.Dimension == TextureDimension::Texture3D && params.Width == params.Height && params.Height == params.Depth
+				&& params.Width >= Internal::k_MinLutSize && params.Width <= Internal::k_MaxLutSize;
+			// RGBA16F only: the placeholder's format, so swapping LUTs re-bakes the binding set and never rebuilds pipelines.
+			if (cubic && params.Format == TextureFormat::RGBA16F && params.IsShaderResource)
+				return lut;
+
+			if (LutWarnedId != lut->GetId())
+			{
+				LutWarnedId = lut->GetId();
+				DE_CORE_WARN("PostProcessStack: the colour grade's Lut '{}' is not a sampled cubic RGBA16F Texture3D of {} to {} texels a side; it is ignored.",
+					params.DebugName, Internal::k_MinLutSize, Internal::k_MaxLutSize);
+			}
+			return nullptr;
 		}
 
 		// The scene depth as an R32F texture, for a pass that reads it while drawing into the scene target
@@ -955,6 +987,8 @@ namespace Dingo
 				target.ToneMap->SetSampler(0, Renderer::GetPointSampler());
 				target.ToneMap->SetTexture(1, Black);
 				target.ToneMap->SetSampler(1, Renderer::GetClampSampler());
+				target.ToneMap->SetTexture(2, EnsureClearVolume());
+				target.ToneMap->SetSampler(2, Renderer::GetClampSampler());
 			}
 			target.LastFrame = frame;
 			return &target;
@@ -1005,6 +1039,7 @@ namespace Dingo
 			shader.reset();
 		DestroyAndDelete(m_Data->Black);
 		DestroyAndDelete(m_Data->ClearVolume);
+		m_Data->LutWarnedId = 0;
 		DestroyAndDelete(m_Data->NeutralExposure);
 		m_Data->NeutralExposureWarned = false;
 		m_Data->Active = false;
@@ -1142,6 +1177,8 @@ namespace Dingo
 			data.Stats.ColourGradedScenes = 0;
 		}
 		++data.Stats.Scenes;
+		data.Stats.LutSize = 0;
+		data.Stats.LutBytes = 0;
 		data.Stats.AntiAliasing = settings.AntiAliasing.Mode == AntiAliasingMode::MSAA && samples == 1 ? AntiAliasingMode::None : settings.AntiAliasing.Mode;
 		data.Stats.MsaaSamples = samples;
 		data.Stats.HdrScene = hdr;
@@ -1398,9 +1435,22 @@ namespace Dingo
 			toneData.Exposure = glm::vec4(autoExposure, 0.0f, 0.0f, 0.0f);
 			if (dither > 0.0f)
 				++data.Stats.DitheredScenes;
-			toneData.Grade = Internal::PackColourGrade(data.Settings.Grade);
-			if (Internal::ColourGradeFlagsOf(toneData.Grade) != 0)
+			// Swapping the slot between textures of one format and dimension only re-bakes its binding set.
+			Texture* lut = data.UsableLut(data.Settings.Grade);
+			const uint64_t lutId = lut ? lut->GetId() : 0;
+			if (lutId != target.ToneMapLutId)
+			{
+				target.ToneMap->SetTexture(2, lut ? lut : data.ClearVolume);
+				target.ToneMapLutId = lutId;
+			}
+			toneData.Grade = Internal::PackColourGrade(data.Settings.Grade, lut ? lut->GetParams().Width : 0);
+			const uint32_t gradeFlags = Internal::ColourGradeFlagsOf(toneData.Grade);
+			if (gradeFlags != 0)
 				++data.Stats.ColourGradedScenes;
+			data.Stats.LutSize = (gradeFlags & Internal::ColourGradeLut) ? lut->GetParams().Width : 0;
+			if (data.Stats.LutSize)
+				for (uint32_t mip = 0; mip < lut->GetParams().MipLevels; ++mip)
+					data.Stats.LutBytes += Internal::GetSubresourceBytes(lut->GetParams(), mip);
 
 			SetUniformIfChanged(target.ToneMap, toneData);
 			if (antiAlias)

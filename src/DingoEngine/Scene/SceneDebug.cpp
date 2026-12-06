@@ -691,6 +691,7 @@ namespace Dingo
 					Add(section, "Dither", Text(post->Settings.Dither.Enabled));
 					Add(section, "Auto exposure", Text(post->Settings.AutoExposure.Enabled));
 					Add(section, "Colour grade", Text(post->Settings.Grade.Enabled));
+					Add(section, "Colour LUT", post->Settings.Grade.Lut ? std::format("set, strength {}", post->Settings.Grade.LutStrength) : std::string("none"));
 				}
 
 				if (const DirectionalLightComponent* light = registry.try_get<DirectionalLightComponent>(handle))

@@ -63,12 +63,13 @@ namespace Dingo
 	};
 
 	/// A look applied to the exposed HDR colour just before the tone curve: white balance, then
-	/// lift/gamma/gain, contrast and saturation, in that order. The scene target holds
-	/// display-referred (sRGB-encoded) values, so these are artistic controls on those values,
-	/// not physical ones: Temperature is not a Kelvin shift. Needs PostProcessSettings::Enabled;
-	/// ignored without it. Every value is clamped to its range when the frame is drawn (the stored value
-	/// is untouched), and a non-finite one falls back to its neutral value. Off, or on with every field neutral, the output is exactly
-	/// what it was without this setting. To fade between two looks, lerp the fields.
+	/// lift/gamma/gain, contrast and saturation, in that order; an optional 3D LUT then applies
+	/// after the curve. The scene target holds display-referred (sRGB-encoded) values, so these are
+	/// artistic controls on those values, not physical ones: Temperature is not a Kelvin shift. Needs
+	/// PostProcessSettings::Enabled; ignored without it. Every value is clamped to its range when the
+	/// frame is drawn (the stored value is untouched), and a non-finite one falls back to its neutral
+	/// value. Off, or on with every field neutral and no Lut, the output is exactly what it was without
+	/// this setting. To fade between two looks, lerp the fields.
 	/// PostProcessStack::Statistics::ColourGradedScenes counts the scenes it changed.
 	struct ColourGradeSettings
 	{
@@ -91,6 +92,13 @@ namespace Dingo
 		/// 0 to 4 a channel, 1 neutral: multiplies the colour before the tone curve, so light it
 		/// pushes past 1 rolls off along the curve rather than clipping.
 		glm::vec3 Gain = glm::vec3(1.0f);
+		/// An artist 3D LUT (Texture::CreateColourLutFromFile), sampled after the tone curve on the
+		/// display-referred 0..1 colour; nullptr for none. Not owned: it must stay alive until End of
+		/// every frame whose Begin had it set. A texture that isn't a cubic RGBA16F Texture3D of 2 to 64
+		/// texels a side is ignored, with one warning. Only mip 0 is sampled.
+		Texture* Lut = nullptr;
+		/// 0 to 1: how much of the LUT's result replaces the tone-mapped colour; 0 is no LUT.
+		float LutStrength = 1.0f;
 	};
 
 	/// Noise added just before the tone-mapped image is rounded to 8 bits, so smooth gradients (sky,
@@ -349,9 +357,13 @@ namespace Dingo
 			uint32_t DitheredScenes = 0;
 			/// Of Scenes, the ones whose exposure was measured and adapted (AutoExposureSettings).
 			uint32_t AutoExposureScenes = 0;
-			/// Of Scenes, the ones whose tone map applied a colour grade: not those with it off, nor
-			/// those whose every field was neutral.
+			/// Of Scenes, the ones whose tone map applied a colour grade or a LUT: not those with it
+			/// off, nor those whose every field was neutral with no LUT.
 			uint32_t ColourGradedScenes = 0;
+			/// The texels a side of the LUT the last scene sampled (ColourGradeSettings::Lut), 0 for none.
+			uint32_t LutSize = 0;
+			/// GPU memory of that LUT, every mip, 0 for none. The caller owns it, so TargetBytes leaves it out.
+			uint64_t LutBytes = 0;
 			/// The last scene's anti-aliasing mode, None before any ran.
 			AntiAliasingMode AntiAliasing = AntiAliasingMode::None;
 			/// The samples a pixel the last scene used: 1 unless it was multisampled, and then the count

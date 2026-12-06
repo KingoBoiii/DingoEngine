@@ -19,8 +19,13 @@ namespace Dingo
 	// doubled (graded before the curve, so rolled off, not clipped); lift 0.1 raises black and keeps
 	// white; gamma 2 lifts 0.46 to its square root; FXAA and a viewport change nothing away from edges
 	// and leave the rest of the target alone; Statistics::ColourGradedScenes counts graded scenes only.
+	// LUTs (test/assets/lut, from scripts/generate-test-luts.py): a 17^3 identity .cube and a 32-strip
+	// identity PNG change nothing within 1/255; the inverted .cube gives 1 - x; LutStrength 0 is
+	// byte-identical to no LUT and 0.5 is midway; under Soft a 2.1 patch comes out as the inverse of the
+	// curve's value, not of a clip; a 2D texture as Lut and a cleared Lut render as no LUT; swapping
+	// back to a LUT gives its bytes again; Statistics::LutSize and LutBytes report the bound LUT.
 	// The window shows a ramp and the patches under the grade picked in the panel, or with
-	// --grade=off|neutral|warm|cool|desat|contrast|lgg|faded.
+	// --grade=off|neutral|warm|cool|desat|contrast|lgg|faded|lut-identity|lut-invert|lut-half.
 	class ColourGradingTest : public GraphicsTest
 	{
 	public:
@@ -57,7 +62,9 @@ namespace Dingo
 		enum Target
 		{
 			Plain, OffFields, Neutral, Desaturated, Contrast, Warm, Cool, Magenta,
-			GainSoft, DoubledSoft, Lift, Gamma, Fxaa, Split, TargetCount
+			GainSoft, DoubledSoft, Lift, Gamma, Fxaa, Split,
+			LutIdentityCube, LutInvert, LutIdentityStrip, LutZero, LutHalf, TripleSoft, LutAfterCurve, Lut2D, LutSwapBack, LutCleared,
+			TargetCount
 		};
 		std::array<Framebuffer*, TargetCount> m_Targets{};
 		std::array<std::vector<uint8_t>, TargetCount> m_Pixels{};
@@ -66,6 +73,15 @@ namespace Dingo
 		uint32_t m_GradedOff = 0;
 		uint32_t m_GradedNeutral = 0;
 		uint32_t m_GradedWarm = 0;
+		uint32_t m_Graded2D = 0;
+		uint32_t m_LutSize = 0;
+		uint64_t m_LutBytes = 0;
+		uint32_t m_LutSizeAfterClear = 0;
+
+		Texture* m_IdentityCube = nullptr;
+		Texture* m_InvertCube = nullptr;
+		Texture* m_IdentityStrip = nullptr;
+		Texture* m_Flat2D = nullptr;
 
 		PostProcessSettings m_Settings;
 		int m_Preset = 0;
