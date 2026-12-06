@@ -30,6 +30,7 @@ namespace Dingo
 		Environment, ///< A Radiance .hdr panorama, loaded as an Environment.
 		Prefab,		///< A .dprefab file (SceneSerializer::SavePrefab), loaded as a Prefab.
 		IrradianceVolume, ///< A baked .dgi irradiance volume (IrradianceVolumeData::Save), loaded as an IrradianceVolume.
+		ColourLut,	///< A .cube colour LUT, loaded as a Texture3D for ColourGradeSettings::Lut (Texture::CreateColourLutFromFile).
 
 		/// Not a type: the enumerator count, so a per-type table can static_assert that it
 		/// has a row for every type rather than silently serving the None row for a new one.
@@ -70,10 +71,11 @@ namespace Dingo
 
 	/// Infers the asset type from a file extension (".png" -> Texture2D, ".glsl" -> Shader,
 	/// ".obj"/".gltf" -> Model, ".ttf" -> Font, ".wav"/".ogg" -> AudioClip, ".hdr" -> Environment,
-	/// ".dprefab" -> Prefab, ".dgi" -> IrradianceVolume). Case-insensitive.
+	/// ".dprefab" -> Prefab, ".dgi" -> IrradianceVolume, ".cube" -> ColourLut). Case-insensitive.
 	/// Returns AssetType::None for unrecognized extensions.
 	/// All of them: .png .jpg .jpeg .tga .bmp (Texture2D); .glsl .shader (Shader); .obj .gltf .glb
-	/// .fbx (Model); .ttf .otf (Font); .wav .ogg .mp3 (AudioClip); .hdr (Environment); .dprefab (Prefab); .dgi (IrradianceVolume).
+	/// .fbx (Model); .ttf .otf (Font); .wav .ogg .mp3 (AudioClip); .hdr (Environment); .dprefab (Prefab); .dgi (IrradianceVolume);
+	/// .cube (ColourLut). A strip-image LUT is a .png like any texture: load it with Texture::CreateColourLutFromFile.
 	/// A `.dscene` is not an asset (None): load a scene with SceneSerializer::Load.
 	AssetType AssetTypeFromExtension(const std::filesystem::path& extension);
 

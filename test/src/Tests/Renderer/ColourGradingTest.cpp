@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <sstream>
 
 namespace Dingo
 {
@@ -126,7 +129,7 @@ void main()
 	void ColourGradingTest::Initialize()
 	{
 		m_Checks.clear();
-		m_ChecksDone = false;
+		m_ChecksStage = 0;
 		m_Alive = std::make_shared<int>(0);
 		m_Pending = 0;
 
@@ -154,6 +157,8 @@ void main()
 		m_IdentityStrip = Texture::CreateColourLutFromFile("assets/lut/identity32-strip.png", "ColourGradingTest identity strip");
 		const uint32_t grey = 0xFF808080;
 		m_Flat2D = Texture::CreateFromData(1, 1, &grey, TextureFormat::RGBA8_UNORM, "ColourGradingTest 2D as LUT");
+
+		LoadAssetLut();
 
 		for (int i = 0; i < TargetCount; ++i)
 			m_Targets[i] = MakeTarget(std::format("ColourGradingTest strip {}", i).c_str(), k_Width, i == Split ? 2 * k_Height : k_Height);
@@ -275,6 +280,7 @@ void main()
 		DrawStrip(m_Targets[LutSwapBack], withLut(m_IdentityCube));
 		DrawStrip(m_Targets[LutCleared], withLut(nullptr));
 		m_LutSizeAfterClear = stats.GetStatistics().LutSize;
+		DrawStrip(m_Targets[AssetLut], withLut(m_AssetLut));
 
 		Check(m_IdentityCube && m_InvertCube && m_IdentityStrip && m_IdentityCube->GetParams().Dimension == TextureDimension::Texture3D
 			&& m_IdentityCube->GetWidth() == 17 && m_IdentityStrip->GetWidth() == 32 && m_IdentityStrip->GetParams().Depth == 32,
@@ -284,7 +290,88 @@ void main()
 
 		Check(m_GradedPlain == 0 && m_GradedOff == 0 && m_GradedNeutral == 0 && m_GradedWarm == 1,
 			std::format("Statistics::ColourGradedScenes counts a graded scene ({} warm), not one without a grade ({}), off with fields set ({}) or on and neutral ({})", m_GradedWarm, m_GradedPlain, m_GradedOff, m_GradedNeutral));
+	}
 
+	namespace
+	{
+		bool CopyAsset(const char* from, const std::filesystem::path& to)
+		{
+			const std::optional<std::vector<uint8_t>> bytes = VirtualFileSystem::ReadBytes(FileSystem::PathFromUtf8(from));
+			if (!bytes)
+				return false;
+			std::ofstream out(to, std::ios::binary | std::ios::trunc);
+			out.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+			return static_cast<bool>(out);
+		}
+	}
+
+	void ColourGradingTest::LoadAssetLut()
+	{
+		AssetManager& assets = Application::Get().GetAssetManager();
+		m_LutDirectory = TestTempDirectory("colour-lut");
+		std::error_code ec;
+		std::filesystem::create_directories(m_LutDirectory, ec);
+		const std::filesystem::path cube = m_LutDirectory / FileSystem::PathFromUtf8("look.cube");
+		const bool copied = CopyAsset("lut/identity17.cube", cube);
+		m_LutAsset = copied ? assets.Load(cube) : k_InvalidAsset;
+		m_AssetLut = IsValidAssetHandle(m_LutAsset) ? assets.GetColourLut(m_LutAsset) : nullptr;
+		const AssetMetadata* metadata = assets.GetMetadata(m_LutAsset);
+		Check(m_AssetLut && metadata && metadata->Type == AssetType::ColourLut && m_AssetLut->GetParams().Dimension == TextureDimension::Texture3D
+			&& m_AssetLut->GetWidth() == 17 && assets.FindHandle<Texture>(m_AssetLut) == m_LutAsset && !assets.GetTexture(m_LutAsset),
+			std::format("A .cube loads through the AssetManager as a 17^3 ColourLut, FindHandle<Texture> finds it and GetTexture does not serve it (copied {}, loaded {})", copied, m_AssetLut != nullptr));
+		if (!m_AssetLut)
+			return;
+
+		const std::filesystem::path scenePath = m_LutDirectory / FileSystem::PathFromUtf8("scene.json");
+		SceneResources resources(&assets, &Application::Get().GetAudioEngine());
+		Scene source("ColourGradingTest asset scene");
+		Entity camera = source.CreateEntity("Camera");
+		PostProcessSettings& settings = camera.AddComponent<PostProcessComponent>().Settings;
+		settings.Enabled = true;
+		settings.Grade.Enabled = true;
+		settings.Grade.Lut = m_AssetLut;
+		Entity sprite = source.CreateEntity("Sprite");
+		sprite.AddComponent<SpriteRendererComponent>().Texture = m_AssetLut;
+		const bool written = SceneSerializer::Save(source, scenePath, resources);
+		std::ostringstream text;
+		text << std::ifstream(scenePath, std::ios::binary).rdbuf();
+		const bool assetRef = text.str().find("asset:") != std::string::npos;
+		Scene loaded("ColourGradingTest asset scene loaded");
+		std::string error;
+		const bool read = written && SceneSerializer::Load(loaded, scenePath, resources, &error);
+		Entity loadedCamera = read ? loaded.GetEntityByUUID(camera.GetUUID()) : Entity();
+		const Texture* loadedLut = loadedCamera && loadedCamera.HasComponent<PostProcessComponent>() ? loadedCamera.GetComponent<PostProcessComponent>().Settings.Grade.Lut : nullptr;
+		Check(written && assetRef && read && loadedLut == m_AssetLut,
+			std::format("A scene file keeps an asset LUT as an asset: reference and loads the same Texture (written {}, asset ref {}, read {}, same {}, error '{}')",
+				written, assetRef, read, loadedLut == m_AssetLut, error));
+		Entity loadedSprite = read ? loaded.GetEntityByUUID(sprite.GetUUID()) : Entity();
+		Check(loadedSprite && loadedSprite.HasComponent<SpriteRendererComponent>() && !loadedSprite.GetComponent<SpriteRendererComponent>().Texture,
+			"A LUT in a sprite's texture is saved as null: only a Lut field takes a 3D texture");
+	}
+
+	void ColourGradingTest::ReloadAssetLut()
+	{
+		if (m_AssetLut)
+		{
+			AssetManager& assets = Application::Get().GetAssetManager();
+			const uint64_t id = m_AssetLut->GetId();
+			const uint32_t generation = m_AssetLut->GetGeneration();
+			const bool copied = CopyAsset("lut/invert17.cube", m_LutDirectory / FileSystem::PathFromUtf8("look.cube"));
+			const bool reloaded = copied && assets.Reload(m_LutAsset);
+			Check(reloaded && assets.GetColourLut(m_LutAsset) == m_AssetLut && m_AssetLut->GetId() == id && m_AssetLut->GetGeneration() != generation,
+				std::format("Reload of a rewritten .cube keeps the LUT's pointer and id and bumps its generation (copied {}, reloaded {}, generation {} to {})",
+					copied, reloaded, generation, m_AssetLut->GetGeneration()));
+
+			PostProcessSettings settings = Chain();
+			settings.Grade.Enabled = true;
+			settings.Grade.Lut = m_AssetLut;
+			DrawStrip(m_Targets[AssetLut], settings);
+		}
+		ReadBackAll();
+	}
+
+	void ColourGradingTest::ReadBackAll()
+	{
 		for (int i = 0; i < TargetCount; ++i)
 		{
 			++m_Pending;
@@ -400,15 +487,19 @@ void main()
 			Check(m_Pixels[LutSwapBack] == m_Pixels[LutIdentityCube] && m_Pixels[LutCleared] == plain,
 				std::format("Swapping LUTs on one target: back to the identity .cube gives its bytes again ({}) and clearing Lut gives no-grade bytes ({})",
 					m_Pixels[LutSwapBack] == m_Pixels[LutIdentityCube] ? "yes" : "no", m_Pixels[LutCleared] == plain ? "yes" : "no"));
+			Check(m_AssetLut && m_Pixels[AssetLut] == m_Pixels[LutInvert],
+				std::format("The frame after the reload, the asset LUT renders the inverted .cube's bytes on the same target ({})", m_Pixels[AssetLut] == m_Pixels[LutInvert] ? "yes" : "no"));
 		}
 	}
 
 	void ColourGradingTest::Update(float deltaTime)
 	{
-		if (!m_ChecksDone && !Renderer::IsFrameSkipped())
+		if (m_ChecksStage < 2 && !Renderer::IsFrameSkipped())
 		{
-			m_ChecksDone = true;
-			RunChecks();
+			if (m_ChecksStage++ == 0)
+				RunChecks();
+			else
+				ReloadAssetLut();
 		}
 
 		PostProcessStack& post = Renderer::GetPostProcessStack();
@@ -432,6 +523,13 @@ void main()
 		DestroyAndDelete(m_InvertCube);
 		DestroyAndDelete(m_IdentityStrip);
 		DestroyAndDelete(m_Flat2D);
+		if (IsValidAssetHandle(m_LutAsset))
+			Application::Get().GetAssetManager().Remove(m_LutAsset);
+		m_LutAsset = k_InvalidAsset;
+		m_AssetLut = nullptr;
+		std::error_code ec;
+		if (!m_LutDirectory.empty())
+			std::filesystem::remove_all(m_LutDirectory, ec);
 		m_Checks.clear();
 	}
 

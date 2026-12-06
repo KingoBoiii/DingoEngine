@@ -38,7 +38,7 @@ namespace Dingo
 		/// build, set this via Platform::FindDirectoryUpward("assets").
 		std::filesystem::path RootDirectory = "assets";
 
-		/// Watches loaded textures, shaders, models, environments and irradiance volumes (with a model's .events sidecar) for on-disk
+		/// Watches loaded textures, colour LUTs, shaders, models, environments and irradiance volumes (with a model's .events sidecar) for on-disk
 		/// changes and reloads them in place (existing Texture*/Shader*/Model*/Environment*/IrradianceVolume* pointers stay valid;
 		/// pipelines rebuild lazily). A shader compile error or a model that fails to load keeps
 		/// the previous version. Intended for development - leave off in shipping builds.
@@ -164,7 +164,7 @@ namespace Dingo
 		/// Synchronously (re)loads an already-registered asset. Returns true when the
 		/// asset is Ready afterwards.
 		///
-		/// Loaded textures, shaders, models, environments and prefabs are refreshed IN PLACE (as hot-reload does), so
+		/// Loaded textures, colour LUTs, shaders, models, environments, irradiance volumes and prefabs are refreshed IN PLACE (as hot-reload does), so
 		/// pointers already handed out stay valid and a failed reload keeps serving the
 		/// previously loaded version. Every other type is destroyed and recreated, which
 		/// invalidates borrowed pointers - re-Get after reloading those. Check
@@ -206,6 +206,10 @@ namespace Dingo
 		/// The loaded .dgi, or nullptr as for the getters above; never delete it. A hot reload keeps
 		/// the pointer and replaces the GPU data inside (IrradianceVolume::GetGeneration changes).
 		IrradianceVolume* GetIrradianceVolume(AssetHandle handle) const;
+		/// The loaded .cube as a Texture3D ready for ColourGradeSettings::Lut, or nullptr as for the getters
+		/// above; never Destroy() or delete it. A hot reload keeps the pointer and its Texture::GetId
+		/// (Texture::GetGeneration changes). Get<Texture> does not return it: it serves Texture2D only.
+		Texture* GetColourLut(AssetHandle handle) const;
 		/// The loaded .dprefab, or nullptr as for the getters above; never delete it. A Reload
 		/// keeps the pointer and swaps the tree inside (Prefab::GetId changes), and instances
 		/// already made are untouched. Unloading frees it, so do not hold the pointer across it.
@@ -255,13 +259,16 @@ namespace Dingo
 		AssetHandle FindByPath(const std::filesystem::path& path) const;
 		/// The handle whose loaded object is `object`, found by address and never dereferenced, so a
 		/// stale pointer is just a miss; k_InvalidAsset when no registered asset holds it. T is
-		/// Texture, Model, Font, Environment, IrradianceVolume or AudioClip (pass `clip.get()`); anything else does not
-		/// compile. A linear scan of that type's assets: main thread only, and not for per-frame use.
+		/// Texture (a Texture2D or a ColourLut), Model, Font, Environment, IrradianceVolume or AudioClip (pass `clip.get()`);
+		/// anything else does not compile. A linear scan of that type's assets: main thread only, and not for per-frame use.
 		template<typename T>
 		AssetHandle FindHandle(const T* object) const
 		{
 			if constexpr (std::is_same_v<T, Texture>)
-				return FindHandleByAddress(AssetType::Texture2D, object);
+			{
+				const AssetHandle handle = FindHandleByAddress(AssetType::Texture2D, object);
+				return handle != k_InvalidAsset ? handle : FindHandleByAddress(AssetType::ColourLut, object);
+			}
 			else if constexpr (std::is_same_v<T, Model>)
 				return FindHandleByAddress(AssetType::Model, object);
 			else if constexpr (std::is_same_v<T, Font>)
@@ -281,7 +288,7 @@ namespace Dingo
 		AssetHandle FindModelOfMesh(const Mesh* mesh, uint32_t* subMeshIndex = nullptr) const;
 
 		/// True for exactly the types ReloadInPlace can refresh without destroying the
-		/// loaded object (Texture2D, Shader, Model, Environment, IrradianceVolume and Prefab today). Tooling that offers a Reload
+		/// loaded object (Texture2D, ColourLut, Shader, Model, Environment, IrradianceVolume and Prefab today). Tooling that offers a Reload
 		/// action - such as the debug panel - should check this first: Reload() on any
 		/// other type destroys and recreates the object, invalidating borrowed pointers.
 		static bool SupportsInPlaceReload(AssetType type);

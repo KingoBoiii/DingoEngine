@@ -48,6 +48,7 @@ namespace Dingo
 			uint64_t ClipFrames = 0;
 			float FontWidth = 0.0f;
 			bool ShaderValid = false;
+			uint32_t LutSize = 0;
 		};
 
 		void Check(bool condition, const std::string& name) { m_Checks.Check(condition, name); }

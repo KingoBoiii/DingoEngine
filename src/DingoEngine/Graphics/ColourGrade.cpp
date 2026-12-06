@@ -1,6 +1,8 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/ColourGrade.h"
 #include "DingoEngine/Graphics/HalfFloat.h"
+#include "DingoEngine/Core/FileSystem.h"
+#include "DingoEngine/Core/PathText.h"
 
 #include <algorithm>
 #include <charconv>
@@ -267,6 +269,44 @@ namespace Dingo::Internal
 		}
 		error.clear();
 		return lut;
+	}
+
+	std::optional<LutData> ReadColourLutFile(const std::filesystem::path& path, std::string& error)
+	{
+		std::string extension = PathToUtf8(path.extension());
+		std::transform(extension.begin(), extension.end(), extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+
+		if (extension == ".cube")
+		{
+			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadFileBytes(path);
+			if (!bytes)
+			{
+				error = "the file could not be read";
+				return std::nullopt;
+			}
+			return ParseCubeLut(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), error);
+		}
+
+		const std::optional<ImageData> image = FileSystem::ReadImage(path, false, true);
+		if (!image)
+		{
+			error = "the image could not be read";
+			return std::nullopt;
+		}
+		return SplitLutStrip(image->Width, image->Height, image->Channels == 4 ? image->Pixels.data() : nullptr, error);
+	}
+
+	TextureParams MakeColourLutParams(const LutData& lut, const std::string& debugName)
+	{
+		return TextureParams()
+			.SetDebugName(debugName)
+			.SetWidth(lut.Size)
+			.SetHeight(lut.Size)
+			.SetDepth(lut.Size)
+			.SetDimension(TextureDimension::Texture3D)
+			.SetFormat(lut.Format)
+			.SetIsRenderTarget(false)
+			.SetInitialData(lut.Texels.data());
 	}
 
 }

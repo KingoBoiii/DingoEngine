@@ -1,10 +1,12 @@
 #pragma once
 #include "DingoEngine/Graphics/PostProcess.h"
 #include "DingoEngine/Graphics/Enums/TextureFormat.h"
+#include "DingoEngine/Graphics/Texture.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -60,6 +62,10 @@ namespace Dingo::Internal
 	std::optional<LutData> ParseCubeLut(std::string_view text, std::string& error);
 	// An RGBA8 strip (width = height^2, tile z = blue z, rows top to bottom = green) into RGBA16F texels.
 	std::optional<LutData> SplitLutStrip(uint32_t width, uint32_t height, const uint8_t* rgba, std::string& error);
+	// A .cube (by extension, any case) or a strip image, read through the VFS from an already resolved path.
+	std::optional<LutData> ReadColourLutFile(const std::filesystem::path& path, std::string& error);
+	// Params for a sampled Size^3 Texture3D; InitialData points into lut, which must outlive the Create or Reinitialize.
+	TextureParams MakeColourLutParams(const LutData& lut, const std::string& debugName);
 
 	inline uint32_t ColourGradeFlagsOf(const ColourGradeUniform& uniform)
 	{

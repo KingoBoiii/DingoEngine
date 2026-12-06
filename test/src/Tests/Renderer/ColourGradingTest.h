@@ -3,6 +3,7 @@
 #include "Tests/TestChecks.h"
 
 #include <array>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -24,6 +25,9 @@ namespace Dingo
 	// byte-identical to no LUT and 0.5 is midway; under Soft a 2.1 patch comes out as the inverse of the
 	// curve's value, not of a clip; a 2D texture as Lut and a cleared Lut render as no LUT; swapping
 	// back to a LUT gives its bytes again; Statistics::LutSize and LutBytes report the bound LUT.
+	// A .cube loaded through the AssetManager is a ColourLut asset: FindHandle finds it, a scene file
+	// keeps it as an asset: reference, and rewriting the file plus Reload keeps the pointer and id
+	// while the next frame renders the new LUT's bytes.
 	// The window shows a ramp and the patches under the grade picked in the panel, or with
 	// --grade=off|neutral|warm|cool|desat|contrast|lgg|faded|lut-identity|lut-invert|lut-half.
 	class ColourGradingTest : public GraphicsTest
@@ -45,6 +49,9 @@ namespace Dingo
 		void DrawStrip(Framebuffer* target, const PostProcessSettings& settings, float scale = 1.0f);
 		uint32_t GradedScenes(Framebuffer* target, const PostProcessSettings& settings);
 		void RunChecks();
+		void LoadAssetLut();
+		void ReloadAssetLut();
+		void ReadBackAll();
 		void ReadBack(Framebuffer* target, std::function<void(const std::vector<uint8_t>&)> use);
 		void CheckStrips();
 		void ApplyPreset(int preset);
@@ -52,7 +59,7 @@ namespace Dingo
 	private:
 		TestChecks m_Checks;
 		std::shared_ptr<int> m_Alive;
-		bool m_ChecksDone = false;
+		int m_ChecksStage = 0;
 
 		Shader* m_PatchShader = nullptr;
 		Material* m_PatchMaterial = nullptr;
@@ -64,6 +71,7 @@ namespace Dingo
 			Plain, OffFields, Neutral, Desaturated, Contrast, Warm, Cool, Magenta,
 			GainSoft, DoubledSoft, Lift, Gamma, Fxaa, Split,
 			LutIdentityCube, LutInvert, LutIdentityStrip, LutZero, LutHalf, TripleSoft, LutAfterCurve, Lut2D, LutSwapBack, LutCleared,
+			AssetLut,
 			TargetCount
 		};
 		std::array<Framebuffer*, TargetCount> m_Targets{};
@@ -82,6 +90,10 @@ namespace Dingo
 		Texture* m_InvertCube = nullptr;
 		Texture* m_IdentityStrip = nullptr;
 		Texture* m_Flat2D = nullptr;
+
+		std::filesystem::path m_LutDirectory;
+		AssetHandle m_LutAsset = k_InvalidAsset;
+		Texture* m_AssetLut = nullptr;
 
 		PostProcessSettings m_Settings;
 		int m_Preset = 0;

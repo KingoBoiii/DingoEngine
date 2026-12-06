@@ -340,6 +340,9 @@ namespace Dingo
 			using Type = AudioClip;
 		};
 
+		// The one Texture* field that takes a 3D texture; every other one feeds a 2D sampler.
+		inline constexpr std::string_view k_ColourLutField = "Lut";
+
 		template<typename T>
 		using ResourcePtr = std::conditional_t<std::same_as<T, AudioClip>, std::shared_ptr<T>, T*>;
 
@@ -561,7 +564,12 @@ namespace Dingo
 						return fail("the asset '" + path + "' could not be loaded");
 
 					const AssetMetadata* metadata = assets->GetMetadata(handle);
-					if (!metadata || metadata->Type != ExpectedAssetType<T>())
+					bool colourLut = false;
+					if constexpr (std::same_as<T, Texture>)
+						colourLut = metadata && metadata->Type == AssetType::ColourLut;
+					if (colourLut && key != k_ColourLutField)
+						return fail("the asset '" + path + "' is a colour LUT, which only a Lut field takes");
+					if (!metadata || (metadata->Type != ExpectedAssetType<T>() && !colourLut))
 						return fail("the asset '" + path + "' is not a " + ResourceName<T>() + " asset");
 
 					if constexpr (std::same_as<T, Mesh>)
@@ -579,6 +587,8 @@ namespace Dingo
 						ResourcePtr<T> loaded;
 						if constexpr (std::same_as<T, AudioClip>)
 							loaded = assets->GetAudioClip(handle);
+						else if constexpr (std::same_as<T, Texture>)
+							loaded = colourLut ? assets->GetColourLut(handle) : assets->GetTexture(handle);
 						else
 							loaded = assets->Get<T>(handle);
 						if (!loaded)
@@ -676,6 +686,14 @@ namespace Dingo
 						object = field;
 					if (!object)
 						return;
+					if constexpr (std::same_as<T, Texture>)
+					{
+						if (key != k_ColourLutField && object->GetParams().Dimension == TextureDimension::Texture3D)
+						{
+							Ctx.Warn("'" + std::string(key) + "' in " + Ctx.Component + " holds a 3D texture, which only a Lut field takes; it was saved as null");
+							return;
+						}
+					}
 
 					std::string text = MakeReference<T>(object, Ctx);
 					if (text.empty())

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "DingoEngine/Asset/AssetTypes.h"
 #include "DingoEngine/Graphics/ColourGrade.h"
 #include "DingoEngine/Graphics/HalfFloat.h"
 
@@ -276,4 +277,11 @@ TEST_CASE("SplitLutStrip turns tile z into slice z, red along x and green down t
 	CHECK_FALSE(error.empty());
 	CHECK_FALSE(SplitLutStrip(1, 1, strip, error));
 	CHECK_FALSE(SplitLutStrip(n * n, n, nullptr, error));
+}
+
+TEST_CASE(".cube maps to the ColourLut asset type in any case, and it has a name")
+{
+	CHECK(AssetTypeFromExtension(".cube") == AssetType::ColourLut);
+	CHECK(AssetTypeFromExtension(".CUBE") == AssetType::ColourLut);
+	CHECK(std::string(ToString(AssetType::ColourLut)) == "ColourLut");
 }

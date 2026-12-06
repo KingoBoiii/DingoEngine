@@ -168,44 +168,15 @@ namespace Dingo
 			return nullptr;
 
 		const std::filesystem::path resolvedPath = Internal::ResolveRawAssetPath(filepath);
-		std::string extension = Internal::PathToUtf8(resolvedPath.extension());
-		std::transform(extension.begin(), extension.end(), extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-
 		std::string error;
-		std::optional<Internal::LutData> lut;
-		if (extension == ".cube")
-		{
-			const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadFileBytes(resolvedPath);
-			if (!bytes)
-			{
-				DE_CORE_ERROR("Texture::CreateColourLutFromFile: '{}' could not be read.", Internal::PathToUtf8(resolvedPath));
-				return nullptr;
-			}
-			lut = Internal::ParseCubeLut(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), error);
-		}
-		else
-		{
-			const std::optional<ImageData> image = FileSystem::ReadImage(resolvedPath, false, true);
-			if (!image)
-				return nullptr;
-			lut = Internal::SplitLutStrip(image->Width, image->Height, image->Channels == 4 ? image->Pixels.data() : nullptr, error);
-		}
-
+		const std::optional<Internal::LutData> lut = Internal::ReadColourLutFile(resolvedPath, error);
 		if (!lut)
 		{
 			DE_CORE_ERROR("Texture::CreateColourLutFromFile: '{}': {}", Internal::PathToUtf8(resolvedPath), error);
 			return nullptr;
 		}
 
-		return Create(TextureParams()
-			.SetDebugName(debugName)
-			.SetWidth(lut->Size)
-			.SetHeight(lut->Size)
-			.SetDepth(lut->Size)
-			.SetDimension(TextureDimension::Texture3D)
-			.SetFormat(lut->Format)
-			.SetIsRenderTarget(false)
-			.SetInitialData(lut->Texels.data()));
+		return Create(Internal::MakeColourLutParams(*lut, debugName));
 	}
 
 	Texture* Texture::CreateFromData(uint32_t width, uint32_t height, const void* data, TextureFormat format, const std::string& debugName)

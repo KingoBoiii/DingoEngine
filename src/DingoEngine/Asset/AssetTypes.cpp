@@ -21,6 +21,7 @@ namespace Dingo
 			case AssetType::Environment: return "Environment";
 			case AssetType::Prefab:    return "Prefab";
 			case AssetType::IrradianceVolume: return "IrradianceVolume";
+			case AssetType::ColourLut: return "ColourLut";
 		}
 		return "Unknown";
 	}
@@ -60,6 +61,8 @@ namespace Dingo
 			return AssetType::Prefab;
 		if (ext == ".dgi")
 			return AssetType::IrradianceVolume;
+		if (ext == ".cube")
+			return AssetType::ColourLut;
 
 		return AssetType::None;
 	}

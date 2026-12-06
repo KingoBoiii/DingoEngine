@@ -126,6 +126,7 @@ namespace Dingo
 			std::unordered_map<AssetHandle, std::shared_ptr<AudioClip>> AudioClips;
 			std::unordered_map<AssetHandle, Environment*> Environments;
 			std::unordered_map<AssetHandle, IrradianceVolume*> IrradianceVolumes;
+			std::unordered_map<AssetHandle, Texture*> ColourLuts;
 			std::unordered_map<AssetHandle, Prefab*> Prefabs;
 
 			std::thread Worker;
