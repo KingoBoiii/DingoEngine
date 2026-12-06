@@ -1,4 +1,4 @@
-**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; next: Phase 2a
+**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; next: Phase 2b
 
 # Colour grading in the HDR post chain
 
@@ -114,6 +114,16 @@ struct PostProcessSettings { ...; ColourGradeSettings Grade; };
 - Ship `test/assets/lut/` fixtures: a generated 17³ identity `.cube`, an inverted one, a 32-strip PNG identity (made by a script in `scripts/`, not hand-written).
 - Tests: doctests for the parsers; `ColourGradingTest` checks 9-14.
 - Docs: `docs/textures.md` (LUT loading), `docs/post-processing.md` LUT section.
+
+**As built (2026-12-06).**
+- The shader gets N from `GradeLift.w` (packed by `PackColourGrade(settings, lutSize)`), not `textureSize`, so the tone map needs no samplerless-texture extension; strength is `GradeParams.z`, flag `ColourGradeLut` = 16. `DE_ApplyGrade` returns early unless a before-curve flag (1..8) is set, so a LUT alone leaves the grade step untouched.
+- The placeholder is the existing shared 1x1x1 RGBA16F `ClearVolume` (AO's), via `EnsureClearVolume()`; no new texture.
+- Added `Statistics::LutSize` beside `LutBytes`; the F4 row reads "LUT: N^3 bound, X KB" or "none bound". Scene debug shows only "set, strength X" (never dereferences the pointer).
+- Check 14's "never accumulates pipelines" is behavioural (swap away and back gives the same bytes): there is no public pipeline count. Strips load as RGBA16F (review M1) and `UsableLut` takes only RGBA16F, the placeholder's format, so `Material::BindTexture` only re-bakes binding sets on any swap. The lookup is `textureLod(.., 0)` (review M2).
+- Review (engine-reviewer, Opus): no High; M1/M2 above fixed; Lows fixed: doc wording, UTF-8 BOM accepted, `LUT_3D_SIZE` overflow message, `LutBytes` sums mips, `LutSize`/`LutBytes` reset every scene.
+- Strip orientation: green rises top to bottom (rows read unflipped), matching common exported strips.
+- Size asserts: `ColourGradeSettings` 72, `PostProcessSettings` 200, `PostProcessComponent` 208.
+- `ColourGradingTest` adds strips LutIdentityCube..LutCleared (20 checks in all; `--grade=lut-identity|lut-invert|lut-half`); PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Debug). 423 doctests pass.
 
 #### Phase 2b: LUT as an asset (cuttable from v1)
 

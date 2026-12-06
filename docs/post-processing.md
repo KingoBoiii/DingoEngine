@@ -251,15 +251,43 @@ rest of the chain.
 
 **Order.** The tone map pass does: the scene plus bloom, times the exposure (manual and auto), then the
 grade (white balance, lift/gamma/gain, contrast, saturation, in that order), then the tone curve, then
-dither. So the grade works on the display-referred values the curve is about to compress: lift, gain and
+the LUT (below), then dither. So the grade works on the display-referred values the curve is about to compress: lift, gain and
 gamma act on 0..1 the way a colourist expects, and a value the grade pushes past 1 rolls off with the rest.
 
 **Blending two looks** (a cave and the open air, a flashback): there's no built-in blend; lerp the fields
 yourself, `glm::mix` on each, and keep `Enabled` on for both ends so the neutral end stays neutral.
 
-`PostProcessStack::GetStatistics().ColourGradedScenes` counts the scenes that ran a non-neutral grade,
-and the F4 *Post chain* section shows it. A scene file stores it as `"Grade":{...}` under the
-post-process `Settings`.
+### An artist LUT
+
+A 3D look-up table made in a grading tool (Resolve, Photoshop, Affinity) applies a whole look at
+once. Load it with `Texture::CreateColourLutFromFile` ([Textures](textures.md#colour-luts)) and set it
+on the grade:
+
+```cpp
+Texture* look = Texture::CreateColourLutFromFile("luts/dusk.cube");
+post.Settings.Grade.Enabled = true;
+post.Settings.Grade.Lut = look;           // you own it: delete it after the last frame that uses it
+post.Settings.Grade.LutStrength = 0.8f;   // 0 is no LUT, 1 the full look
+```
+
+| `ColourGradeSettings` | Default | Range | Meaning |
+|---|---|---|---|
+| `Lut` | nullptr | | A cubic `RGBA16F` `Texture3D`, 2 to 64 texels a side (what the loader makes). Anything else is ignored, with one warning. Only mip 0 is read. |
+| `LutStrength` | 1 | 0..1 | How much of the LUT's colour replaces the tone-mapped one. |
+
+The LUT runs **after the tone curve**, on the display-referred 0..1 colour, which is what a LUT
+exported from a grading tool expects; the parametric controls above still run before the curve. Each
+colour is looked up at texel centres with trilinear filtering, so an identity LUT changes nothing
+(within 1/255). Make one by grading a screenshot taken with the chain on and no LUT, then exporting a
+`.cube`. Swapping `Lut` between frames, or between cameras in one frame, is cheap: every LUT is
+`RGBA16F`, so the pass only rebinds, and only when the texture's id changes.
+
+`PostProcessStack::GetStatistics().ColourGradedScenes` counts the scenes that ran a non-neutral grade
+or a LUT, and `LutSize` and `LutBytes` give the LUT the last scene sampled (0 for none, or when that
+scene didn't run the chain). The F4 *Post
+chain* section shows both. A scene file stores the grade as `"Grade":{...}` under the post-process
+`Settings`; the LUT is saved as a `res:` name registered with `SceneResources`, and one not registered
+is saved as none, with a warning.
 
 ## What it costs and what differs
 
@@ -518,6 +546,12 @@ which is internal, so a custom shader should treat it as a reference rather than
   not on scene light, and runs only inside the chain (`Enabled` true; FXAA or MSAA alone don't grade).
   One grade per camera, in a fixed order; auto exposure meters the scene before the grade, so a
   brighter grade doesn't make the eye adapt down.
+- The LUT is SDR and display-referred: no HDR-range or log-domain LUTs, and values above 1 after the
+  curve are looked up as 1. `.cube` files must be 3D with a 0..1 domain and 2..64 a side; strip images
+  are 8-bit, N*N by N, read without sRGB decode. Two LUTs don't blend: fade one with `LutStrength`.
+- A `Lut` must stay alive until `End` of every frame whose `Begin` had it set. After you delete it the
+  pass never reads it, but its GPU memory is released only when that camera's target next tone maps or
+  is freed.
 - `PostProcessStack::Begin` callers that draw several cameras into one render target in a varying order
   share exposures between them; the `SceneRenderer` keys each camera by its UUID and is immune. Two such
   callers whose order alternates also cost a little CPU each frame (their targets re-bind).

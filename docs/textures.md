@@ -105,6 +105,27 @@ Texture* exact = Texture::CreateFromHdrFile("env/studio.hdr", TextureFormat::RGB
 - `CreateFromFile` and the `AssetManager` still decode an `.hdr` as 8-bit; use `CreateFromHdrFile`
   for the real values.
 
+## Colour LUTs
+
+```cpp
+Texture* look = Texture::CreateColourLutFromFile("luts/dusk.cube");      // RGBA16F, N x N x N
+Texture* strip = Texture::CreateColourLutFromFile("luts/dusk-strip.png"); // RGBA16F too
+```
+
+- Loads a colour look-up table as an N x N x N `Texture3D` for
+  [`ColourGradeSettings::Lut`](post-processing.md#an-artist-lut). N is 2 to 64. It reads through the
+  virtual file system like `CreateFromFile`, so a packed `.cube` works too.
+- **`.cube`** (Adobe/Resolve, case-insensitive extension): `TITLE`, `#` comments, blank lines, CRLF
+  and a UTF-8 BOM are fine. It must have `LUT_3D_SIZE`; `DOMAIN_MIN` and `DOMAIN_MAX`, when present, must be `0 0 0`
+  and `1 1 1` (`LUT_3D_INPUT_RANGE 0 1` too). Values run red fastest, then green, then blue, and are
+  clamped to 0..65000. The texture is `RGBA16F` with alpha 1. A 1D LUT (`LUT_1D_SIZE`), a wrong count
+  or a stray value is refused.
+- **Any other extension** is read as an 8-bit strip image N*N pixels wide and N tall: tile z (left to
+  right) holds blue z, red rises left to right inside a tile and green from top to bottom. It is read
+  with no sRGB decode and stored as `RGBA16F` with alpha 1, like a `.cube`, so every LUT shares one
+  format (a 64-a-side LUT is 2 MB).
+- A bad file logs an error naming the line and returns `nullptr`. The caller owns the texture.
+
 ## Limits
 
 - **Cube and 3D textures belong to compute and your own shaders.** `Renderer2D`, ImGui and
