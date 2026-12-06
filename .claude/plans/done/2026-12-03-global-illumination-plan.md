@@ -1,4 +1,4 @@
-**Status**: in progress — Phases 1–4 committed; 4b and 5 committed (2026-12-04); open: the owner's GPU cost measurement, Linux/GCC build, Doxygen (owner accepted O1–O10 2026-12-03; designed against master `0c8063f4`)
+**Status**: Done. Phases 1–5 (incl. 4b) merged in PR #391 (`31b2f2f3`, 2026-12-06); GPU-checked by the owner, +0.5 ms GI cost accepted. O1–O10 as recommended; bake-hash follow-up in PR #392.
 
 # Global illumination: baked irradiance probes with day/night channels, DDGI-ready
 

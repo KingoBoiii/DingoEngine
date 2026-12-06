@@ -1,4 +1,4 @@
-**Status**: Phases 1 to 4 built and GPU-verified; PR next, on the owner's word. Owner accepted O1–O11 as recommended (2026-12-04)
+**Status**: Done. Phases 1–4 merged in PR #387 (`7164ecd2`, 2026-12-04); GPU-verified. O1–O11 as recommended.
 
 # Auto exposure: GPU luminance histogram and eye adaptation
 
