@@ -19,6 +19,7 @@
 #include "DingoEngine/Asset/AssetManager.h"
 #include "DingoEngine/Graphics/Animator.h"
 #include "DingoEngine/Scene/AnimationDebug.h"
+#include "DingoEngine/Scene/GlobalIllumination.h"
 #include "DingoEngine/Scene/SceneDebug.h"
 #include "DingoEngine/UI/DingoUI/DingoUIDebug.h"
 #include "DingoEngine/Version.h"
@@ -530,6 +531,154 @@ namespace Dingo::Internal
 			}
 			if (!anyTimer)
 				ImGui::TextDisabled("No Volumetrics or VolumeRaymarch GPU timer has reported yet.");
+		}
+
+		ImGui::Spacing();
+		ImGui::TextUnformatted("Renderer3D global illumination  (most recent scene)");
+		ImGui::Separator();
+		{
+			bool enabled = Internal::Renderer3DAccess::GlobalIlluminationEnabled(mutableRenderer3D);
+			if (ImGui::Checkbox("Irradiance volumes", &enabled))
+				Internal::Renderer3DAccess::SetGlobalIlluminationEnabled(mutableRenderer3D, enabled);
+			bool giOnly = Internal::Renderer3DAccess::GlobalIlluminationDebugView(mutableRenderer3D);
+			if (ImGui::Checkbox("GI only (diffuse ambient, no lights or albedo)", &giOnly))
+				Internal::Renderer3DAccess::SetGlobalIlluminationDebugView(mutableRenderer3D, giOnly);
+			bool probes = Internal::Renderer3DAccess::GlobalIlluminationShowProbes(mutableRenderer3D);
+			if (ImGui::Checkbox("Probe spheres (inactive in red)", &probes))
+				Internal::Renderer3DAccess::SetGlobalIlluminationShowProbes(mutableRenderer3D, probes);
+			float occlusion = Internal::Renderer3DAccess::GlobalIlluminationSpecularOcclusion(mutableRenderer3D);
+			ImGui::SetNextItemWidth(220.0f);
+			if (ImGui::SliderFloat("Specular occlusion", &occlusion, 0.0f, 1.0f, "%.2f"))
+				Internal::Renderer3DAccess::SetGlobalIlluminationSpecularOcclusion(mutableRenderer3D, occlusion);
+
+			const uint32_t debugCount = Internal::Renderer3DAccess::GlobalIlluminationDebugCount(mutableRenderer3D);
+			if (stats3D.GIVolumes == 0 || debugCount == 0)
+				ImGui::TextDisabled("No scene lit with an irradiance volume.");
+			else
+			{
+				ImGui::Text("Volumes    : %u, %u probes%s", stats3D.GIVolumes, stats3D.GIProbes, stats3D.GIComposes ? "   (recomposed)" : "");
+				const uint32_t lights = Internal::Renderer3DAccess::GlobalIlluminationDebugLights(mutableRenderer3D);
+				for (uint32_t v = 0; v < debugCount; ++v)
+				{
+					const auto& debug = Internal::Renderer3DAccess::GlobalIlluminationDebug(mutableRenderer3D, v);
+					ImGui::Text("Volume %u   : %u probes (%u inactive), %u sun keys, %.2f MB", v, debug.Probes, debug.InactiveProbes, debug.SunChannels,
+						static_cast<double>(debug.Bytes) / (1024.0 * 1024.0));
+					for (uint32_t i = 0; i < lights && debug.SunChannels > 0; ++i)
+					{
+						if (debug.SunFade[i] <= 0.0f)
+							ImGui::TextDisabled("  Light %u  : off the baked path", i);
+						else if (debug.SunFirst[i] + 1 >= debug.SunChannels)
+							ImGui::Text("  Light %u  : key %u, fade %.2f", i, debug.SunFirst[i], debug.SunFade[i]);
+						else
+							ImGui::Text("  Light %u  : keys %u/%u at %.2f/%.2f, fade %.2f", i, debug.SunFirst[i], debug.SunFirst[i] + 1,
+								1.0f - debug.SunBlend[i], debug.SunBlend[i], debug.SunFade[i]);
+					}
+				}
+			}
+
+			static std::vector<SceneDebug::GIVolumeRow> s_GIVolumes;
+			static int s_GISelected = 0;
+			static std::unique_ptr<GIBake> s_GIBake;
+			static bool s_GIBaking = false;
+			static uint64_t s_GIBakeScene = 0;
+			static UUID s_GIBakeEntity;
+			static std::string s_GIBakeStatus;
+			static uint64_t s_GIStaleScene = 0;
+			static UUID s_GIStaleEntity;
+			static int s_GIStale = -1;
+			SceneDebug::CollectGIVolumes(s_GIVolumes);
+			if (s_GIVolumes.empty())
+			{
+				if (s_GIBaking)
+				{
+					s_GIBaking = false;
+					s_GIBake.reset();
+					s_GIBakeStatus = "Cancelled: the volume's scene is gone.";
+				}
+				ImGui::TextDisabled("No GIVolumeComponent in a live scene.");
+				if (!s_GIBakeStatus.empty())
+					ImGui::TextUnformatted(s_GIBakeStatus.c_str());
+			}
+			else
+			{
+				s_GISelected = std::clamp(s_GISelected, 0, static_cast<int>(s_GIVolumes.size()) - 1);
+				const SceneDebug::GIVolumeRow& row = s_GIVolumes[static_cast<size_t>(s_GISelected)];
+				ImGui::SetNextItemWidth(260.0f);
+				if (ImGui::BeginCombo("Volume entity", std::format("{} / {}", row.SceneName, row.Name).c_str()))
+				{
+					for (size_t i = 0; i < s_GIVolumes.size(); ++i)
+					{
+						if (ImGui::Selectable(std::format("{} / {}##{}", s_GIVolumes[i].SceneName, s_GIVolumes[i].Name, i).c_str(), static_cast<int>(i) == s_GISelected))
+							s_GISelected = static_cast<int>(i);
+					}
+					ImGui::EndCombo();
+				}
+				const SceneDebug::GIVolumeRow& chosen = s_GIVolumes[static_cast<size_t>(s_GISelected)];
+				if (chosen.Serial != s_GIStaleScene || chosen.Id != s_GIStaleEntity)
+					s_GIStale = -1;
+				if (ImGui::Button("Check staleness"))
+				{
+					s_GIStaleScene = chosen.Serial;
+					s_GIStaleEntity = chosen.Id;
+					s_GIStale = SceneDebug::IsGIVolumeStale(chosen.Serial, chosen.Id) ? 1 : 0;
+				}
+				ImGui::SameLine();
+				if (s_GIStale == 1)
+					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Stale: the geometry or settings changed since the bake");
+				else if (s_GIStale == 0)
+					ImGui::TextUnformatted("Fresh");
+				else
+					ImGui::TextDisabled("Not checked (hashes every static mesh)");
+
+				if (s_GIBaking)
+				{
+					s_GIBake->Step(8.0);
+					const GIBakeState state = s_GIBake->GetState();
+					if (state == GIBakeState::Done)
+					{
+						s_GIBaking = false;
+						s_GIBakeStatus = SceneDebug::ApplyGIBake(*s_GIBake, s_GIBakeScene, s_GIBakeEntity)
+							? "Baked into the volume's data (not saved to its .dgi)." : "Baked, but the entity or its Data is gone.";
+						s_GIStale = -1;
+						s_GIBake.reset();
+					}
+					else if (state == GIBakeState::Failed || state == GIBakeState::Cancelled)
+					{
+						s_GIBaking = false;
+						s_GIBakeStatus = state == GIBakeState::Failed ? "Failed: " + s_GIBake->GetError() : "Cancelled.";
+						s_GIBake.reset();
+					}
+				}
+				if (s_GIBaking)
+				{
+					ImGui::ProgressBar(s_GIBake->GetProgress(), ImVec2(220.0f, 0.0f));
+					ImGui::SameLine();
+					if (ImGui::Button("Cancel"))
+						s_GIBake->Cancel();
+				}
+				else
+				{
+					ImGui::BeginDisabled(!chosen.HasData);
+					if (ImGui::Button("Bake"))
+					{
+						s_GIBakeScene = chosen.Serial;
+						s_GIBakeEntity = chosen.Id;
+						s_GIBake = std::make_unique<GIBake>();
+						s_GIBaking = SceneDebug::StartGIBake(*s_GIBake, chosen.Serial, chosen.Id);
+						s_GIBakeStatus = s_GIBaking ? std::string() : (s_GIBake->GetError().empty() ? "Failed: the scene or the entity is gone." : "Failed: " + s_GIBake->GetError());
+						if (!s_GIBaking)
+							s_GIBake.reset();
+					}
+					ImGui::EndDisabled();
+					if (!chosen.HasData)
+					{
+						ImGui::SameLine();
+						ImGui::TextDisabled("Give it Data first: the bake replaces that volume in place.");
+					}
+				}
+				if (!s_GIBakeStatus.empty())
+					ImGui::TextUnformatted(s_GIBakeStatus.c_str());
+			}
 		}
 
 		ImGui::Spacing();

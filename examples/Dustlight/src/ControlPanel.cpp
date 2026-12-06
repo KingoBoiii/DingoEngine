@@ -172,6 +172,42 @@ namespace Dingo
 			m_Visible = !m_Visible;
 	}
 
+	void ControlPanel::DrawGlobalIllumination(DustlightLayer& layer)
+	{
+		ImGui::SeparatorText("Global illumination");
+		Entity entity = layer.GetGIVolume();
+		if (!entity.IsValid())
+			return;
+
+		GIVolumeComponent& volume = entity.GetComponent<GIVolumeComponent>();
+		if (!volume.Data)
+		{
+			ImGui::TextDisabled("No baked volume: run with --bake-gi");
+			return;
+		}
+
+		ImGui::Checkbox("GI enabled", &volume.Enabled);
+		ImGui::SliderFloat("GI intensity", &volume.Intensity, 0.0f, 4.0f);
+
+		const IrradianceVolumeData& data = volume.Data->GetData();
+		if (m_InactiveForId != volume.Data->GetId() || m_InactiveForGeneration != volume.Data->GetGeneration())
+		{
+			m_InactiveForId = volume.Data->GetId();
+			m_InactiveForGeneration = volume.Data->GetGeneration();
+			m_StaleState = -1;
+			m_InactiveProbes = 0;
+			for (size_t i = 3; i < data.ProbeState.size(); i += 4)
+				m_InactiveProbes += (data.ProbeState[i] & 0x8000u) ? 1u : 0u;
+		}
+		ImGui::Text("Probes %u (%u inactive), %zu channels", data.GetProbeCount(), m_InactiveProbes, data.Channels.size());
+
+		if (ImGui::Button("Check staleness"))
+			m_StaleState = layer.IsGlobalIlluminationStale() ? 1 : 0;
+		ImGui::SameLine();
+		ImGui::TextUnformatted(m_StaleState < 0 ? "not checked" : (m_StaleState ? "stale: re-bake with --bake-gi" : "fresh"));
+		ImGui::TextDisabled("GI only view: F4 > Renderer3D global illumination");
+	}
+
 	void ControlPanel::Draw(DustlightLayer& layer)
 	{
 		if (!m_Visible)
@@ -295,6 +331,8 @@ namespace Dingo
 			if (ImGui::Button(label.c_str()))
 				layer.GetFlyCamera().JumpToPreset(i);
 		}
+
+		DrawGlobalIllumination(layer);
 
 		ImGui::SeparatorText("GPU");
 		TimerRow("Shadows");

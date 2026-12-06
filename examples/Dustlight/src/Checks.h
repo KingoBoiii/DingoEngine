@@ -1,5 +1,7 @@
 #pragma once
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -35,6 +37,8 @@ namespace Dingo
 		};
 
 		void Build(DustlightLayer& layer);
+		void BuildGlobalIlluminationStages(DustlightLayer& layer);
+		void AddLumaStage(DustlightLayer& layer, std::function<void()> enter, std::function<void()> inspect, std::function<void(float)> onLuma);
 		void CheckSunCurve();
 		void Check(bool passed, const std::string& name);
 		void AddAutoExposureStages(DustlightLayer& layer);
@@ -42,6 +46,9 @@ namespace Dingo
 
 	private:
 		std::vector<Stage> m_Stages;
+		Framebuffer* m_Capture = nullptr;
+		std::shared_ptr<int> m_Alive = std::make_shared<int>(0);
+		glm::mat4 m_CaptureViewProjection{ 1.0f };
 		size_t m_Index = 0;
 		int m_Wait = -1;
 		bool m_ReadRequested = false;
@@ -51,6 +58,7 @@ namespace Dingo
 		uint32_t m_StageBakes = 0;
 		int m_ReadyFrames = 0;
 		bool m_SunChecked = false;
+		bool m_AutoExposureWasOn = false;
 		bool m_Built = false;
 		bool m_Done = false;
 		int m_Passed = 0;

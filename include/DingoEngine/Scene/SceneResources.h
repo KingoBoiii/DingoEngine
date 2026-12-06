@@ -12,6 +12,7 @@ namespace Dingo
 	class AudioClip;
 	class AudioEngine;
 	class Environment;
+	class IrradianceVolume;
 	class Font;
 	class Material;
 	class Mesh;
@@ -75,12 +76,13 @@ namespace Dingo
 		bool Add(std::string_view name, Font* font);
 		bool Add(std::string_view name, Model* model);
 		bool Add(std::string_view name, Environment* environment);
+		bool Add(std::string_view name, IrradianceVolume* volume);
 		bool Add(std::string_view name, ParticleEffect* effect);
 		bool Add(std::string_view name, std::shared_ptr<AudioClip> clip);
 		///@}
 
 		/// The object registered as `name`, or null. T is Mesh, Material, Texture, Font, Model,
-		/// Environment, ParticleEffect or AudioClip (see FindAudioClip for shared ownership).
+		/// Environment, IrradianceVolume, ParticleEffect or AudioClip (see FindAudioClip for shared ownership).
 		template<typename T>
 		T* Find(std::string_view name) const;
 		/// The clip registered as `name`, or null.

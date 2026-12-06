@@ -265,6 +265,12 @@ namespace Dingo
 		static constexpr const char* k_VolumetricFogName = "u_VolumetricFog";
 		/// Name of the volume's sampler, when the shader declares its own (Volumetrics.glsl).
 		static constexpr const char* k_VolumetricFogSamplerName = "u_VolumetricFogSampler";
+		/// Name of the storage block of irradiance volume records a shader declares (GlobalIllumination.glsl).
+		static constexpr const char* k_GIVolumesBlockName = "DE_GIVolumes";
+		/// Name of the storage block of composed irradiance probes a shader declares (GlobalIllumination.glsl).
+		static constexpr const char* k_GIProbesBlockName = "DE_GIProbes";
+		/// Names of the four probe visibility atlases a shader declares (GlobalIllumination.glsl).
+		static constexpr const char* k_GIVisibilityNames[4] = { "u_GIVisibility0", "u_GIVisibility1", "u_GIVisibility2", "u_GIVisibility3" };
 
 		// ---- Accessors -------------------------------------------------------
 
@@ -362,6 +368,12 @@ namespace Dingo
 		// are ever passed, so the cached passes stay valid.
 		void SetVolumetricResources(Texture* volume, Sampler* sampler);
 
+		// Binds Renderer3D's irradiance volume records, composed probes and the four visibility atlases
+		// to the shader's DE_GIVolumes, DE_GIProbes and u_GIVisibility0..3, all or none: a shader declares
+		// the whole set (GlobalIllumination.glsl) or none of it. The atlases are sampled with u_EnvironmentSampler.
+		// A change of resources re-points the cached passes' binding sets; it never builds a new pipeline.
+		void SetGlobalIlluminationResources(GraphicsBuffer* volumes, GraphicsBuffer* probes, Texture* const* visibility);
+
 		// Binds Renderer3D's per-mesh surface records to the shader's DE_ObjectData storage block.
 		// Another buffer only re-points the cached passes' binding sets, so the renderer can grow it
 		// without new pipelines.
@@ -419,6 +431,10 @@ namespace Dingo
 		Sampler*             m_EnvironmentSampler = nullptr;
 		Texture*             m_VolumetricFog      = nullptr;
 		Sampler*             m_VolumetricSampler  = nullptr;
+		GraphicsBuffer*      m_GIVolumes          = nullptr;
+		GraphicsBuffer*      m_GIProbes           = nullptr;
+		Texture*             m_GIVisibility[4]    = {};
+		uint64_t             m_GIIds[6]           = {};
 		GraphicsBuffer*      m_ObjectBuffer       = nullptr;
 		uint64_t             m_ObjectBufferId     = 0;
 		GraphicsBuffer*      m_InstanceBuffer     = nullptr;

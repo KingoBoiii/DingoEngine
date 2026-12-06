@@ -1,5 +1,7 @@
 #include "SceneFilesTest.h"
 
+#include "DingoEngine/Graphics/IrradianceVolumeFormat.h"
+
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -63,6 +65,18 @@ namespace
 		Entity Anchor, Pendulum, Exotic, Crate2D, Capsule, Walker, Rig, Lamp, Bulb, Hand, Sun, Environment, Duck, Fox, Label, Fountain, Speaker;
 	};
 
+	IrradianceVolumeData TinyVolumeData()
+	{
+		IrradianceVolumeData data;
+		data.Counts = glm::uvec3(1u);
+		data.Channels = { GIChannel{ GIChannelKind::Sky, glm::vec3(0.0f) }, GIChannel{ GIChannelKind::Static, glm::vec3(0.0f) } };
+		data.VisibilityTilesPerRow = 1;
+		data.ProbeState.assign(4, 0);
+		data.ChannelSh.assign(data.Channels.size() * Internal::k_DgiShWords, 0);
+		data.Visibility.assign(static_cast<size_t>(data.GetVisibilityWidth()) * data.GetVisibilityHeight() * 2, 0);
+		return data;
+	}
+
 	struct Props
 	{
 		Mesh* Box = nullptr;
@@ -73,6 +87,7 @@ namespace
 		Model* Duck = nullptr;
 		Model* Fox = nullptr;
 		Environment* Sky = nullptr;
+		IrradianceVolume* GIVolume = nullptr;
 		ParticleEffect* Effect = nullptr;
 		std::shared_ptr<AudioClip> Clip;
 		AudioBusId Bus = k_InvalidBus;
@@ -412,6 +427,24 @@ namespace
 		volume.Enabled = !volume.Enabled;
 		s.Environment.AddComponent<FogVolumeComponent>(volume);
 
+		GIVolumeComponent giVolume;
+		giVolume.Size = { 9.5f, 3.5f, 6.5f };
+		giVolume.Spacing = { 1.5f, 0.75f, 2.0f };
+		giVolume.Data = props.GIVolume;
+		giVolume.Intensity = 1.75f;
+		giVolume.NormalBias = 0.35f;
+		giVolume.ViewBias = 0.15f;
+		giVolume.Priority = 7;
+		giVolume.PathTolerance = 12.5f;
+		giVolume.Enabled = !giVolume.Enabled;
+		giVolume.Bake.RaysPerProbe = 512u;
+		giVolume.Bake.Bounces = 5u;
+		giVolume.Bake.SunAngles = 11u;
+		giVolume.Bake.Seed = 1234u;
+		giVolume.Bake.IncludeEmissive = !giVolume.Bake.IncludeEmissive;
+		giVolume.Bake.SunDirections = { glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.6f, -0.8f, 0.0f) };
+		s.Environment.AddComponent<GIVolumeComponent>(giVolume);
+
 		AudioListenerComponent listener;
 		listener.Primary = !listener.Primary;
 		s.Environment.AddComponent<AudioListenerComponent>(listener);
@@ -633,17 +666,19 @@ namespace Dingo
 		props.Fox = assets.GetModel(assets.Load("models/Fox/Fox.gltf"));
 		props.Clip = assets.GetAudioClip(assets.Load("audio/beep.wav"));
 		props.Sky = m_Sky;
+		m_GIVolume = IrradianceVolume::Create(TinyVolumeData());
+		props.GIVolume = m_GIVolume;
 		props.Effect = m_Effect;
 		props.Bus = m_Bus;
-		const bool assetsLoaded = props.Picture && props.Typeface && props.Duck && props.Duck->GetSubMeshCount() > 0 && props.Fox && props.Clip && m_Skin && m_Sky && m_Effect && m_Bus != k_InvalidBus;
+		const bool assetsLoaded = props.Picture && props.Typeface && props.Duck && props.Duck->GetSubMeshCount() > 0 && props.Fox && props.Clip && m_Skin && m_Sky && m_GIVolume && m_Effect && m_Bus != k_InvalidBus;
 		Check(assetsLoaded, "setup: the texture, font, models, clip, material, sky, effect and bus exist");
 		if (!assetsLoaded)
 			return;
 		props.Skin = m_Skin;
 
 		m_Resources = new SceneResources(&assets, &audio);
-		Check(m_Resources->Add("skin", props.Skin) && m_Resources->Add("sky", m_Sky) && m_Resources->Add("sparks", m_Effect),
-			"resources: a material, a sky and a particle effect register by name");
+		Check(m_Resources->Add("skin", props.Skin) && m_Resources->Add("sky", m_Sky) && m_Resources->Add("gi", m_GIVolume) && m_Resources->Add("sparks", m_Effect),
+			"resources: a material, a sky, an irradiance volume and a particle effect register by name");
 
 		const std::filesystem::path directory = TestTempDirectory("scene-files");
 		const std::filesystem::path file = directory / FileSystem::PathFromUtf8("scene.json");
@@ -818,6 +853,12 @@ namespace Dingo
 			&& x.NightAmbientIntensity == y.NightAmbientIntensity && x.Enabled == y.Enabled; }), "fields: DayNightCycle");
 		Check(ComponentsMatch<FogVolumeComponent>(a.Environment, twinOf(a.Environment), [](const FogVolumeComponent& x, const FogVolumeComponent& y)
 		{ return SameFogVolume(x.Settings, y.Settings) && x.Enabled == y.Enabled; }), "fields: FogVolume");
+		Check(ComponentsMatch<GIVolumeComponent>(a.Environment, twinOf(a.Environment), [&](const GIVolumeComponent& x, const GIVolumeComponent& y)
+		{ return x.Data == m_GIVolume && y.Data == m_GIVolume && x.Size == y.Size && x.Spacing == y.Spacing && x.Intensity == y.Intensity
+			&& x.NormalBias == y.NormalBias && x.ViewBias == y.ViewBias && x.Priority == y.Priority && x.PathTolerance == y.PathTolerance
+			&& x.Enabled == y.Enabled && x.Bake.RaysPerProbe == y.Bake.RaysPerProbe && x.Bake.Bounces == y.Bake.Bounces
+			&& x.Bake.SunAngles == y.Bake.SunAngles && x.Bake.Seed == y.Bake.Seed && x.Bake.IncludeEmissive == y.Bake.IncludeEmissive
+			&& y.Bake.SunDirections.size() == 2 && x.Bake.SunDirections == y.Bake.SunDirections; }), "fields: GIVolume, with its irradiance volume reference");
 		Check(ComponentsMatch<AudioListenerComponent>(a.Environment, twinOf(a.Environment), [](const AudioListenerComponent& x, const AudioListenerComponent& y)
 		{ return x.Primary == y.Primary; }), "fields: AudioListener");
 
@@ -981,6 +1022,8 @@ namespace Dingo
 		m_Effect = nullptr;
 		delete m_Sky;
 		m_Sky = nullptr;
+		delete m_GIVolume;
+		m_GIVolume = nullptr;
 
 		std::error_code ec;
 		std::filesystem::remove_all(FileSystem::PathFromUtf8(m_FilePath).parent_path(), ec);

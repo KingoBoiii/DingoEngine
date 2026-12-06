@@ -428,6 +428,7 @@ namespace Dingo
 			.SetDimension(TextureDimension::TextureCube));
 		m_IblIrradiance = GraphicsBuffer::CreateStorageBuffer(Internal::k_IblIrradianceBytes, "Renderer3D_IblIrradiance");
 		Internal::GetBrdfLut();
+		CreateGlobalIlluminationResources();
 
 		const uint16_t noFogTexel[4] = { 0x0000, 0x0000, 0x0000, 0x3C00 };
 		m_VolumetricIntegrated = Texture::Create(TextureParams()
@@ -600,6 +601,7 @@ namespace Dingo
 		delete m_RaymarchCompositeShader;
 		m_RaymarchCompositeShader = nullptr;
 		DestroyVolumetricResources();
+		DestroyGlobalIlluminationResources();
 		DestroyAndDelete(m_VolumetricIntegrated);
 		DestroyAndDelete(m_VolumetricDataBuffer);
 		DestroyAndDelete(m_FogVolumeBuffer);
@@ -735,6 +737,10 @@ namespace Dingo
 			m_CameraData.EnvironmentParams = glm::vec4(1.0f, environment.Intensity * environment.LightingIntensity, std::cos(radians), std::sin(radians));
 		}
 		PrepareVolumetrics(perspective);
+		{
+			DE_PROFILE_SCOPE("Renderer3D::PrepareGlobalIllumination");
+			PrepareGlobalIllumination();
+		}
 		m_Statistics.Fogged = m_CameraData.FogParams.w > 0.5f && perspective;
 		if (m_Statistics.Fogged)
 		{
@@ -811,6 +817,7 @@ namespace Dingo
 				Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler, m_ShadowLayer ? m_ShadowLayer->GetDepthAttachment() : m_PlaceholderShadowAtlas);
 				Internal::MaterialAccess::SetEnvironmentResources(material, m_IblIrradiance, m_IblSpecular, Internal::GetBrdfLut(), Renderer::GetClampSampler());
 				Internal::MaterialAccess::SetVolumetricResources(material, m_VolumetricIntegrated, Renderer::GetClampSampler());
+				BindGlobalIllumination(material);
 				Internal::MaterialAccess::SetObjectBuffer(material, m_ObjectBuffer);
 				if (instanced)
 				{
@@ -842,6 +849,7 @@ namespace Dingo
 		}
 
 		DrawSkinnedSubmissions();
+		DrawGlobalIlluminationProbes();
 		if (drawSky && !skyFirst)
 			m_Statistics.Skybox = DrawSkybox(environment);
 		DrawVolumeRaymarch(shadowAtlas);
@@ -2044,6 +2052,7 @@ namespace Dingo
 			Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler, m_ShadowLayer ? m_ShadowLayer->GetDepthAttachment() : m_PlaceholderShadowAtlas);
 			Internal::MaterialAccess::SetEnvironmentResources(material, m_IblIrradiance, m_IblSpecular, Internal::GetBrdfLut(), Renderer::GetClampSampler());
 			Internal::MaterialAccess::SetVolumetricResources(material, m_VolumetricIntegrated, Renderer::GetClampSampler());
+			BindGlobalIllumination(material);
 			Internal::MaterialAccess::SetObjectBuffer(material, m_ObjectBuffer);
 			const VertexLayout& layout = IsLitShader(material->GetShader()) ? m_LitLayout : m_Layout;
 			Renderer::DrawIndexed(material, layout, m_ArenaVertexBuffer, m_ArenaIndexBuffer, draw.IndexCount, 1, draw.FirstIndex);
@@ -2576,6 +2585,7 @@ namespace Dingo
 		Internal::MaterialAccess::SetShadowResources(material, m_ShadowDataBuffer, shadowAtlas, m_ShadowSampler, m_ShadowLayer ? m_ShadowLayer->GetDepthAttachment() : m_PlaceholderShadowAtlas);
 		Internal::MaterialAccess::SetEnvironmentResources(material, m_IblIrradiance, m_IblSpecular, Internal::GetBrdfLut(), Renderer::GetClampSampler());
 		Internal::MaterialAccess::SetVolumetricResources(material, m_VolumetricIntegrated, Renderer::GetClampSampler());
+		BindGlobalIllumination(material);
 		Internal::MaterialAccess::SetObjectBuffer(material, m_ObjectBuffer);
 
 		// The skinned vertices exist only on the GPU, so a two-sided mesh's sides are split by culling:
@@ -3164,6 +3174,8 @@ namespace Dingo
 		ClearFog();
 		ClearVolumetricFog();
 		m_FogVolumes.clear();
+		m_GIVolumes.clear();
+		m_CameraData.GIParams = glm::vec4(0.0f);
 		ClearEnvironment();
 	}
 

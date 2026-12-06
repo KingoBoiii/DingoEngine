@@ -3,6 +3,7 @@
 #include "LaunchOptions.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace
 {
@@ -14,6 +15,9 @@ namespace
 	constexpr int k_FreezeHoldSteps = 90;
 	constexpr int k_HeldCostFrames = 600;
 	constexpr float k_FreezeStep = 1.0f / 60.0f;
+	constexpr const char* k_GIAsset = "gi/hall.dgi";
+	constexpr const char* k_GISavePath = "assets/gi/hall.dgi";
+	constexpr int k_GISunKeys = 8;
 
 	PostProcessSettings MakePostSettings()
 	{
@@ -49,6 +53,8 @@ namespace Dingo
 		m_Props.Build(*m_Scene);
 		m_Environments.Build(*m_Scene);
 
+		BuildGlobalIllumination();
+
 		m_Ambient = m_Scene->CreateEntity("Ambient");
 		m_Ambient.AddComponent<AmbientLightComponent>(AmbientLightComponent(glm::vec3(0.6f, 0.65f, 0.8f), 0.15f));
 
@@ -64,12 +70,23 @@ namespace Dingo
 		SetEnvironment(options.Environment);
 		SetSunTime(options.TimeHours);
 		SetRaymarchEnabled(!options.NoRaymarch);
+		if (options.BakeGI)
+		{
+			if (!BakeGlobalIllumination())
+				DE_ERROR("Dustlight: --bake-gi failed, {} was not written", k_GISavePath);
+			Application::Get().Close();
+		}
+		else
+		{
+			LoadGlobalIllumination();
+		}
 		m_SceneManager.SetActiveScene(k_SceneName);
 	}
 
 	void DustlightLayer::OnDetach()
 	{
 		m_Checks.Release();
+		m_CaptureTarget = nullptr;
 		m_Environments.Release();
 		if (Scene* active = m_SceneManager.GetActiveScene())
 			active->OnStop();
@@ -103,7 +120,10 @@ namespace Dingo
 			if (options.Freeze)
 				++m_FrozenSteps;
 		}
-		m_SceneManager.OnRender();
+		if (m_CaptureTarget)
+			SceneRenderer(Application::Get().GetRenderer2D(), Application::Get().GetRenderer3D()).Render(*m_Scene, m_CaptureTarget);
+		else
+			m_SceneManager.OnRender();
 		if (options.Check)
 			m_Checks.AfterRender(*this);
 	}
@@ -118,6 +138,11 @@ namespace Dingo
 	void DustlightLayer::OnImGuiRender()
 	{
 		m_Panel.Draw(*this);
+	}
+
+	bool DustlightLayer::IsGlobalIlluminationStale() const
+	{
+		return m_Scene && m_GIVolume.IsValid() && m_Scene->IsGlobalIlluminationStale(m_GIVolume);
 	}
 
 	bool DustlightLayer::IsLanternEnabled() const
@@ -229,6 +254,59 @@ namespace Dingo
 		sun.ShadowStrength = 1.0f;
 		sun.SourceAngle = GetLaunchOptions().SunAngle;
 		sun.VolumetricIntensity = k_ShaftIntensity;
+	}
+
+	void DustlightLayer::BuildGlobalIllumination()
+	{
+		GIVolumeComponent volume(
+			{ 2.0f * RoomLayout::k_HalfWidth, RoomLayout::k_Height, 2.0f * RoomLayout::k_HalfLength },
+			glm::vec3(1.0f));
+		for (int i = 0; i < k_GISunKeys; ++i)
+		{
+			const float u = static_cast<float>(i) / static_cast<float>(k_GISunKeys - 1);
+			volume.Bake.SunDirections.push_back(SunCycle::Evaluate(SunCycle::k_DawnHours + u * (SunCycle::k_DuskHours - SunCycle::k_DawnHours)).Direction);
+		}
+
+		m_GIVolume = m_Scene->CreateEntity("HallGI");
+		m_GIVolume.AddComponent<Transform3DComponent>().Position = { 0.0f, RoomLayout::k_Height * 0.5f, 0.0f };
+		m_GIVolume.AddComponent<GIVolumeComponent>(volume);
+	}
+
+	void DustlightLayer::LoadGlobalIllumination()
+	{
+		if (!VirtualFileSystem::Exists(k_GIAsset))
+		{
+			DE_WARN("Dustlight: {} is missing, running without global illumination (bake it with --bake-gi)", k_GIAsset);
+			m_GIVolume.GetComponent<GIVolumeComponent>().Enabled = false;
+			return;
+		}
+
+		AssetManager& assets = Application::Get().GetAssetManager();
+		IrradianceVolume* data = assets.GetIrradianceVolume(assets.Load(k_GIAsset));
+		if (!data)
+			DE_WARN("Dustlight: {} did not load, running without global illumination", k_GIAsset);
+		m_GIVolume.GetComponent<GIVolumeComponent>().Data = data;
+	}
+
+	bool DustlightLayer::BakeGlobalIllumination()
+	{
+		GIBake bake;
+		const auto begin = std::chrono::steady_clock::now();
+		if (!bake.Start(*m_Scene, m_GIVolume) || !bake.Run() || bake.GetState() != GIBakeState::Done)
+		{
+			DE_ERROR("Dustlight: the global illumination bake did not finish (state {}, error '{}')", static_cast<int>(bake.GetState()), bake.GetError());
+			return false;
+		}
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+
+		const IrradianceVolumeData& data = *bake.GetResult();
+		if (!data.Save(k_GISavePath))
+		{
+			DE_ERROR("Dustlight: could not write {}", k_GISavePath);
+			return false;
+		}
+		DE_INFO("Dustlight: baked {} probes with {} channels in {:.0f} ms and wrote {}", data.GetProbeCount(), data.Channels.size(), milliseconds, k_GISavePath);
+		return true;
 	}
 
 	void DustlightLayer::BuildFog()

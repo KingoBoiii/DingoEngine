@@ -26,7 +26,7 @@ namespace Dingo
 		m_SupportedSampleCounts = m_FormatSampleCounts[static_cast<size_t>(TextureFormat::RGBA8_UNORM)]
 			& m_FormatSampleCounts[static_cast<size_t>(TextureFormat::RGBA16F)] & m_FormatSampleCounts[static_cast<size_t>(TextureFormat::D32)];
 
-		static constexpr const char* k_FormatNames[] = { "Unknown", "RGBA8_UNORM", "RGBA32F", "RGBA16F", "R11G11B10F", "R8", "R16F", "R32F", "D32" };
+		static constexpr const char* k_FormatNames[] = { "Unknown", "RGBA8_UNORM", "RGBA32F", "RGBA16F", "R11G11B10F", "R8", "R16F", "R32F", "D32", "RG16F" };
 		static_assert(std::size(k_FormatNames) == static_cast<size_t>(TextureFormat::Count), "name every TextureFormat");
 
 		const auto describe = [](uint32_t mask)
