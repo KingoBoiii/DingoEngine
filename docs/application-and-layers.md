@@ -494,6 +494,11 @@ fire the gun.
   press can reach the game on the frame the pointer first enters a window.
 - **`ImGuiParams::BlockGameInput`** (default `true`) turns this off when `false`: for a tool whose
   game view is itself an ImGui window, where ImGui always holds the mouse.
+- **`UI::WantsKeyboard()` and `UI::WantsMouse()`** (`DingoEngine/UI/UI.h`, v1.5) say whether ImGui
+  holds the keyboard or the mouse, with the same frame-late answer as above. Call them from
+  `OnUpdate` to skip a shortcut while a text field or a Ctrl-clicked slider is being typed into,
+  most of all when `BlockGameInput` is `false`. Both are `false` while the ImGui backend isn't
+  running (`EnableImGui` and `EnableDebugOverlays` both `false`, or headless).
 - **DingoUI** (`ApplicationParams::DingoUI`, a `DingoUIParams`; `Enabled` by default) sits under
   ImGui and over the overlays you push in the constructor or `OnInitialize`: a press or scroll over
   one of its blocking panels is marked `Handled`. Both engine layers are pushed at the end of
