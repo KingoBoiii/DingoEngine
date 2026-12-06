@@ -1,7 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Asset/Pack/PackReader.h"
 
-#include "DingoEngine/Asset/Pack/Crc32.h"
+#include "DingoEngine/Core/Crc32.h"
 #include "DingoEngine/Asset/Pack/Deflate.h"
 
 #include <cstring>

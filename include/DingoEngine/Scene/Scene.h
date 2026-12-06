@@ -275,6 +275,18 @@ namespace Dingo
 		/// FogComponent on any other camera's entity never does. An invalid camera is no camera.
 		void SubmitLights(Renderer3D& renderer, Entity camera, bool shadowProbes = true);
 
+		/// True when `volume`'s GIVolumeComponent::Data was baked (GIBake) from another box, spacing, bake
+		/// settings, sun path or static geometry than the scene holds now: a static mesh moved relative to
+		/// the volume, changed its mesh, colour, material colours or emission, or was added or removed.
+		/// Only the meshes the bake gathers count (GIBake): entity order and static meshes beyond one volume
+		/// diagonal don't, so a saved and reloaded scene, or a room prefab placed elsewhere, stays fresh.
+		/// The pixels of a material's textures are not compared, and a sun taken from a
+		/// DirectionalLightComponent counts as it points now, so a scripted sun turns it stale as it moves.
+		/// False without the component or Data.
+		/// Hashes every static mesh: a tool's check, not a per-frame one. In Debug builds OnStart warns
+		/// once for each stale volume.
+		bool IsGlobalIlluminationStale(Entity volume) const;
+
 		/// How much of a light component's light reaches `point` past the shadows the scene draws:
 		/// 1 lit, 0 in its shadow (ShadowStrength of the way). The renderer's own shadow lookup
 		/// works it out on the GPU (Renderer3D::AddShadowProbe), so the shadow a player sees is the
@@ -673,6 +685,7 @@ namespace Dingo
 		friend class SceneManager;
 		friend class SceneRenderer;
 		friend class SceneSerializer;
+		friend class GIBake;
 	};
 
 	template<typename T>

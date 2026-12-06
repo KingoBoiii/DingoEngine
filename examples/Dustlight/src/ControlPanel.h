@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace Dingo
 {
 
@@ -14,6 +16,13 @@ namespace Dingo
 		void Draw(DustlightLayer& layer);
 
 	private:
+		void DrawGlobalIllumination(DustlightLayer& layer);
+
+	private:
+		uint64_t m_InactiveForId = 0;
+		uint64_t m_InactiveForGeneration = 0;
+		uint32_t m_InactiveProbes = 0;
+		int m_StaleState = -1;
 		bool m_Visible = true;
 		int m_RaymarchResolution = 0;
 		float m_RoomDensity = 0.1f;

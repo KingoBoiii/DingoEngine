@@ -7,6 +7,7 @@
 #include "DingoEngine/Asset/AssetManager.h"
 #include "DingoEngine/Asset/AssetMetadata.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/Model.h"
 
 #include <atomic>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -75,6 +77,7 @@ namespace Dingo
 			uint32_t Channels = 0;
 			std::shared_ptr<AudioClip> Clip; // decoded audio payload
 			std::vector<uint16_t> HalfPixels; // decoded environment payload, RGBA16F, Width x Height
+			std::optional<IrradianceVolumeData> Volume; // decoded irradiance volume payload
 			std::string DebugName;
 			bool IsReload = false;
 		};
@@ -122,6 +125,7 @@ namespace Dingo
 			std::unordered_map<AssetHandle, Font*> Fonts;
 			std::unordered_map<AssetHandle, std::shared_ptr<AudioClip>> AudioClips;
 			std::unordered_map<AssetHandle, Environment*> Environments;
+			std::unordered_map<AssetHandle, IrradianceVolume*> IrradianceVolumes;
 			std::unordered_map<AssetHandle, Prefab*> Prefabs;
 
 			std::thread Worker;

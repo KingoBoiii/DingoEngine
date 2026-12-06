@@ -12,6 +12,7 @@
 #include "DingoEngine/Asset/PrefabAccess.h"
 #include "DingoEngine/Graphics/Model.h"
 #include "DingoEngine/Graphics/Material.h"
+#include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/Particles.h"
 #include "DingoEngine/Audio/AudioEngine.h"
 
@@ -313,11 +314,11 @@ namespace Dingo
 		template<typename T>
 		inline constexpr bool k_IsResource = std::same_as<T, Mesh> || std::same_as<T, Material> || std::same_as<T, Texture>
 			|| std::same_as<T, Font> || std::same_as<T, Model> || std::same_as<T, Environment>
-			|| std::same_as<T, ParticleEffect> || std::same_as<T, AudioClip>;
+			|| std::same_as<T, IrradianceVolume> || std::same_as<T, ParticleEffect> || std::same_as<T, AudioClip>;
 
 		template<typename T>
 		inline constexpr bool k_IsAssetBacked = std::same_as<T, Mesh> || std::same_as<T, Texture> || std::same_as<T, Font>
-			|| std::same_as<T, Model> || std::same_as<T, Environment> || std::same_as<T, AudioClip>;
+			|| std::same_as<T, Model> || std::same_as<T, Environment> || std::same_as<T, IrradianceVolume> || std::same_as<T, AudioClip>;
 
 		template<typename F>
 		struct ResourceField
@@ -351,6 +352,7 @@ namespace Dingo
 			else if constexpr (std::same_as<T, Font>) return "font";
 			else if constexpr (std::same_as<T, Model>) return "model";
 			else if constexpr (std::same_as<T, Environment>) return "environment";
+			else if constexpr (std::same_as<T, IrradianceVolume>) return "irradiance volume";
 			else if constexpr (std::same_as<T, ParticleEffect>) return "particle effect";
 			else return "audio clip";
 		}
@@ -361,6 +363,7 @@ namespace Dingo
 			if constexpr (std::same_as<T, Texture>) return AssetType::Texture2D;
 			else if constexpr (std::same_as<T, Font>) return AssetType::Font;
 			else if constexpr (std::same_as<T, Environment>) return AssetType::Environment;
+			else if constexpr (std::same_as<T, IrradianceVolume>) return AssetType::IrradianceVolume;
 			else if constexpr (std::same_as<T, AudioClip>) return AssetType::AudioClip;
 			else return AssetType::Model;
 		}
@@ -725,6 +728,14 @@ namespace Dingo
 					Sub(key, *field);
 			}
 
+			void Vec3List(std::string_view key, const std::vector<glm::vec3>& items)
+			{
+				SaveData array = SaveData::MakeArray();
+				for (const glm::vec3& item : items)
+					array.Push(Put(item));
+				Out[key] = std::move(array);
+			}
+
 			template<typename F>
 			void List(std::string_view key, const std::vector<F>& items)
 			{
@@ -781,6 +792,37 @@ namespace Dingo
 					Fields<F>::Visit(io, item);
 					io.WarnUnknown();
 					field = item;
+				}
+			}
+
+			void Vec3List(std::string_view key, std::vector<glm::vec3>& items)
+			{
+				Seen.push_back(key);
+				const SaveData* value = In.Find(key);
+				if (!value)
+					return;
+				if (!value->IsArray())
+				{
+					Ctx.Warn("'" + std::string(key) + "' in " + Ctx.Component + " is not a list of [x, y, z]; it keeps its default");
+					return;
+				}
+
+				items.clear();
+				for (size_t i = 0; i < value->Size(); i++)
+				{
+					const SaveData& element = value->At(i);
+					if (!element.IsArray() || element.Size() != 3)
+					{
+						Ctx.Warn("'" + std::string(key) + "' in " + Ctx.Component + " has an entry that is not [x, y, z]; it is skipped");
+						continue;
+					}
+					const glm::vec3 item = element.AsVec3(glm::vec3(0.0f));
+					if (!std::isfinite(item.x) || !std::isfinite(item.y) || !std::isfinite(item.z))
+					{
+						Ctx.Warn("'" + std::string(key) + "' in " + Ctx.Component + " has a non-finite entry; it is skipped");
+						continue;
+					}
+					items.push_back(item);
 				}
 			}
 
@@ -1000,6 +1042,21 @@ namespace Dingo
 				io("NoiseMin", c.NoiseMin);
 				io("NoiseMax", c.NoiseMax);
 				io("ShadowSoftness", c.ShadowSoftness);
+			}
+		};
+
+		template<> struct Fields<GIBakeSettings>
+		{
+			static_assert(sizeof(GIBakeSettings) - sizeof(std::vector<glm::vec3>) == 24, "GIBakeSettings changed: add the new field to its list below");
+
+			template<typename Io, typename C> static void Visit(Io& io, C& c)
+			{
+				io("RaysPerProbe", c.RaysPerProbe);
+				io("Bounces", c.Bounces);
+				io("SunAngles", c.SunAngles);
+				io("Seed", c.Seed);
+				io("IncludeEmissive", c.IncludeEmissive);
+				io.Vec3List("SunDirections", c.SunDirections);
 			}
 		};
 
@@ -1625,6 +1682,26 @@ namespace Dingo
 			{
 				io.Sub("Settings", c.Settings);
 				io("Enabled", c.Enabled);
+			}
+		};
+
+		template<> struct BuiltinSerializer<GIVolumeComponent> : Row<RowKind::Full>
+		{
+			static constexpr const char* Name = "GIVolume";
+			static_assert(sizeof(GIVolumeComponent) - sizeof(std::vector<glm::vec3>) == 80, "GIVolumeComponent changed: add the new field to its list below");
+
+			template<typename Io, typename C> static void Visit(Io& io, C& c)
+			{
+				io("Size", c.Size);
+				io("Spacing", c.Spacing);
+				io("Data", c.Data);
+				io("Intensity", c.Intensity);
+				io("NormalBias", c.NormalBias);
+				io("ViewBias", c.ViewBias);
+				io("Priority", c.Priority);
+				io("PathTolerance", c.PathTolerance);
+				io("Enabled", c.Enabled);
+				io.Sub("Bake", c.Bake);
 			}
 		};
 

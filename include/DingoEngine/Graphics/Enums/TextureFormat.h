@@ -23,6 +23,7 @@ namespace Dingo
 		R16F,
 		R32F,
 		D32, ///< 32-bit float depth; sampled only with TextureParams::IsShaderResource.
+		RG16F, ///< two 16-bit float channels; sampled, not a render target.
 
 		Count ///< The number of formats, not a format.
 	};
@@ -40,6 +41,7 @@ namespace Dingo
 			case TextureFormat::R16F:        return 2;
 			case TextureFormat::R32F:        return 4;
 			case TextureFormat::D32:         return 4;
+			case TextureFormat::RG16F:       return 4;
 			default:                         return 0;
 		}
 	}

@@ -86,7 +86,7 @@ SceneSerializer::RegisterScript<Greeter>("Greeter");
 
 ## Resource references
 
-A component that holds a pointer (`SpriteRenderer`, `Text`, `Skybox`, `MeshRenderer`, `SkinnedMeshRenderer`, `MeshCollider3D`, `ParticleEmitter`) or a shared clip and bus (`AudioSource`) is written as text, and read back through a `SceneResources`. Pass one to `Save` and `Load` (or `ToSaveData` and `FromSaveData`):
+A component that holds a pointer (`SpriteRenderer`, `Text`, `Skybox`, `GIVolume`, `MeshRenderer`, `SkinnedMeshRenderer`, `MeshCollider3D`, `ParticleEmitter`) or a shared clip and bus (`AudioSource`) is written as text, and read back through a `SceneResources`. Pass one to `Save` and `Load` (or `ToSaveData` and `FromSaveData`):
 
 ```cpp
 AssetManager& assets = Application::Get().GetAssetManager();
@@ -107,7 +107,7 @@ A field is written as one of four references, tried in this order, and a null po
 |---|---|---|
 | `res:<name>` | the object is registered with `SceneResources::Add` | the registered object |
 | `box:w,h,d` / `sphere:r,rings,segments` | the mesh came from `Mesh::CreateBox` or `Mesh::CreateSphere` (`Mesh::GetPrimitive`) | a mesh owned by the `SceneResources`, one per distinct set of numbers and shared by every field that names it. Sizes go up to `SceneResources::k_MaxPrimitiveExtent` and rings and segments to `SceneResources::k_MaxSphereDivisions` (1024); a bigger number reads as null with a warning, and a bigger primitive mesh is written like any unregistered mesh |
-| `asset:<path>` | the AssetManager loaded it (`AssetManager::FindHandle`): a texture, font, model, environment or audio clip | `AssetManager::Load(path)`, which returns the loaded object when it is already loaded |
+| `asset:<path>` | the AssetManager loaded it (`AssetManager::FindHandle`): a texture, font, model, environment, irradiance volume (`.dgi`) or audio clip | `AssetManager::Load(path)`, which returns the loaded object when it is already loaded |
 | `asset:<path>#<n>` | a `Mesh` field whose mesh is the n-th submesh of a loaded model (`AssetManager::FindModelOfMesh`) | the model's n-th mesh, so a `MeshCollider3D` or a `MeshRenderer` can use a model's geometry |
 
 An object that has no reference (a mesh from `Mesh::Create`, a material or effect never registered) is left out with one warning per entity that names the field and the entity, and the file has no such key. A warning raised while a scene is saved or loaded ends with the entity it concerns, its name and UUID, e.g. `[entity 'Crate' 4471092815]`. An `AudioSource` bus is written by its name (`"Bus": "SFX"`) unless it is the master bus, and read with `AudioEngine::FindBus`; a bus that no longer exists reads as the master bus with one warning.

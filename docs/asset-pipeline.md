@@ -117,6 +117,7 @@ Asset types are inferred from the file extension:
 | `Font` | `.ttf` `.otf` |
 | `AudioClip` | `.wav` `.ogg` `.mp3` |
 | `Environment` | `.hdr` (v1.3: a panorama baked to a cube map, see [Environment](environment.md); packs like any file) |
+| `IrradianceVolume` | `.dgi` (a baked irradiance volume, see [Global illumination](global-illumination.md); packs like any file) |
 | `Prefab` | `.dprefab` (an entity tree saved by `SceneSerializer::SavePrefab` and spawned with `Scene::Instantiate`, see [Scene files and prefabs](scene-files.md#prefabs); packs like any file) |
 
 A submesh's `DiffuseTexture` is its material's first diffuse image, from a file
@@ -329,13 +330,13 @@ frees the object while game code may still hold the pointer it was handed.
 | `Import(path)` | Register only (no load). `k_InvalidAsset` for unknown extensions. |
 | `Load(path)` | Register + load now (unless a background load is already in flight). |
 | `LoadAsync(path)` | Register + load in the background. |
-| `Reload(handle)` | Synchronous reload. Textures, shaders, models, environments and prefabs refresh **in place** (pointers stay valid); fonts and audio clips are recreated. No-op while a load is in flight. |
+| `Reload(handle)` | Synchronous reload. Textures, shaders, models, environments, irradiance volumes and prefabs refresh **in place** (pointers stay valid); fonts and audio clips are recreated. No-op while a load is in flight. |
 | `Unload(handle)` | Free the object, keep the registration. Invalidates borrowed pointers. |
 | `Remove(handle)` | Free + forget. |
-| `GetTexture/GetShader/GetModel/GetFont/GetEnvironment/GetPrefab/GetAudioClip(handle)` | Typed access; `nullptr`/empty until the asset has a loaded object. An in-place reload keeps serving the live pointer. |
+| `GetTexture/GetShader/GetModel/GetFont/GetEnvironment/GetIrradianceVolume/GetPrefab/GetAudioClip(handle)` | Typed access; `nullptr`/empty until the asset has a loaded object. An in-place reload keeps serving the live pointer. |
 | `Get<T>(handle)` | Template form of the above (not for `AudioClip`). |
 | `IsReady/GetState/GetMetadata(handle)`, `FindByPath(path)` | Queries. `IsReady` stays true across an in-place reload. |
-| `FindHandle<T>(ptr)`, `FindModelOfMesh(mesh, &submesh)` | Reverse lookups from a loaded object (Texture, Model, Font, Environment, AudioClip) or a model's mesh to its handle. Linear; not per frame. |
+| `FindHandle<T>(ptr)`, `FindModelOfMesh(mesh, &submesh)` | Reverse lookups from a loaded object (Texture, Model, Font, Environment, IrradianceVolume, AudioClip) or a model's mesh to its handle. Linear; not per frame. |
 | `GetRegisteredCount/GetLoadedCount/GetPendingCount/GetReloadingCount()` | Stats (debug/loading UI). |
 | `AssetManager::Package(PackageParams)` | Static: pack a directory into a `.dpak` (`PackageResult`: `Success`, `Error`, `FileCount`, `RawBytes`, `PackedBytes`, `Warnings`). |
 | `Unpackage(path, key)` | Mount a package in memory on top of what is mounted; returns a `PackageHandle` (invalid on failure, logged). |
@@ -352,7 +353,7 @@ live shader + texture editing.
 - The manager is main-thread-only (`GetPendingCount()` and `GetReloadingCount()` aside). Only
   textures and audio clips decode on the loader thread; shaders, models and fonts load on the main
   thread, one per frame when loaded asynchronously.
-- Hot-reload watches textures, shaders, environments (`.hdr`, reloaded in place and baked again at the next use) and models with their `.events` and `.ragdoll` files. Fonts and audio
+- Hot-reload watches textures, shaders, environments (`.hdr`, reloaded in place and baked again at the next use), irradiance volumes (`.dgi`, reloaded in place) and models with their `.events` and `.ragdoll` files. Fonts and audio
   clips are not watched, `Reload` recreates them (invalidating borrowed pointers), a `.dprefab` is watched like a texture (a scene file is not), a glTF's `.bin`
   is not watched, and a file read from a package never reloads.
 - Inline shaders (`Shader::CreateFromSource`) have no file to watch.

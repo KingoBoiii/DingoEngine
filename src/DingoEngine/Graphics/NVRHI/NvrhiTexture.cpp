@@ -35,6 +35,7 @@ namespace Dingo
 				case TextureFormat::R16F: return nvrhi::Format::R16_FLOAT;
 				case TextureFormat::R32F: return nvrhi::Format::R32_FLOAT;
 				case TextureFormat::D32: return nvrhi::Format::D32;
+				case TextureFormat::RG16F: return nvrhi::Format::RG16_FLOAT;
 
 				default: break;
 			}
@@ -72,6 +73,7 @@ namespace Dingo
 				case nvrhi::Format::R8_UNORM: return TextureFormat::R8;
 				case nvrhi::Format::R16_FLOAT: return TextureFormat::R16F;
 				case nvrhi::Format::R32_FLOAT: return TextureFormat::R32F;
+				case nvrhi::Format::RG16_FLOAT: return TextureFormat::RG16F;
 				default: return TextureFormat::Unknown;
 			}
 		}
