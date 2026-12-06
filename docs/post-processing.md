@@ -270,6 +270,18 @@ post.Settings.Grade.Lut = look;           // you own it: delete it after the las
 post.Settings.Grade.LutStrength = 0.8f;   // 0 is no LUT, 1 the full look
 ```
 
+Or load the `.cube` through the `AssetManager`, which owns it (never delete it), hot-reloads it in
+place and lets a scene file keep it as an `asset:` reference:
+
+```cpp
+AssetManager& assets = Application::Get().GetAssetManager();
+post.Settings.Grade.Lut = assets.GetColourLut(assets.Load("luts/dusk.cube"));
+```
+
+`Unload`, `Remove` and closing the package it came from free the LUT: clear `Grade.Lut` first. Only
+the `Lut` field takes a LUT asset; a scene file that names one in a sprite's texture reads it as null
+with a warning.
+
 | `ColourGradeSettings` | Default | Range | Meaning |
 |---|---|---|---|
 | `Lut` | nullptr | | A cubic `RGBA16F` `Texture3D`, 2 to 64 texels a side (what the loader makes). Anything else is ignored, with one warning. Only mip 0 is read. |

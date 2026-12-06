@@ -125,6 +125,9 @@ Texture* strip = Texture::CreateColourLutFromFile("luts/dusk-strip.png"); // RGB
   with no sRGB decode and stored as `RGBA16F` with alpha 1, like a `.cube`, so every LUT shares one
   format (a 64-a-side LUT is 2 MB).
 - A bad file logs an error naming the line and returns `nullptr`. The caller owns the texture.
+- A `.cube` is also an asset type: `AssetManager::Load` gives a `ColourLut` that `GetColourLut`
+  returns, owned by the manager and reloaded in place ([Asset pipeline](asset-pipeline.md)). A strip
+  `.png` stays a `Texture2D` asset, so load strips with `CreateColourLutFromFile`.
 
 ## Limits
 

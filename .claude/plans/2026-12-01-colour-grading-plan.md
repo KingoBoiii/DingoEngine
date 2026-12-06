@@ -1,4 +1,4 @@
-**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; next: Phase 2b
+**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; Phase 2b built 2026-12-07; next: Phase 3
 
 # Colour grading in the HDR post chain
 
@@ -131,6 +131,14 @@ struct PostProcessSettings { ...; ColourGradeSettings Grade; };
 - Tests: `ColourGradingTest` check 15.
 - Docs: `docs/assets.md` (new type row), `docs/versioning.md` note if it lists additions per release; `.claude/reference/engine-patterns.md` assets section.
 - If cut, the API section's `AssetType::ColourLut` / `GetColourLut` lines, check 15 and the Pack Test and hot-reload GPU items move to a follow-up; 2a stands alone (a game loads a LUT with `CreateColourLutFromFile`).
+
+**As built (2026-12-07).**
+- `.cube` maps to `AssetType::ColourLut` (only `.cube`: a strip `.png` stays a `Texture2D` asset; strips load with `CreateColourLutFromFile`). Packaging needed no code: `Unpackage` imports entries by `AssetTypeFromExtension`.
+- A synchronous policy row (no Decode/Publish, so `LoadAsync` goes through the main-thread queue), `NeedsGraphicsDevice`, `HotReloadWatched`. The file read and params moved out of `Texture::CreateColourLutFromFile` into `Internal::ReadColourLutFile` and `MakeColourLutParams` (`ColourGrade.h`, now listed in `check-layers.py` for the Asset layer), so the reload is `Texture::Reinitialize` on the same object: same `GetId()`, new generation, and the tone map's `ToneMapLutId` keeps the slot while `NvrhiRenderPass` re-bakes the binding set on the generation change. No PostProcess change. A failed reload keeps the loaded LUT (`KeptPrevious`).
+- `GetColourLut(handle)` returns `Texture*`; `Get<Texture>`/`GetTexture` stay Texture2D-only. `FindHandle<Texture>` tries Texture2D, then ColourLut, so a scene file writes `asset:` for a LUT, and `SceneSerializer` accepts a ColourLut asset for a `Texture*` field (loaded through `GetColourLut`).
+- Check 15 is five rows in `ColourGradingTest` (25 checks in all): load + `FindHandle` + `GetTexture` null; scene `asset:` round trip; the fixture copied into a temp dir, rewritten with the inverted LUT and `Reload`ed keeps pointer/id and bumps the generation; the next frame's `AssetLut` strip equals `LutInvert`'s bytes; a LUT in a sprite's texture saves as null. Pack Test adds one row (a packed `.cube` registers as ColourLut and loads through the AssetManager like the loose one). One doctest for the extension and name (424 in all).
+- Review (engine-reviewer, Opus): no High. M1 fixed: only the `Lut` field (`k_ColourLutField` in `SceneSerializer.cpp`) takes a ColourLut `asset:` on read, and any other `Texture*` field holding a 3D texture saves as null with a warning, so a sprite never gets a Texture3D. Lows fixed: `Reload` docs list colour LUTs, the post-processing page says `Unload`/`Remove`/closing the package frees the LUT (clear `Grade.Lut` first), and the Pack Test row loads through `AssetManager`.
+- PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Debug): ColourGrading 25/25, Pack Test 58/58 per backend, one backend at a time.
 
 #### Phase 3: showcase, review, perf
 
