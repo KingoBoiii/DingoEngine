@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; next: Phase 2a
 
 # Colour grading in the HDR post chain
 
@@ -6,7 +6,9 @@ The post chain ends in one pass (`PostToneMap.glsl`) that adds bloom, multiplies
 
 Sibling plans written the same day (interactions only, none is a dependency, but all share one `ToneMapData`, shader and material): output dithering (lands first, last step of the tone map pass), auto-exposure (second, adds the `Exposure` block), HDR display output (last, adds the `Output.y` curve branch and encode). Colour grading lands third.
 
-## Open decisions for the owner
+## Decisions (accepted 2026-12-06)
+
+The owner accepted every recommendation below as written and kept Phase 2b (`AssetType::ColourLut`) in v1.
 
 - **O1. Where grading happens.** Recommend **analytic, in the tone map pass, on the exposed HDR colour before the tone curve** (`light * exposure -> grade -> ToneMap`). *Rejected: a baked 3D LUT combining grading and the tone curve (Unreal / HDRP style).* It needs a log-encoded 32³ input domain, a compute bake per change on three backends, and it would put `Soft` (identity to the knee, exact to 1/255 today: `ToneMapping.glsl` `ToneMapSoft`) behind trilinear interpolation of a nonlinear curve, so the neutral-grade identity test could not be exact. The parametric grade is a dozen ALU ops, which a bake saves nothing on. Revisit only if a later feature (many grades blended per pixel) needs the bake.
 - **O2. Where the artist LUT is sampled.** Recommend **after the tone curve, on the display-referred 0..1 value, no extra encode** (the engine is display-referred: `PostProcess.h:17-19`, so a `.cube` made in Resolve or Photoshop for sRGB footage means what the artist saw). `LutStrength` 0..1 fades it. *Rejected for v1: a log-encoded scene-referred LUT before the curve* (artist LUTs for that domain are rare and 32³ is coarse there); it can be added as `LutDomain` later without breaking this API.
@@ -97,6 +99,14 @@ struct PostProcessSettings { ...; ColourGradeSettings Grade; };
 - F4 "Post chain" rows (`ImGuiDebugPanels.cpp:518-523`): grade on/off, LUT bound, scenes graded.
 - Tests: doctests `ColourGradeTests.cpp` (white balance, packing); new case `ColourGradingTest` checks 1-8 below (parametric only).
 - Docs: `docs/post-processing.md` "Colour grading" section, order of operations, Limits; `.claude/reference/rendering.md` "Post chain".
+
+**As built (2026-12-06).**
+- White balance: `raw = (2^(0.4t + 0.15g), 2^(-0.3g), 2^(-0.4t + 0.15g))`, divided by its Rec.709 luma, exactly (1, 1, 1) at (0, 0). Lift/gamma/gain: `max(c * gain + lift * (1 - min(c, 1)), 0)`, then `pow(c, 1 / gamma)`; `1 / Gamma` is packed on the CPU (`InverseGamma`). Contrast: `0.46 * pow(c / 0.46, contrast)`. Saturation: `max(mix(luma, c, s), 0)`.
+- `ColourGradeUniform` is five vec4s appended to `ToneMapData`; shader members `GradeWb`, `GradeLift`, `GradeInverseGamma`, `GradeGain`, `GradeParams` (x contrast, y saturation, w the step flags stored as a float). Flags 0 returns the input untouched, so off and neutral are bit-identical (checked byte for byte).
+- No `k_ShaderCacheFormatVersion` bump: `ExpandShaderIncludes` pastes includes before the cache hash.
+- Scene serialisation now exists (`SceneSerializer.cpp`, unlike "Current code" above): `Fields<ColourGradeSettings>` and `"Grade"` under the post-process `Settings`; the size asserts moved to 56 / 184 / 188. Phase 2a adds the LUT field there through `SceneResources`.
+- F4 shows one row, scenes graded or "off or neutral"; the "LUT bound" row and `LutBytes` move to 2a.
+- Test: `ColourGrading Test` (`--test=ColourGrading`, live view `--grade=off|neutral|warm|cool|desat|contrast|lgg|faded`), 12 readback checks; PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Debug). Doctests in `test/UnitTests/src/ColourGradeTests.cpp`.
 
 #### Phase 2a: artist LUT
 
