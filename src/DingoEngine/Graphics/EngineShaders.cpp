@@ -8,6 +8,7 @@ namespace
 #include "ToneMapping.glsl.inl"
 #include "Dither.glsl.inl"
 #include "AutoExposureMath.glsl.inl"
+#include "ColourGrading.glsl.inl"
 #include "AutoExposure.glsl.inl"
 #include "PostToneMap.glsl.inl"
 #include "PostFxaa.glsl.inl"
@@ -71,6 +72,7 @@ namespace
 		{ "ToneMapping.glsl", View(k_ToneMapping_glsl) },
 		{ "Dither.glsl", View(k_Dither_glsl) },
 		{ "AutoExposureMath.glsl", View(k_AutoExposureMath_glsl) },
+		{ "ColourGrading.glsl", View(k_ColourGrading_glsl) },
 		{ "AutoExposure.glsl", View(k_AutoExposure_glsl) },
 		{ "PostToneMap.glsl", View(k_PostToneMap_glsl) },
 		{ "PostFxaa.glsl", View(k_PostFxaa_glsl) },

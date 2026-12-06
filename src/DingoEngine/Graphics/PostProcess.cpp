@@ -1,5 +1,6 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/AutoExposureParams.h"
+#include "DingoEngine/Graphics/ColourGrade.h"
 #include "DingoEngine/Graphics/ComputePass.h"
 #include "DingoEngine/Graphics/MaterialAccess.h"
 #include "DingoEngine/Graphics/PostProcess.h"
@@ -31,6 +32,7 @@ namespace Dingo
 			glm::vec4 Bloom{ 0.0f }; // x = intensity
 			glm::vec4 Output{ 0.0f }; // x = dither amplitude, 0 for none
 			glm::vec4 Exposure{ 0.0f }; // x = 1 when the view's adapted exposure applies
+			Internal::ColourGradeUniform Grade;
 		};
 
 		// std140, mirrored by ResolveData in PostResolve.glsl.
@@ -1137,6 +1139,7 @@ namespace Dingo
 			data.Stats.AntiAliasedScenes = 0;
 			data.Stats.DitheredScenes = 0;
 			data.Stats.AutoExposureScenes = 0;
+			data.Stats.ColourGradedScenes = 0;
 		}
 		++data.Stats.Scenes;
 		data.Stats.AntiAliasing = settings.AntiAliasing.Mode == AntiAliasingMode::MSAA && samples == 1 ? AntiAliasingMode::None : settings.AntiAliasing.Mode;
@@ -1395,6 +1398,9 @@ namespace Dingo
 			toneData.Exposure = glm::vec4(autoExposure, 0.0f, 0.0f, 0.0f);
 			if (dither > 0.0f)
 				++data.Stats.DitheredScenes;
+			toneData.Grade = Internal::PackColourGrade(data.Settings.Grade);
+			if (Internal::ColourGradeFlagsOf(toneData.Grade) != 0)
+				++data.Stats.ColourGradedScenes;
 
 			SetUniformIfChanged(target.ToneMap, toneData);
 			if (antiAlias)

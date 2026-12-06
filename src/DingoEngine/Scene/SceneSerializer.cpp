@@ -951,9 +951,26 @@ namespace Dingo
 			}
 		};
 
+		template<> struct Fields<ColourGradeSettings>
+		{
+			static_assert(sizeof(ColourGradeSettings) == 56, "ColourGradeSettings changed: add the new field to its list below");
+
+			template<typename Io, typename C> static void Visit(Io& io, C& c)
+			{
+				io("Enabled", c.Enabled);
+				io("Temperature", c.Temperature);
+				io("Tint", c.Tint);
+				io("Contrast", c.Contrast);
+				io("Saturation", c.Saturation);
+				io("Lift", c.Lift);
+				io("Gamma", c.Gamma);
+				io("Gain", c.Gain);
+			}
+		};
+
 		template<> struct Fields<PostProcessSettings>
 		{
-			static_assert(sizeof(PostProcessSettings) == 128, "PostProcessSettings changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessSettings) == 184, "PostProcessSettings changed: add the new field to its list below");
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
 				io("Enabled", c.Enabled);
@@ -963,6 +980,7 @@ namespace Dingo
 				io.Sub("AntiAliasing", c.AntiAliasing);
 				io.Sub("Dither", c.Dither);
 				io.Sub("AutoExposure", c.AutoExposure);
+				io.Sub("Grade", c.Grade);
 			}
 		};
 
@@ -1324,7 +1342,7 @@ namespace Dingo
 		{
 			static constexpr const char* Name = "PostProcess";
 			// ResetAutoExposure is a one-frame request, never saved.
-			static_assert(sizeof(PostProcessComponent) == 132, "PostProcessComponent changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessComponent) == 188, "PostProcessComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
