@@ -258,7 +258,7 @@ namespace Dingo
 			Check(std::abs(off - offNoSun) < 0.005f, "global illumination: the floor point gets no direct sun");
 			Check(on - onNoSun > 0.1f, "global illumination: the sun bounces onto the shadowed floor");
 			Check(std::abs(on - off) > 0.1f, "global illumination: the baked volume changes the closed hall's light");
-			DE_INFO("Dustlight GI: the baked hall volume is {}", layer.IsGlobalIlluminationStale() ? "stale" : "fresh");
+			Check(!layer.IsGlobalIlluminationStale(), "global illumination: the shipped hall volume is not stale");
 		} });
 
 		for (int i = 0; i < k_PathSteps; ++i)
