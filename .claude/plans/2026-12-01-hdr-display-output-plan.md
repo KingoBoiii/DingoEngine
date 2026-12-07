@@ -1,4 +1,4 @@
-**Status**: in progress — Phases 1, 2a, 2b, 3a and 3b done; next Phase 4. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
+**Status**: done — Phases 1 to 4 built and reviewed; awaiting the milestone PR, the owner's real-HDR checks and the merge. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
 
 # HDR display output: HDR10 and scRGB swap chains, display-aware tone curves
 
@@ -550,3 +550,14 @@ Source: `.claude/reviews/2026-12-02-hdr-pipeline-plans-review.md`. Applied here:
 - Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12, before and after the review fixes: hdr 28/28, post 34/34, antialias 39/39 (the expected Renderer2D refusal), grading 26/26, `--test=hdr --hdr=auto` 28/28 with one "using SDR" info line each (the hidden desktop has no HDR output). No VUIDs, D3D12 debug layer clean. 434 unit tests pass.
 - Review (engine-reviewer, Opus): no High. Fixed M1 (null output on a failed enumeration), M2 (`MaxMasteringLuminance` sent in nits, not 0.0001 nits), L1 (a fallback stuck until a resize), L2 (repeated SDR `ResizeBuffers` on failure), L3 (a failed `SetColorSpace1` recorded as set), L4 (metadata cache across format changes), L5 (SDR slider), L6 (failed factory re-probe), L7 (Vulkan guessing HDR on Windows), L8 (D3D12 fence counter). Kept: scRGB metadata primaries (above).
 - Needs a real GPU: everything with Windows HDR on: HDR10 and scRGB on D3D11 and D3D12 (`R10G10B10A2` and `RGBA16F` back buffers through NVRHI), the colour space surviving a window resize, Win+Alt+B toggles (also a burst of `IsCurrent` flips: two rebuilds in a row), moving the window between an HDR and an SDR monitor, the SDR brightness slider changing paper white within a second, and the probe's peak/SDR white in F4 against Windows' display settings.
+
+### Phase 4 (2026-12-07)
+
+- Dustlight: an *HDR output* section in the control panel (mode combo, paper white and peak sliders whose leftmost notch is "display", the active output and nits, the display's HDR state, peak and SDR white, and the `HDR output` timer). `--check` gains two stages: request `Auto` and check the status (an HDR display gets HDR10 or scRGB with paper white ≥ 80 and peak ≥ paper white; otherwise `Active` is Off with 0 nits), then restore the launch request and check it again. README covers both and suggests `--check --hdr=auto`.
+- Docs: `docs/post-processing.md` "HDR displays" (E, per-curve behaviour, only curves make highlights, LUT delta, dither, FXAA/MSAA, the timer), the `HdrOutput.glsl` include for custom shaders, Limits; `rendering.md` "HDR output" section and a Vulkan colour-space bullet; `LINUX-SUPPORT.md` (Linux always ends at SDR).
+- `RefreshHdrStatus` reports the display fields only while a mode is requested (Dustlight review High): before, an Auto → Off change left the last probe in them, against `HdrOutput.h`. HDR Output Test checks it ("Auto then Off leaves no display fields behind"), skipped when a mode is already requested at that point (`--hdr=`).
+- `scripts/check-layers.py` lists `DisplayHdrProbe.h` and `HdrOutputAccess.h` as engine-internal (milestone M1: lint would have failed).
+- The composite doesn't clamp between draws (milestone M2): documented in the docs above instead of clamping, so a blend over light above 1.0 is brighter than in SDR. Plan O2's "exactly like its SDR self" holds only without such blends; the owner decides whether to clamp.
+- Review: `.claude/reviews/2026-12-07-hdr-display-output-review.md` (High 1, Medium 2, Low 4, all fixed or documented; no issue opened).
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12 (hidden desktops, SDR): hdr 29/29, post 34/34, antialias 39/39 (the expected refusal), grading 26/26, Dustlight `--check --hdr=auto` 96/96. No VUIDs; D3D12 only the known shadow-atlas barrier warning.
+- Needs a real GPU: the plan's list above plus 3a and 3b's items; Dustlight's panel and `--check` on an HDR display (the HDR branch of the stages); M2's blend difference.

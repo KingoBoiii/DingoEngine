@@ -231,7 +231,7 @@ const bool hdrActive = Renderer::GetHdrOutputStatus().Active != HdrOutputMode::O
 
 | `HdrOutputMode` | Swap chain |
 |---|---|
-| `Off` (default) | 8-bit SDR, exactly as before. |
+| `Off` (default) | 8-bit SDR: the same format, colour space and images as before. |
 | `Auto` | HDR10 if the display is in HDR mode and the driver lists it, else scRGB, else SDR. |
 | `HDR10` | 10-bit ST.2084 PQ in Rec.2020, else scRGB, else SDR. |
 | `ScRGB` | 16-bit float, linear Rec.709 (1.0 = 80 nits), else HDR10, else SDR. |
@@ -240,7 +240,7 @@ const bool hdrActive = Renderer::GetHdrOutputStatus().Active != HdrOutputMode::O
 display's SDR white, else 203. `PeakNits` is how bright the tone curves may go; 0 means the display's
 reported peak, else 1000. With HDR on, the frame is tone mapped
 into a float composite and converted for the display in a last pass; with it `Off`, SDR output is
-exactly as before.
+unchanged.
 
 `SetHdrOutput` goes through the same queue as a resize and `SetVSync`: a change of format recreates
 the swap chain once, after the next present; a change of nits alone only updates the HDR metadata.
@@ -261,6 +261,9 @@ Limits:
 - Started with `--hdr=<mode>`, the swap chain uses that mode for the whole run, whatever is asked;
   `GetHdrOutput()` still reports the request (see [Command-line arguments](#command-line-arguments)).
 - The F4 panel's "HDR output" section shows the request, the display and the nits in use.
+- The float composite doesn't clamp between draws as an 8-bit back buffer does, so anything blended
+  over light above 1.0 comes out brighter than in SDR (see
+  [Post-processing](post-processing.md#limits)).
 
 ### Command-line arguments
 

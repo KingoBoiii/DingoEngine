@@ -9,6 +9,9 @@ Debug-ASan. Phases 1-4 below are done. Two items stay open:
 this page is the record of the port as it was planned and verified; its `file:line` anchors date
 from v0.8.2 and v0.8.3 and have drifted since.
 
+HDR output (`Window::SetHdrOutput`, `--hdr=`) always ends at SDR on Linux: X11 and XWayland surfaces
+list no HDR format, and gamescope and native Wayland are untested.
+
 What it took to move DingoEngine from **Windows-only** to **supported on Linux**: what broke, where,
 how it was fixed, and how each fix was verified. Companion to [ROADMAP.md](ROADMAP.md), whose v1.0 milestone
 lists *"cross-platform validation (Linux + Vulkan)"*, and to the
