@@ -250,10 +250,12 @@ falls back logs one info line; an explicit mode that got the other HDR format lo
 
 Limits:
 
-- Vulkan only for now. D3D11 and D3D12 stay SDR whatever is asked.
-- Until the display probe lands, the engine can't read the OS's HDR switch or the display's peak:
-  a Vulkan driver that lists an HDR surface format is taken as an HDR display, and the nits fall
-  back to 203 and 1000.
+- On Windows the engine reads the display the window is on (Windows' HDR switch, its peak, minimum
+  and full-frame brightness, and the SDR content brightness slider) on every back-end, and follows
+  the window to another display or a toggle of the switch. With Windows HDR off, every mode ends at
+  SDR. Without the Windows 10 1709 display API, the display counts as SDR.
+- D3D11 and D3D12 fall back from a format the swap chain can't present to the other HDR format,
+  then to SDR.
 - On Linux the engine runs GLFW on X11 or XWayland, whose Vulkan surfaces list only SDR formats, so
   every mode ends at SDR with one info line.
 - Started with `--hdr=<mode>`, the swap chain uses that mode for the whole run, whatever is asked;
