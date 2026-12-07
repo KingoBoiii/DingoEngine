@@ -1,4 +1,4 @@
-**Status**: done — Phases 1 to 4 built and reviewed; awaiting the milestone PR, the owner's real-HDR checks and the merge. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
+**Status**: Done. Phases 1 to 4 built and reviewed, PR #396; real-HDR checks passed on Vulkan, DX11 and DX12 (2026-12-07). O1–O10 and D1–D6 as recommended; O2 reworded rather than clamped.
 
 # HDR display output: HDR10 and scRGB swap chains, display-aware tone curves
 

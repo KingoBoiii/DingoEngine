@@ -1,4 +1,4 @@
-**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; Phase 2b built 2026-12-07; Phase 3 built 2026-12-07; next: the milestone PR
+**Status**: Done. Phases 1, 2a, 2b and 3 merged in PR #394 (`8f523dba`, 2026-12-07); GPU-checked by the owner on 3 backends. O1–O9 as recommended; follow-up #393 (.cube main-thread parse).
 
 # Colour grading in the HDR post chain
 
