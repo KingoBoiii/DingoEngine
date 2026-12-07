@@ -13,6 +13,7 @@ namespace Dingo::Internal
 		static void WaitEvents(Window& window, double timeoutSeconds) { window.WaitEvents(timeoutSeconds); }
 		static void SetEventCallback(Window& window, const Window::EventCallbackFn& callback) { window.SetEventCallback(callback); }
 		static void SetVSyncCallback(Window& window, std::function<void(bool)> callback) { window.SetVSyncCallback(std::move(callback)); }
+		static void SetHdrOutputCallback(Window& window, std::function<void(const HdrOutputSettings&)> callback) { window.SetHdrOutputCallback(std::move(callback)); }
 		static GLFWwindow* NativeHandle(const Window& window) { return window.GetNativeWindowHandle(); }
 		static void SetVSyncForcedOff(Window& window, bool forcedOff) { window.m_VSyncForcedOff = forcedOff; }
 		static bool IsVSyncForcedOff(const Window& window) { return window.m_VSyncForcedOff; }

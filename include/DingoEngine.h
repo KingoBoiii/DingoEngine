@@ -60,6 +60,7 @@
 
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Graphics/Renderer.h"
+#include "DingoEngine/Graphics/HdrOutput.h"
 #include "DingoEngine/Graphics/Renderer2D.h"
 #include "DingoEngine/Graphics/Renderer3D.h"
 #include "DingoEngine/Graphics/PostProcess.h"

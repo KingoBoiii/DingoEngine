@@ -27,12 +27,37 @@ namespace Dingo
 			return ret;
 		}
 
+		struct SurfaceChoice
+		{
+			vk::SurfaceFormatKHR Format;
+			Internal::HdrOutputFormat Output = Internal::HdrOutputFormat::Sdr;
+		};
+
+		const vk::SurfaceFormatKHR k_Hdr10Surface = { vk::Format::eA2B10G10R10UnormPack32, vk::ColorSpaceKHR::eHdr10St2084EXT };
+		const vk::SurfaceFormatKHR k_ScRgbSurface = { vk::Format::eR16G16B16A16Sfloat, vk::ColorSpaceKHR::eExtendedSrgbLinearEXT };
+
 		// Pick a surface format the surface actually reports. Prefer RGBA8_UNORM so pipelines
 		// built against the swap-chain framebuffer keep their render-target format on hardware
 		// that supports it; otherwise accept BGRA8 (the common Windows surface format) and let
 		// it propagate to the swap-chain textures so framebuffers/pipelines stay consistent.
-		static vk::SurfaceFormatKHR ChooseSurfaceFormat(const std::vector<vk::SurfaceFormatKHR>& available)
+		// Without a probe that knows (Known false), a surface listing an HDR colour space counts as HDR on.
+		static SurfaceChoice ChooseSurfaceFormat(const std::vector<vk::SurfaceFormatKHR>& available, const HdrOutputSettings& request,
+			const Internal::DisplayHdrInfo& display, bool colorSpaceExtension)
 		{
+			const auto lists = [&](const vk::SurfaceFormatKHR& wanted)
+			{
+				return colorSpaceExtension && std::find(available.begin(), available.end(), wanted) != available.end();
+			};
+			const bool hasHdr10 = lists(k_Hdr10Surface);
+			const bool hasScRgb = lists(k_ScRgbSurface);
+			const bool displayHdrOn = display.Known ? display.HdrOn : (hasHdr10 || hasScRgb);
+			switch (Internal::ChooseHdrOutput(request.Mode, displayHdrOn, hasHdr10, hasScRgb))
+			{
+				case Internal::HdrOutputFormat::Hdr10: return { k_Hdr10Surface, Internal::HdrOutputFormat::Hdr10 };
+				case Internal::HdrOutputFormat::ScRgb: return { k_ScRgbSurface, Internal::HdrOutputFormat::ScRgb };
+				case Internal::HdrOutputFormat::Sdr: break;
+			}
+
 			// Only formats VkToNvrhiFormat can map, so the swap-chain images, framebuffer color
 			// attachment and any pipelines built against them stay in agreement. Order = preference;
 			// RGBA8_UNORM first so pipelines keep their render-target format on hardware that has it.
@@ -49,17 +74,22 @@ namespace Dingo
 				{
 					if (format.format == want && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
 					{
-						return format;
+						return { format };
 					}
 				}
 			}
 
-			// Nothing we can map cleanly; fall back to the surface's first format (VkToNvrhiFormat
-			// will log if it cannot map it). Not expected on desktop GPUs, which always expose an
-			// 8-bit BGRA/RGBA sRGB-nonlinear format.
+			// Nothing we can map cleanly; fall back to the surface's first sRGB-nonlinear format
+			// (VkToNvrhiFormat will log if it cannot map it). Not expected on desktop GPUs, which
+			// always expose an 8-bit BGRA/RGBA sRGB-nonlinear format.
 			DE_CORE_ASSERT(!available.empty(), "Surface reports no supported formats.");
 			DE_CORE_WARN("Surface does not expose a preferred 8-bit UNORM/SRGB format; falling back to the first reported format.");
-			return available.front();
+			for (const vk::SurfaceFormatKHR& format : available)
+			{
+				if (format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
+					return { format };
+			}
+			return { available.front() };
 		}
 
 		// currentExtent is the surface's real size in pixels. On Windows it is always defined
@@ -118,6 +148,8 @@ namespace Dingo
 				case vk::Format::eR8G8B8A8Srgb:  return nvrhi::Format::SRGBA8_UNORM;
 				case vk::Format::eB8G8R8A8Unorm: return nvrhi::Format::BGRA8_UNORM;
 				case vk::Format::eB8G8R8A8Srgb:  return nvrhi::Format::SBGRA8_UNORM;
+				case vk::Format::eA2B10G10R10UnormPack32: return nvrhi::Format::R10G10B10A2_UNORM;
+				case vk::Format::eR16G16B16A16Sfloat: return nvrhi::Format::RGBA16_FLOAT;
 				default:
 					DE_CORE_ERROR("Unsupported swap-chain surface format ({}); defaulting to RGBA8_UNORM.", uint32_t(format));
 					return nvrhi::Format::RGBA8_UNORM;
@@ -222,7 +254,7 @@ namespace Dingo
 		// swap chain in that moment crashed inside AMD's driver under the Steam overlay layer, and
 		// a chain of the right size and present mode needs no re-create. A chain the driver marks
 		// stale still reports out of date or suboptimal on acquire or present, and is re-created there.
-		if (m_SwapChain && m_SwapChainVSync == m_Params.VSync)
+		if (m_SwapChain && m_SwapChainVSync == m_Params.VSync && GetWantedOutput() == m_SwapChainOutput)
 		{
 			VulkanGraphicsContext& graphicsContext = (VulkanGraphicsContext&)GraphicsContext::Get();
 			const vk::SurfaceCapabilitiesKHR surfaceCaps = graphicsContext.m_VulkanPhysicalDevice.getSurfaceCapabilitiesKHR(m_WindowSurface);
@@ -241,6 +273,55 @@ namespace Dingo
 		m_Params.VSync = vsync;
 		// While minimized this keeps the old chain; the resize on restore recreates with the flag.
 		RecreateSwapChain();
+	}
+
+	void VulkanSwapChain::SetHdrRequest(const HdrOutputSettings& request, const Internal::DisplayHdrInfo& display)
+	{
+		SetHdrRequestFlag(request, display);
+		if (!m_SwapChain)
+			return;
+
+		if (GetWantedOutput() != m_SwapChainOutput)
+		{
+			RecreateSwapChain();
+			return;
+		}
+		UpdateHdrMetadata();
+	}
+
+	Internal::HdrOutputFormat VulkanSwapChain::GetWantedOutput() const
+	{
+		if (m_Params.HdrOutput.Mode == HdrOutputMode::Off)
+			return Internal::HdrOutputFormat::Sdr;
+		VulkanGraphicsContext& graphicsContext = (VulkanGraphicsContext&)GraphicsContext::Get();
+		const std::vector<vk::SurfaceFormatKHR> availableFormats = graphicsContext.m_VulkanPhysicalDevice.getSurfaceFormatsKHR(m_WindowSurface);
+		return Utils::ChooseSurfaceFormat(availableFormats, m_Params.HdrOutput, m_Params.HdrDisplay, graphicsContext.m_SwapChainColorSpaceSupported).Output;
+	}
+
+	void VulkanSwapChain::UpdateHdrMetadata()
+	{
+		VulkanGraphicsContext& graphicsContext = (VulkanGraphicsContext&)GraphicsContext::Get();
+		if (!m_SwapChain || m_SwapChainOutput == Internal::HdrOutputFormat::Sdr || !graphicsContext.m_HdrMetadataSupported)
+			return;
+
+		const Internal::HdrNits nits = GetHdrNits();
+		const Internal::DisplayHdrInfo& display = m_Params.HdrDisplay;
+		const std::array<float, 4> key = { nits.Peak, nits.PaperWhite, display.Min, display.FullFrame };
+		if (m_HdrMetadataKey == key)
+			return;
+		m_HdrMetadataKey = key;
+
+		const float fullFrame = display.FullFrame > 0.0f ? (std::min)(display.FullFrame, nits.Peak) : nits.Peak;
+		const vk::HdrMetadataEXT metadata = vk::HdrMetadataEXT()
+			.setDisplayPrimaryRed({ 0.708f, 0.292f })
+			.setDisplayPrimaryGreen({ 0.170f, 0.797f })
+			.setDisplayPrimaryBlue({ 0.131f, 0.046f })
+			.setWhitePoint({ 0.3127f, 0.3290f })
+			.setMaxLuminance(nits.Peak)
+			.setMinLuminance((std::max)(display.Min, 0.0f))
+			.setMaxContentLightLevel(nits.Peak)
+			.setMaxFrameAverageLightLevel(fullFrame);
+		graphicsContext.m_VulkanDevice.setHdrMetadataEXT(1, &m_SwapChain, &metadata);
 	}
 
 	void VulkanSwapChain::AcquireNextImage()
@@ -451,7 +532,9 @@ namespace Dingo
 				"driven by a different GPU. Surface-aware device selection is required to render on that display.", graphicsContext.m_RendererString);
 		}
 
-		m_SwapChainFormat = Utils::ChooseSurfaceFormat(availableFormats);
+		const Utils::SurfaceChoice surfaceChoice = Utils::ChooseSurfaceFormat(availableFormats, m_Params.HdrOutput, m_Params.HdrDisplay, graphicsContext.m_SwapChainColorSpaceSupported);
+		m_SwapChainFormat = surfaceChoice.Format;
+		m_SwapChainOutput = surfaceChoice.Output;
 		m_SwapChainTextureFormat = Utils::VkToNvrhiFormat(m_SwapChainFormat.format);
 
 		const vk::PresentModeKHR presentMode = Utils::ChoosePresentMode(availablePresentModes, m_Params.VSync);
@@ -485,6 +568,10 @@ namespace Dingo
 
 		const bool enableSwapChainSharing = queues.size() > 1;
 
+		vk::ImageUsageFlags imageUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled;
+		if (m_SwapChainOutput != Internal::HdrOutputFormat::Sdr)
+			imageUsage &= surfaceCaps.supportedUsageFlags | vk::ImageUsageFlagBits::eColorAttachment;
+
 		vk::SwapchainCreateInfoKHR swapChainCreateInfo = vk::SwapchainCreateInfoKHR()
 			.setSurface(m_WindowSurface)
 			.setMinImageCount(imageCount)
@@ -492,7 +579,7 @@ namespace Dingo
 			.setImageColorSpace(m_SwapChainFormat.colorSpace)
 			.setImageExtent(extent)
 			.setImageArrayLayers(1)
-			.setImageUsage(vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled)
+			.setImageUsage(imageUsage)
 			.setImageSharingMode(enableSwapChainSharing ? vk::SharingMode::eConcurrent : vk::SharingMode::eExclusive)
 			.setQueueFamilyIndexCount(enableSwapChainSharing ? uint32_t(queues.size()) : 0)
 			.setPQueueFamilyIndices(enableSwapChainSharing ? queues.data() : nullptr)
@@ -524,6 +611,9 @@ namespace Dingo
 		}
 
 		m_SwapChainIndex = 0;
+
+		m_HdrMetadataKey.reset();
+		UpdateHdrMetadata();
 	}
 
 	void VulkanSwapChain::CreateFramebuffers()

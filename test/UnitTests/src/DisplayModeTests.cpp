@@ -50,6 +50,7 @@ TEST_SUITE("Settings")
 		settings.Display.Height = 720;
 		settings.Display.FullscreenMode = { 1920, 1080, 144 };
 		settings.Display.VSync = false;
+		settings.Display.HdrOutput = { HdrOutputMode::ScRGB, 240.0f, 1400.0f };
 		settings.Audio.MasterVolume = 0.5f;
 		settings.Audio.BusVolumes["Music"] = 0.25f;
 		settings.Audio.BusVolumes["Sfx"] = 0.75f;
@@ -65,6 +66,9 @@ TEST_SUITE("Settings")
 		CHECK(read.Display.Height == 720);
 		CHECK(read.Display.FullscreenMode == DisplayMode{ 1920, 1080, 144 });
 		CHECK_FALSE(read.Display.VSync);
+		CHECK(read.Display.HdrOutput.Mode == HdrOutputMode::ScRGB);
+		CHECK(read.Display.HdrOutput.PaperWhiteNits == 240.0f);
+		CHECK(read.Display.HdrOutput.PeakNits == 1400.0f);
 		CHECK(read.Audio.MasterVolume == 0.5f);
 		CHECK(read.Audio.BusVolumes == settings.Audio.BusVolumes);
 		CHECK(read.Input.GamepadDeadzone == 0.2f);
@@ -78,7 +82,8 @@ TEST_SUITE("Settings")
 		defaults.Audio.BusVolumes["Music"] = 0.3f;
 
 		const std::optional<SaveData> data = SaveData::FromJson(R"({
-			"display": { "mode": "Sideways", "width": -5, "height": 600, "fullscreenMode": "big", "vsync": 1 },
+			"display": { "mode": "Sideways", "width": -5, "height": 600, "fullscreenMode": "big", "vsync": 1,
+				"hdr": "hdr10", "hdrPaperWhite": -20, "hdrPeak": 50000 },
 			"audio": { "master": 99, "buses": { "Music": "loud", "Voice": 0.5 } },
 			"input": { "gamepadDeadzone": 3 },
 			"game": [1, 2]
@@ -90,6 +95,9 @@ TEST_SUITE("Settings")
 		CHECK(read.Display.Height == 900);
 		CHECK_FALSE(read.Display.FullscreenMode.IsValid());
 		CHECK(read.Display.VSync);
+		CHECK(read.Display.HdrOutput.Mode == HdrOutputMode::Off);
+		CHECK(read.Display.HdrOutput.PaperWhiteNits == 0.0f);
+		CHECK(read.Display.HdrOutput.PeakNits == 10000.0f);
 		CHECK(read.Audio.MasterVolume == 4.0f);
 		CHECK(read.Audio.BusVolumes.at("Music") == 0.3f);
 		CHECK(read.Audio.BusVolumes.at("Voice") == 0.5f);

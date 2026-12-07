@@ -50,6 +50,15 @@ namespace Dingo
 		constexpr float k_PacedUpdateInterval = 1.0f / 60.0f;
 		constexpr float k_PausedWaitTimeout = 0.1f;
 
+		std::optional<HdrOutputMode> ParseHdrFlag(std::string_view value)
+		{
+			if (value == "off") return HdrOutputMode::Off;
+			if (value == "auto") return HdrOutputMode::Auto;
+			if (value == "hdr10") return HdrOutputMode::HDR10;
+			if (value == "scrgb") return HdrOutputMode::ScRGB;
+			return std::nullopt;
+		}
+
 #ifdef DE_PLATFORM_WINDOWS
 		std::string ToAnsi(std::wstring_view text)
 		{
@@ -180,6 +189,7 @@ namespace Dingo
 				defaults.Display.Height = m_Params.Window.Height;
 				defaults.Display.FullscreenMode = m_Params.Window.FullscreenMode;
 				defaults.Display.VSync = m_Params.Window.VSync;
+				defaults.Display.HdrOutput = m_Params.Window.HdrOutput;
 				defaults.Input.GamepadDeadzone = Input::GetGamepadDeadzone();
 				const Settings settings = Settings::FromSaveData(*data, defaults);
 				settings.ApplyTo(m_Params.Window);
@@ -232,6 +242,20 @@ namespace Dingo
 			Internal::WindowAccess::Initialize(*m_Window);
 			Internal::WindowAccess::SetEventCallback(*m_Window, DE_BIND_EVENT_FN(Application::OnEvent));
 			Internal::WindowAccess::SetVSyncCallback(*m_Window, [](bool vsync) { Internal::RendererBackend::QueueVSync(vsync); });
+			std::optional<HdrOutputMode> launchHdrMode;
+			if (auto value = m_Params.CommandLineArgs.Get("hdr"))
+			{
+				launchHdrMode = ParseHdrFlag(*value);
+				if (!launchHdrMode)
+					DE_CORE_WARN("Ignoring --hdr={} (expected off, auto, hdr10 or scrgb).", *value);
+			}
+			const auto withLaunchHdr = [launchHdrMode](HdrOutputSettings hdrOutput)
+			{
+				if (launchHdrMode)
+					hdrOutput.Mode = *launchHdrMode;
+				return hdrOutput;
+			};
+			Internal::WindowAccess::SetHdrOutputCallback(*m_Window, [withLaunchHdr](const HdrOutputSettings& hdrOutput) { Internal::RendererBackend::QueueHdrOutput(withLaunchHdr(hdrOutput)); });
 			m_Focused = m_Window->IsFocused();
 
 			GraphicsParams graphicsParams = m_Params.Graphics;
@@ -246,7 +270,8 @@ namespace Dingo
 				.SetNativeWindowHandle(Internal::WindowAccess::NativeHandle(*m_Window))
 				.SetWidth(m_Window->GetWidth())
 				.SetHeight(m_Window->GetHeight())
-				.SetVSync(m_Params.Window.VSync && !Internal::WindowAccess::IsVSyncForcedOff(*m_Window)));
+				.SetVSync(m_Params.Window.VSync && !Internal::WindowAccess::IsVSyncForcedOff(*m_Window))
+				.SetHdrOutput(withLaunchHdr(m_Params.Window.HdrOutput)));
 			m_SwapChain->Initialize();
 
 			Internal::RendererBackend::Initialize(m_SwapChain);

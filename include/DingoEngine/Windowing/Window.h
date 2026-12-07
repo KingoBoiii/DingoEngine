@@ -24,6 +24,8 @@ namespace Dingo
 		int32_t Width = 1600;		///< Client width in pixels (the windowed size).
 		int32_t Height = 900;		///< Client height in pixels (the windowed size).
 		bool VSync = true;			///< Start value; switch at runtime with Window::SetVSync.
+		/// Start value, off by default; switch at runtime with Window::SetHdrOutput. `--hdr=` overrides it.
+		HdrOutputSettings HdrOutput;
 		bool Resizable = true;		///< Whether the user can resize the window.
 		/// The mode to start in. Width/Height stay the windowed size to restore to.
 		WindowMode Mode = WindowMode::Windowed;
@@ -53,6 +55,12 @@ namespace Dingo
 		WindowParams& SetVSync(bool vsync)
 		{
 			VSync = vsync;
+			return *this;
+		}
+
+		WindowParams& SetHdrOutput(const HdrOutputSettings& hdrOutput)
+		{
+			HdrOutput = hdrOutput;
 			return *this;
 		}
 
@@ -152,6 +160,13 @@ namespace Dingo
 		/// doesn't change it, so a settings screen saves the player's choice.
 		bool IsVSync() const { return m_Params.VSync; }
 
+		/// Asks for HDR output (or turns it off). Safe from event handlers; the swap chain takes it
+		/// after the next present, recreating itself only if the output format changes. A display
+		/// without HDR keeps SDR; Renderer::GetHdrOutputStatus() reports what is actually in use.
+		void SetHdrOutput(const HdrOutputSettings& hdrOutput);
+		/// The requested settings; they change at once, before the swap chain takes them.
+		const HdrOutputSettings& GetHdrOutput() const { return m_Params.HdrOutput; }
+
 		/// True while the window has input focus.
 		bool IsFocused() const;
 
@@ -175,6 +190,7 @@ namespace Dingo
 
 		void SetEventCallback(const EventCallbackFn& callback) { m_Data.EventCallback = callback; }
 		void SetVSyncCallback(std::function<void(bool)> callback) { m_VSyncCallback = std::move(callback); }
+		void SetHdrOutputCallback(std::function<void(const HdrOutputSettings&)> callback) { m_HdrOutputCallback = std::move(callback); }
 		GLFWwindow* GetNativeWindowHandle() const { return m_WindowHandle; }
 
 		friend struct Internal::WindowAccess;
@@ -187,6 +203,7 @@ namespace Dingo
 		GLFWwindow* m_WindowHandle = nullptr;
 		bool m_VSyncForcedOff = false;
 		std::function<void(bool)> m_VSyncCallback;
+		std::function<void(const HdrOutputSettings&)> m_HdrOutputCallback;
 		// While --window holds the window: the mode and size the game asked for, which Settings
 		// reads and writes instead of the window's.
 		std::optional<WindowParams> m_DisplayRequest;

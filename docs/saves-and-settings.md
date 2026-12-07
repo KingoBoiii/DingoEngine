@@ -102,7 +102,7 @@ player's saves.
 
 | | |
 |---|---|
-| `Display` | `Mode` (`Windowed`, `BorderlessFullscreen`, `ExclusiveFullscreen`), the windowed `Width`/`Height`, exclusive fullscreen's `FullscreenMode` and `VSync` |
+| `Display` | `Mode` (`Windowed`, `BorderlessFullscreen`, `ExclusiveFullscreen`), the windowed `Width`/`Height`, exclusive fullscreen's `FullscreenMode`, `VSync` and `HdrOutput` (saved as `hdr`, `hdrPaperWhite`, `hdrPeak`; nits clamped to 0..10000, see [HDR output](application-and-layers.md#hdr-output)) |
 | `Audio` | `MasterVolume`, and `BusVolumes` by bus name |
 | `Input` | `GamepadDeadzone` |
 | `Game` | a `SaveData` object for the game's own options, saved as it is |
@@ -116,7 +116,7 @@ settings.Apply();                              // window, volumes, deadzone
 settings.Save();
 ```
 
-`Capture()` reads the running app: the window's mode and windowed size, VSync, the master volume,
+`Capture()` reads the running app: the window's mode and windowed size, VSync, the HDR output, the master volume,
 the deadzone, and the volume of each bus the settings already name (the engine can't list a game's
 buses). `Load()` reads the slot over `Capture()`, so an entry the file lacks keeps the current
 value; malformed entries are ignored and out-of-range ones clamped. `Apply()` changes only what
@@ -124,10 +124,10 @@ differs, so applying unchanged settings doesn't blink the window. It sets the vo
 that exist, so create the game's buses first. A [headless](application-and-layers.md#headless)
 app has no window: `Capture()` keeps its base's `Display` and `Apply()` skips it.
 
-The launch flags `--window=WxH` and `--no-vsync` hold the window for the whole run without
+The launch flags `--window=WxH`, `--no-vsync` and `--hdr=<mode>` hold the window for the whole run without
 touching what the player chose. Under `--window`, `Apply()` stores the mode and size it is given
 without changing the window, and `Capture()` returns them. Under `--no-vsync`, the swap chain stays
-off while `Apply()` and `Capture()` keep the VSync setting. So a menu that saves during such a run
+off while `Apply()` and `Capture()` keep the VSync setting, and `--hdr` works the same way for the HDR mode. So a menu that saves during such a run
 saves the player's settings, not the flag's (see
 [Command-line arguments](application-and-layers.md#command-line-arguments)).
 

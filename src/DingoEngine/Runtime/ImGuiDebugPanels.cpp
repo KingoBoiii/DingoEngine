@@ -739,6 +739,22 @@ namespace Dingo::Internal
 		ImGui::Spacing();
 		ImGui::TextUnformatted("HDR output");
 		ImGui::Separator();
+		const HdrOutputStatus hdrStatus = Renderer::GetHdrOutputStatus();
+		const auto nitsText = [](float nits)
+		{
+			return nits > 0.0f ? std::format("{:.0f} nits", nits) : std::string("unknown");
+		};
+		if (Application::HasInstance() && !Application::Get().IsHeadless())
+		{
+			ImGui::Text("Request    : %s", ToString(Application::Get().GetWindow().GetHdrOutput().Mode));
+			if (const auto forced = Application::Get().GetCommandLineArgs().Get("hdr"))
+			{
+				ImGui::SameLine();
+				ImGui::TextDisabled("(--hdr=%.*s)", static_cast<int>(forced->size()), forced->data());
+			}
+		}
+		ImGui::Text("Display    : HDR %s, peak %s, SDR white %s", hdrStatus.DisplayHdr ? "on" : "off",
+			nitsText(hdrStatus.DisplayPeakNits).c_str(), nitsText(hdrStatus.DisplaySdrWhiteNits).c_str());
 		const Internal::HdrOutputFormat hdrFormat = Internal::HdrOutputAccess::GetActiveFormat();
 		const Framebuffer* composite = Internal::HdrOutputAccess::GetComposite();
 		if (hdrFormat == Internal::HdrOutputFormat::Sdr || !composite)

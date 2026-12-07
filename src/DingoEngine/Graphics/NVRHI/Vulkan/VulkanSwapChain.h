@@ -5,6 +5,9 @@
 #include <nvrhi/vulkan.h>
 #include <vulkan/vulkan.hpp>
 
+#include <array>
+#include <optional>
+
 namespace Dingo
 {
 
@@ -24,6 +27,7 @@ namespace Dingo
 		virtual void QueueImageWait() override;
 		virtual void Present() override;
 		virtual void SetVSync(bool vsync) override;
+		virtual void SetHdrRequest(const HdrOutputSettings& request, const Internal::DisplayHdrInfo& display) override;
 
 		virtual Framebuffer* GetCurrentFramebuffer() const override
 		{
@@ -38,8 +42,12 @@ namespace Dingo
 		virtual TextureFormat GetColorFormat() const override
 		{
 			const bool unorm8 = m_SwapChainTextureFormat == nvrhi::Format::RGBA8_UNORM || m_SwapChainTextureFormat == nvrhi::Format::BGRA8_UNORM;
-			return unorm8 ? TextureFormat::RGBA8_UNORM : TextureFormat::Unknown;
+			if (unorm8)
+				return TextureFormat::RGBA8_UNORM;
+			return m_SwapChainTextureFormat == nvrhi::Format::RGBA16_FLOAT ? TextureFormat::RGBA16F : TextureFormat::Unknown;
 		}
+
+		virtual Internal::HdrOutputFormat GetOutputFormat() const override { return m_SwapChainOutput; }
 
 	private:
 
@@ -50,6 +58,8 @@ namespace Dingo
 		void DestroySwapChain();
 
 		bool RecreateSwapChain();
+		Internal::HdrOutputFormat GetWantedOutput() const;
+		void UpdateHdrMetadata();
 	private:
 		vk::SurfaceKHR m_WindowSurface = nullptr;
 		void* m_XcbConnection = nullptr;
@@ -58,6 +68,8 @@ namespace Dingo
 		nvrhi::Format m_SwapChainTextureFormat = nvrhi::Format::RGBA8_UNORM;
 		vk::Extent2D m_SwapChainExtent = {};
 		bool m_SwapChainVSync = false;
+		Internal::HdrOutputFormat m_SwapChainOutput = Internal::HdrOutputFormat::Sdr;
+		std::optional<std::array<float, 4>> m_HdrMetadataKey;
 		bool m_ImageAcquired = false;
 		bool m_ImageWaitPending = false;
 		bool m_AcquireSignalPending = false;

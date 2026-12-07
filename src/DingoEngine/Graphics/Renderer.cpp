@@ -12,6 +12,7 @@
 #include "DingoEngine/Graphics/PostProcess.h"
 #include "DingoEngine/Graphics/HdrOutputPass.h"
 #include "DingoEngine/Graphics/HdrOutputAccess.h"
+#include "DingoEngine/Graphics/DisplayHdrProbe.h"
 #include "DingoEngine/Core/Profiler.h"
 #include "DingoEngine/Core/Timer.h"
 #include "DingoEngine/Core/CrashHandler.h"
@@ -59,6 +60,9 @@ namespace Dingo
 		int32_t PendingResizeHeight = 0;
 		bool    HasPendingVSync     = false;
 		bool    PendingVSync        = false;
+		bool    HasPendingHdr       = false;
+		HdrOutputSettings        PendingHdr;
+		Internal::DisplayHdrInfo PendingHdrDisplay;
 
 		// Main thread only: run at the next BeginFrame or SkipFrame, or at Shutdown.
 		std::vector<std::function<void()>> AfterFrame;
@@ -86,12 +90,21 @@ namespace Dingo
 		bool HdrDither = true;
 		bool HdrHeadroomUsedThisFrame = false;
 		std::unique_ptr<Internal::HdrOutputPass> HdrOutput;
+
+		// Main thread only: the latest request, the last probe and what BeginFrame found.
+		HdrOutputSettings HdrRequest;
+		Internal::DisplayHdrInfo HdrDisplay;
+		Internal::DisplayHdrProbe HdrProbe;
+		HdrOutputStatus HdrStatus;
+		HdrOutputMode HdrLoggedMode = HdrOutputMode::Off;
+		Internal::HdrOutputFormat HdrLoggedFormat = Internal::HdrOutputFormat::Sdr;
 	};
 
 	RendererData* Renderer::s_Data = nullptr;
 
 	static void SyncHdrComposite(RendererData& data);
 	static void RecordHdrOutput(RendererData& data);
+	static void RefreshHdrStatus(RendererData& data, bool changePending);
 
 	namespace
 	{
@@ -102,6 +115,9 @@ namespace Dingo
 			int32_t Height = 0;
 			bool    HasVSync = false;
 			bool    VSync    = false;
+			bool    HasHdr   = false;
+			HdrOutputSettings        Hdr;
+			Internal::DisplayHdrInfo HdrDisplay;
 		};
 
 		// Caller holds data.Mutex.
@@ -113,15 +129,22 @@ namespace Dingo
 			change.Height   = data.PendingResizeHeight;
 			change.HasVSync = data.HasPendingVSync;
 			change.VSync    = data.PendingVSync;
+			change.HasHdr     = data.HasPendingHdr;
+			change.Hdr        = data.PendingHdr;
+			change.HdrDisplay = data.PendingHdrDisplay;
 			data.HasPendingResize = false;
 			data.HasPendingVSync  = false;
+			data.HasPendingHdr    = false;
 			return change;
 		}
 
-		// A resize recreates the swap chain anyway, so it takes the new flag along instead of
-		// SetVSync recreating it a second time.
+		// One recreation at most: the flags go in first, so a resize or VSync recreation takes the
+		// HDR request along, and SetHdrRequest then recreates only if the chain still differs.
 		void ApplySwapChainChange(Internal::SwapChain& swapChain, const SwapChainChange& change)
 		{
+			if (change.HasHdr)
+				swapChain.SetHdrRequestFlag(change.Hdr, change.HdrDisplay);
+
 			if (change.Resize)
 			{
 				if (change.HasVSync)
@@ -132,6 +155,9 @@ namespace Dingo
 			{
 				swapChain.SetVSync(change.VSync);
 			}
+
+			if (change.HasHdr)
+				swapChain.SetHdrRequest(change.Hdr, change.HdrDisplay);
 		}
 	}
 
@@ -152,6 +178,14 @@ namespace Dingo
 
 		s_Data->PointSampler = Sampler::Create(SamplerParams()
 			.SetFilter(SamplerFilter::Nearest));
+
+		s_Data->HdrRequest = swapChain->GetHdrRequest();
+		if (s_Data->HdrRequest.Mode != HdrOutputMode::Off)
+		{
+			s_Data->HdrDisplay = s_Data->HdrProbe.Probe(swapChain->GetNativeWindowHandle());
+			if (s_Data->HdrDisplay.Known)
+				swapChain->SetHdrRequest(s_Data->HdrRequest, s_Data->HdrDisplay);
+		}
 
 		swapChain->AcquireNextImage();
 		s_Data->Running      = true;
@@ -232,7 +266,32 @@ namespace Dingo
 				change = TakePendingSwapChainChange(*s_Data);
 		}
 
+		GLFWwindow* window = s_Data->SwapChain->GetNativeWindowHandle();
+		if (s_Data->HdrRequest.Mode != HdrOutputMode::Off && s_Data->HdrProbe.Changed(window))
+		{
+			s_Data->HdrDisplay = s_Data->HdrProbe.Probe(window);
+			if (acquire)
+			{
+				change.HasHdr = true;
+				change.Hdr = s_Data->HdrRequest;
+				change.HdrDisplay = s_Data->HdrDisplay;
+			}
+			else
+			{
+				std::lock_guard<std::mutex> lock(s_Data->Mutex);
+				s_Data->HasPendingHdr = true;
+				s_Data->PendingHdr = s_Data->HdrRequest;
+				s_Data->PendingHdrDisplay = s_Data->HdrDisplay;
+			}
+		}
+
 		RunPendingAfterFrame();
+
+		bool hdrChangePending = false;
+		{
+			std::lock_guard<std::mutex> lock(s_Data->Mutex);
+			hdrChangePending = s_Data->HasPendingHdr;
+		}
 
 		if (acquire)
 		{
@@ -242,6 +301,7 @@ namespace Dingo
 		}
 
 		SyncHdrComposite(*s_Data);
+		RefreshHdrStatus(*s_Data, hdrChangePending);
 
 		Begin();
 		s_Data->GpuTimers.BeginFrame(s_Data->FrameIndex);
@@ -288,7 +348,7 @@ namespace Dingo
 
 		const Internal::HdrOutputFormat swapChainFormat = data.SwapChain->GetOutputFormat();
 		Internal::HdrOutputFormat format = swapChainFormat;
-		Internal::HdrNits nits;
+		Internal::HdrNits nits = data.SwapChain->GetHdrNits();
 		if (swapChainFormat == Internal::HdrOutputFormat::Sdr && data.HdrSimulation)
 		{
 			format = data.HdrSimulation->Format;
@@ -345,6 +405,38 @@ namespace Dingo
 		{
 			data.SimulatedBackBuffer->Resize(width, height);
 		}
+	}
+
+	static void RefreshHdrStatus(RendererData& data, bool changePending)
+	{
+		const Internal::HdrOutputFormat format = data.SwapChain->GetOutputFormat();
+		const Internal::DisplayHdrInfo& display = data.HdrDisplay;
+		const Internal::HdrNits nits = data.SwapChain->GetHdrNits();
+		const bool active = format != Internal::HdrOutputFormat::Sdr;
+
+		HdrOutputStatus& status = data.HdrStatus;
+		status.Active = format == Internal::HdrOutputFormat::Hdr10 ? HdrOutputMode::HDR10
+			: format == Internal::HdrOutputFormat::ScRgb ? HdrOutputMode::ScRGB : HdrOutputMode::Off;
+		status.DisplayHdr = display.Known ? display.HdrOn : active;
+		status.DisplayPeakNits = display.Peak;
+		status.DisplaySdrWhiteNits = display.SdrWhite;
+		status.PeakNits = active ? nits.Peak : 0.0f;
+		status.PaperWhiteNits = active ? nits.PaperWhite : 0.0f;
+
+		const HdrOutputMode mode = data.HdrRequest.Mode;
+		if (changePending || (mode == data.HdrLoggedMode && format == data.HdrLoggedFormat))
+			return;
+		data.HdrLoggedMode = mode;
+		data.HdrLoggedFormat = format;
+		if (mode == HdrOutputMode::Off)
+			return;
+
+		if (!active)
+			DE_CORE_INFO("HDR output {} requested, but the display or its swap chain offers no HDR output; using SDR.", ToString(mode));
+		else if ((mode == HdrOutputMode::HDR10 && status.Active != HdrOutputMode::HDR10) || (mode == HdrOutputMode::ScRGB && status.Active != HdrOutputMode::ScRGB))
+			DE_CORE_WARN("HDR output {} requested, but the swap chain offers only {}; using {}.", ToString(mode), ToString(status.Active), ToString(status.Active));
+		else
+			DE_CORE_INFO("HDR output {}: peak {:.0f} nits, paper white {:.0f} nits.", ToString(status.Active), nits.Peak, nits.PaperWhite);
 	}
 
 	static void RecordHdrOutput(RendererData& data)
@@ -422,6 +514,26 @@ namespace Dingo
 		std::lock_guard<std::mutex> lock(s_Data->Mutex);
 		s_Data->HasPendingVSync = true;
 		s_Data->PendingVSync    = vsync;
+	}
+
+	void Renderer::QueueHdrOutput(const HdrOutputSettings& settings)
+	{
+		if (!s_Data)
+			return;
+
+		if (settings.Mode != HdrOutputMode::Off && s_Data->HdrRequest.Mode == HdrOutputMode::Off)
+			s_Data->HdrDisplay = s_Data->HdrProbe.Probe(s_Data->SwapChain->GetNativeWindowHandle());
+		s_Data->HdrRequest = settings;
+
+		std::lock_guard<std::mutex> lock(s_Data->Mutex);
+		s_Data->HasPendingHdr     = true;
+		s_Data->PendingHdr        = settings;
+		s_Data->PendingHdrDisplay = s_Data->HdrDisplay;
+	}
+
+	HdrOutputStatus Renderer::GetHdrOutputStatus()
+	{
+		return s_Data ? s_Data->HdrStatus : HdrOutputStatus{};
 	}
 
 	void Renderer::RenderThreadLoop()

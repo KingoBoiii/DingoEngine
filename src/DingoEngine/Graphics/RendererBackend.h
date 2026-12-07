@@ -24,6 +24,7 @@ namespace Dingo::Internal
 
 		static void QueueResize(int32_t width, int32_t height) { Renderer::QueueResize(width, height); }
 		static void QueueVSync(bool vsync) { Renderer::QueueVSync(vsync); }
+		static void QueueHdrOutput(const HdrOutputSettings& settings) { Renderer::QueueHdrOutput(settings); }
 
 		static CommandList* GetCommandList() { return Renderer::GetCommandList(); }
 		static CommandList* TryGetRecordingCommandList() { return Renderer::TryGetRecordingCommandList(); }
