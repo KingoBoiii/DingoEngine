@@ -57,6 +57,8 @@ namespace Dingo
 		TestChecks m_Checks;
 		std::shared_ptr<int> m_Alive;
 		int m_Stage = 0;
+		bool m_StatusRoundTrip = false;
+		HdrOutputSettings m_LaunchHdr;
 
 		Shader* m_PatchShader = nullptr;
 		Material* m_PatchMaterial = nullptr;

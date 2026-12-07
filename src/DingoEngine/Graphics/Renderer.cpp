@@ -417,9 +417,10 @@ namespace Dingo
 		HdrOutputStatus& status = data.HdrStatus;
 		status.Active = format == Internal::HdrOutputFormat::Hdr10 ? HdrOutputMode::HDR10
 			: format == Internal::HdrOutputFormat::ScRgb ? HdrOutputMode::ScRGB : HdrOutputMode::Off;
-		status.DisplayHdr = display.Known ? display.HdrOn : active;
-		status.DisplayPeakNits = display.Peak;
-		status.DisplaySdrWhiteNits = display.SdrWhite;
+		const bool requested = data.HdrRequest.Mode != HdrOutputMode::Off;
+		status.DisplayHdr = requested && (display.Known ? display.HdrOn : active);
+		status.DisplayPeakNits = requested ? display.Peak : 0.0f;
+		status.DisplaySdrWhiteNits = requested ? display.SdrWhite : 0.0f;
 		status.PeakNits = active ? nits.Peak : 0.0f;
 		status.PaperWhiteNits = active ? nits.PaperWhite : 0.0f;
 

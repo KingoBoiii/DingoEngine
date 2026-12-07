@@ -171,6 +171,7 @@ void main() { o_Color = vec4(Patches[clamp(int(v_TexCoord.x * 5.0), 0, 4)].rgb, 
 		m_Checks.clear();
 		m_Alive = std::make_shared<int>(0);
 		m_Stage = 0;
+		m_StatusRoundTrip = false;
 		m_Pending = 0;
 		m_SeamPending = {};
 		m_Simulation = 0;
@@ -580,6 +581,32 @@ void main() { o_Color = vec4(Patches[clamp(int(v_TexCoord.x * 5.0), 0, 4)].rgb, 
 				Check(done, std::format("The maths, both seam and the post chain readbacks complete (waited {} frames)", m_WaitFrames));
 				HdrOutputAccess::Simulate(std::nullopt);
 				HdrOutputAccess::SetDither(true);
+				const HdrOutputStatus status = Renderer::GetHdrOutputStatus();
+				m_StatusRoundTrip = !status.DisplayHdr && status.DisplayPeakNits == 0.0f && status.DisplaySdrWhiteNits == 0.0f;
+				if (m_StatusRoundTrip)
+				{
+					Window& window = Application::Get().GetWindow();
+					m_LaunchHdr = window.GetHdrOutput();
+					window.SetHdrOutput({ .Mode = HdrOutputMode::Auto });
+				}
+				break;
+			}
+			case 10:
+				if (m_StatusRoundTrip)
+					Application::Get().GetWindow().SetHdrOutput(m_LaunchHdr);
+				m_WaitFrames = 0;
+				break;
+			case 11:
+			{
+				if (!m_StatusRoundTrip)
+					break;
+				if (++m_WaitFrames < 4)
+					return;
+				m_StatusRoundTrip = false;
+				const HdrOutputStatus status = Renderer::GetHdrOutputStatus();
+				Check(!status.DisplayHdr && status.DisplayPeakNits == 0.0f && status.DisplaySdrWhiteNits == 0.0f && status.Active == HdrOutputMode::Off,
+					std::format("Auto then Off leaves no display fields behind (HDR {}, peak {:.0f}, SDR white {:.0f}, active {})",
+						status.DisplayHdr, status.DisplayPeakNits, status.DisplaySdrWhiteNits, ToString(status.Active)));
 				break;
 			}
 			default:
@@ -627,6 +654,9 @@ void main() { o_Color = vec4(Patches[clamp(int(v_TexCoord.x * 5.0), 0, 4)].rgb, 
 	void HdrOutputTest::Cleanup()
 	{
 		m_Alive.reset();
+		if (m_StatusRoundTrip)
+			Application::Get().GetWindow().SetHdrOutput(m_LaunchHdr);
+		m_StatusRoundTrip = false;
 		Internal::HdrOutputAccess::Simulate(std::nullopt);
 		Internal::HdrOutputAccess::SetDither(true);
 		m_Pass.reset();
@@ -656,7 +686,7 @@ void main() { o_Color = vec4(Patches[clamp(int(v_TexCoord.x * 5.0), 0, 4)].rgb, 
 
 	void HdrOutputTest::ImGuiRender()
 	{
-		if (m_Stage >= 10)
+		if (m_Stage >= 12)
 		{
 			const char* modes[] = { "Off", "Simulated HDR10", "Simulated scRGB" };
 			if (ImGui::Combo("Output", &m_Simulation, modes, 3))

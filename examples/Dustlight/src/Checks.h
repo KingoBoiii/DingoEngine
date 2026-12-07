@@ -43,6 +43,8 @@ namespace Dingo
 		void Check(bool passed, const std::string& name);
 		void AddAutoExposureStages(DustlightLayer& layer);
 		void AddGradeStages(DustlightLayer& layer);
+		void AddHdrStages();
+		void CheckHdrStatus(const std::string& label);
 		void Finish();
 
 	private:

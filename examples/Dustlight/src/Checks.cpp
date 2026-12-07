@@ -507,6 +507,7 @@ namespace Dingo
 		BuildGlobalIlluminationStages(layer);
 		AddAutoExposureStages(layer);
 		AddGradeStages(layer);
+		AddHdrStages();
 	}
 
 	void Checks::AddAutoExposureStages(DustlightLayer& layer)
@@ -638,6 +639,37 @@ namespace Dingo
 		}, [&layer, this]
 		{
 			Check(SameGrade(PostOf(layer).Settings.Grade, MakeLaunchGrade(layer.GetEmberLut())), "grade back to the launch grade");
+		}, {} });
+	}
+
+	void Checks::CheckHdrStatus(const std::string& label)
+	{
+		const HdrOutputStatus status = Renderer::GetHdrOutputStatus();
+		if (!status.DisplayHdr)
+		{
+			Check(status.Active == HdrOutputMode::Off && status.PeakNits == 0.0f && status.PaperWhiteNits == 0.0f, label + ": SDR output while HDR is off or the display has none");
+			return;
+		}
+		Check(status.Active != HdrOutputMode::Off, label + ": the HDR display gets " + ToString(status.Active));
+		Check(status.PaperWhiteNits >= 80.0f && status.PeakNits >= status.PaperWhiteNits, label + ": paper white " + std::to_string(status.PaperWhiteNits) + " and peak " + std::to_string(status.PeakNits) + " nits are in range");
+	}
+
+	void Checks::AddHdrStages()
+	{
+		auto launch = std::make_shared<HdrOutputSettings>();
+		m_Stages.push_back({ [launch]
+		{
+			Window& window = Application::Get().GetWindow();
+			*launch = window.GetHdrOutput();
+			window.SetHdrOutput({ .Mode = HdrOutputMode::Auto });
+		}, [this]
+		{
+			CheckHdrStatus("hdr auto");
+		}, {} });
+		m_Stages.push_back({ [launch] { Application::Get().GetWindow().SetHdrOutput(*launch); }, [this, launch]
+		{
+			Check(Application::Get().GetWindow().GetHdrOutput() == *launch, "hdr: the launch request is back");
+			CheckHdrStatus("hdr launch request");
 		}, {} });
 	}
 

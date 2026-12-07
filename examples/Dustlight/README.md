@@ -52,11 +52,17 @@ lift, gamma and gain, an *Ember LUT* checkbox with its strength, and the `ToneMa
 LUT is `assets/lut/ember.cube`, a 17-point look (teal shadows, warm highlights) written by
 `scripts/generate-dustlight-lut.py`.
 
+**HDR output**: the panel's *HDR output* section has the mode combo (Off, Auto, HDR10, ScRGB), the
+paper-white (80 to 500 nits) and peak (400 to 4000 nits) sliders, whose left end is *display* (the
+display's own values), the active mode with the nits in use, the display's HDR state, peak and SDR
+white, and the `HDR output` GPU timer. The sun disc, the sky and the bloomed emissives are what goes
+above paper white. Nothing is saved. Start with `--hdr=auto` to try it without the panel.
+
 ## Flags
 
 | Flag | Effect |
 |---|---|
-| `--check` | Steps through the feature switches, logs `[PASS]`/`[FAIL]` lines, `Dustlight cost: ...` and `DUSTLIGHT CHECK: N passed, M failed`, then closes. The global illumination stages render offscreen with auto exposure off and read back a shadowed floor point: the sun's bounce is lit, the volume isn't stale, and the luma follows the sun without jumps. Its last stages read back the room and window views with auto exposure off and on |
+| `--check` | Steps through the feature switches, logs `[PASS]`/`[FAIL]` lines, `Dustlight cost: ...` and `DUSTLIGHT CHECK: N passed, M failed`, then closes. The global illumination stages render offscreen with auto exposure off and read back a shadowed floor point: the sun's bounce is lit, the volume isn't stale, and the luma follows the sun without jumps. Then it reads back the room and window views with auto exposure off and on, and last asks for `Auto` HDR output and checks `Renderer::GetHdrOutputStatus()`: SDR on a display without HDR, HDR10 or scRGB with sane nits on one with it. Pair it with `--hdr=auto` |
 | `--bake-gi` | Bakes the hall's irradiance volume on the CPU, writes `assets/gi/hall.dgi` (the working directory is the example's directory), logs the probe count and time, then closes. Run it after changing the room or the sun path |
 | `--env=0\|1\|2\|3` | Starts on that environment |
 | `--time=<hours>` | Starts at that time of day (0 to 24; the sun is up from 7 to 18) |
