@@ -951,6 +951,82 @@ with the second depth layer) and #381. #378 ran its cases on the same three back
 #373 ran the unit tests only; #386 ran the unit tests on Linux (GCC). Build Windows and Build Linux, with
 their smoke tests, passed on the release commit. Release assets: 32.
 
+## v1.5.0 — Global Illumination, Auto Exposure, Colour Grading and HDR Output
+**Status**: planned.
+
+A minor release. Rooms get baked global illumination from irradiance probe volumes, and the HDR post chain
+gains auto exposure, colour grading with 3D LUTs and opt-in HDR10 and scRGB display output. Every new
+feature is off by default, and with it off, output is unchanged; the behaviour changes a game may notice
+are listed under **For games**. *Dustlight* shows all four.
+
+**Global illumination** ([#391](https://github.com/KingoBoiii/DingoEngine/pull/391), [#392](https://github.com/KingoBoiii/DingoEngine/pull/392))
+
+- `GIVolumeComponent` boxes of irradiance probes are baked on the CPU (`GIBake`, `GIBakeSettings`) into
+  `.dgi` assets, with separate sky, emissive and sun-path channels, probe relocation, Chebyshev visibility
+  and bounces. Each frame a compose pass mixes the channels with the live light colours, so a day/night
+  sun and the moon light a baked room without a rebake.
+- PBR, lit materials and the froxel fog sample the volumes. Probes store SH L2 and compose to L1 plus a
+  ZH3 term. `.dgi` is an asset type, saved in scene files and prefabs, and loaded as an
+  `IrradianceVolume`; `TextureFormat::RG16F` is new.
+- A bake knows when it is stale: its inputs hash as floats rounded to 1/4096, so a bake from Windows
+  reads fresh on Linux and the reverse ([#390](https://github.com/KingoBoiii/DingoEngine/issues/390)).
+- The F4 panel gains a GI section (GI-only view, probe spheres, per-volume stats, bake). Dustlight bakes
+  its hall (`--bake-gi`); GI costs about 0.5 ms there. [Global illumination](docs/global-illumination.md).
+
+**Post-processing**
+
+- **Auto exposure** ([#387](https://github.com/KingoBoiii/DingoEngine/pull/387)): `PostProcessSettings::AutoExposure` meters each view's HDR scene with a
+  256-bin GPU histogram and adapts toward it, faster toward bright scenes than dark ones, with no CPU
+  readback. The adapted exposure feeds the tone map, bloom's threshold and the MSAA weighted resolve;
+  `Tone.Exposure` becomes a compensation. Each camera view keeps its own exposure;
+  `PostProcessStack::ResetAutoExposure()` and `PostProcessComponent::ResetAutoExposure` snap it. Metering
+  costs about 0.01 ms. Dustlight turns it on (`--no-auto-exposure`).
+- **Colour grading** ([#394](https://github.com/KingoBoiii/DingoEngine/pull/394), [#395](https://github.com/KingoBoiii/DingoEngine/pull/395)): `PostProcessSettings::Grade` (`ColourGradeSettings`) adds
+  white balance, lift/gamma/gain, contrast and saturation before the tone curve, and an optional artist
+  3D LUT after it (`Lut`, `LutStrength`). LUTs load from `.cube` or 32-strip PNG files
+  (`Texture::CreateColourLutFromFile`) or as the `ColourLut` asset type (`AssetManager::GetColourLut`),
+  which decodes on the loader thread and hot-reloads in place ([#393](https://github.com/KingoBoiii/DingoEngine/issues/393)). Off or neutral
+  output is bit-identical. Dustlight gains a *Grade* panel, `--grade=` and `--grade-lut`, and an Ember
+  LUT. [Post-processing](docs/post-processing.md).
+
+**HDR display output** ([#396](https://github.com/KingoBoiii/DingoEngine/pull/396))
+
+- `HdrOutputMode` (`Off`, `Auto`, `HDR10`, `ScRGB`) through `WindowParams::HdrOutput`,
+  `Window::SetHdrOutput`, settings keys and `--hdr=off|auto|hdr10|scrgb`. HDR10 (PQ, Rec.2020) and scRGB
+  (linear float) swap chains on Vulkan, D3D11 and D3D12, with static metadata and a fallback from HDR10
+  to scRGB to SDR. `Renderer::GetHdrOutputStatus` reports what the display is doing.
+- While HDR is on, the frame draws into an engine-owned RGBA16F composite that an output pass encodes at
+  `EndFrame` (about 0.03 ms). The `Soft`, `ACES` and `Neutral` tone curves reach above paper white;
+  dither, FXAA, MSAA and the grading LUT all work above 1.0. On Windows the display probe reads HDR state,
+  peak and SDR white from DXGI and DisplayConfig. On Linux, X11 and XWayland offer only SDR, so every mode
+  ends at SDR. [Application and layers](docs/application-and-layers.md),
+  [Post-processing](docs/post-processing.md).
+
+**Shadows**: under PCSS, the sun's second depth layer also draws non-casting receivers, so a ground that
+casts no shadow (Hearthvale's) still bounds it ([#384](https://github.com/KingoBoiii/DingoEngine/pull/384), [#383](https://github.com/KingoBoiii/DingoEngine/issues/383)). [Shadows](docs/shadows.md).
+
+**UI**: `UI::WantsKeyboard()` and `UI::WantsMouse()` tell a layer when ImGui is using the input
+([#389](https://github.com/KingoBoiii/DingoEngine/pull/389), [#388](https://github.com/KingoBoiii/DingoEngine/issues/388)). [Application and layers](docs/application-and-layers.md).
+
+**Fixes**: D3D12 no longer resets its fence counter on resize (#396). `THIRD-PARTY-NOTICES.md` credits
+Dustlight's generated Ember LUT.
+
+**For games**
+
+- **Behaviour changes**: a `res:` name in a scene file that resolves to a 3D texture now loads as null in
+  any field but `ColourGradeSettings::Lut` (#394). While HDR output is active,
+  `Renderer::GetSwapChainFramebuffer()` returns the HDR composite and is recreated on every HDR change, so
+  fetch it each frame (#396). With auto exposure on, bloom's threshold follows the adapted exposure (#387).
+- **Source changes**: none breaking. New enum values (`AssetType::IrradianceVolume`, `AssetType::ColourLut`,
+  `TextureFormat::RG16F`) need a case in any exhaustive `switch` over those enums.
+- No `headstone` issues are closed by this release; #388 (`UI::WantsKeyboard`) came from Headstone's editor.
+
+**Test**: the owner ran the GPU cases of #384, #389, #391 and #392 on Windows (MSVC, Debug) on the RX 7900
+XTX on Vulkan, DX11 and DX12. #387 and #394 ran every phase's test cases on the same three backends, and
+#394 had the owner's look check. #396 ran its simulated-HDR cases on the three backends, then every check on
+a real HDR display (HDR10 and scRGB on Vulkan, DX11 and DX12). #395 has no recorded GPU run. Build Windows
+and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
+
 ---
 
 ## Modules — shipped out of band
