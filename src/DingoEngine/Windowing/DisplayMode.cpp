@@ -20,6 +20,18 @@ namespace Dingo
 		return "Unknown";
 	}
 
+	const char* ToString(HdrOutputMode mode)
+	{
+		switch (mode)
+		{
+			case HdrOutputMode::Off: return "Off";
+			case HdrOutputMode::Auto: return "Auto";
+			case HdrOutputMode::HDR10: return "HDR10";
+			case HdrOutputMode::ScRGB: return "ScRGB";
+		}
+		return "Unknown";
+	}
+
 	std::vector<DisplayMode> SortDisplayModes(std::vector<DisplayMode> modes)
 	{
 		std::erase_if(modes, [](const DisplayMode& mode) { return !mode.IsValid(); });
