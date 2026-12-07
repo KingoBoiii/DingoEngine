@@ -247,6 +247,12 @@ namespace Dingo
 	***		FRAME MANAGEMENT						***
 	**************************************************/
 
+	void Renderer::WaitForFrame()
+	{
+		std::unique_lock<std::mutex> lock(s_Data->Mutex);
+		s_Data->FrameConsumedCV.wait(lock, [] { return s_Data->FrameConsumed; });
+	}
+
 	void Renderer::BeginFrame()
 	{
 		bool acquire = false;
