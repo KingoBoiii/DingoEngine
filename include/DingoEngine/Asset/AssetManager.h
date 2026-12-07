@@ -147,8 +147,9 @@ namespace Dingo
 		AssetHandle Load(const std::filesystem::path& path);
 
 		/// Import + background load: returns immediately, Get returns nullptr until the
-		/// asset is Ready. Textures and audio clips decode on the loader thread and are
-		/// finalized (GPU upload / publish) in Update(); other types fall back to a
+		/// asset is Ready. Textures, audio clips, environments, irradiance volumes and colour
+		/// LUTs decode on the loader thread and are finalized (GPU upload / publish) in
+		/// Update(); other types fall back to a
 		/// main-thread load inside Update(), one asset per frame, so a loading screen
 		/// keeps rendering between them. Poll IsReady() / GetPendingCount().
 		AssetHandle LoadAsync(const std::filesystem::path& path);

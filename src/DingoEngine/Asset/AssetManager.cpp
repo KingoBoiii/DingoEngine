@@ -577,6 +577,23 @@ namespace Dingo
 				},
 				.Unload = [](AssetManagerData& data, AssetHandle handle) { Utils::DestroyFrom(data.ColourLuts, handle); },
 				.IsLoaded = [](const AssetManagerData& data, AssetHandle handle) -> bool { return data.ColourLuts.contains(handle); },
+				.Decode = [](AssetManagerData&, const AsyncJob& job, AsyncResult& result)
+				{
+					std::string error;
+					result.Lut = Internal::ReadColourLutFile(job.AbsolutePath, error);
+					result.Success = result.Lut.has_value();
+					if (!result.Success)
+						DE_CORE_ERROR("AssetManager: ColourLut '{}': {}", result.DebugName, error);
+				},
+				.Publish = [](AssetManagerData& data, AsyncResult& result)
+				{
+					const TextureParams params = Internal::MakeColourLutParams(*result.Lut, result.DebugName);
+					auto existing = data.ColourLuts.find(result.Handle);
+					if (existing != data.ColourLuts.end())
+						existing->second->Reinitialize(params);
+					else if (Texture* lut = Texture::Create(params))
+						data.ColourLuts[result.Handle] = lut;
+				},
 				.HotReloadWatched = true,
 				.NeedsGraphicsDevice = true
 			}

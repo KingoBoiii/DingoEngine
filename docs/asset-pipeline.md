@@ -189,11 +189,11 @@ if (assets.GetPendingCount() == 0) { /* everything Ready - start the game */ }
 float progress = 1.0f - (float)assets.GetPendingCount() / (float)totalQueued;
 ```
 
-- **Textures and audio clips** decode on a background loader thread; the GPU
-  upload / publish happens on the main thread inside the engine's per-frame
-  pump, so no game code ever races the renderer.
-- **Shaders, models and fonts** load on the main thread instead (their loaders
-  create GPU resources internally), amortized **one asset per frame** so a
+- **Textures, audio clips, environments, irradiance volumes and colour LUTs** decode on
+  a background loader thread; the GPU upload / publish happens on the main thread inside
+  the engine's per-frame pump, so no game code ever races the renderer.
+- **Shaders, models, fonts and prefabs** load on the main thread instead,
+  amortized **one asset per frame** so a
   loading screen keeps animating between them.
 - Typed getters return `nullptr` until the asset is `Ready` — draw a
   placeholder or a loading screen, and poll `IsReady(handle)` /
@@ -225,7 +225,8 @@ With `EnableHotReload` on, the manager polls the source files of every loaded
   stays, `GetId()` changes, and entities already instantiated are left unchanged. A file that
   is no longer valid logs a warning and keeps the previous tree and id.
 
-While a texture re-decodes, its state is `Reloading` rather than `Loading`: the
+Environments, irradiance volumes and colour LUTs re-decode on the loader thread the
+same way. While a texture re-decodes, its state is `Reloading` rather than `Loading`: the
 previously loaded object keeps serving, so `IsReady(handle)` stays **true** and
 the typed getters keep returning the same live pointer. A save by an artist
 never makes a sprite blink out for a few frames.
@@ -352,9 +353,10 @@ live shader + texture editing.
 ## Limits
 
 - The manager is main-thread-only (`GetPendingCount()` and `GetReloadingCount()` aside). Only
-  textures and audio clips decode on the loader thread; shaders, models and fonts load on the main
-  thread, one per frame when loaded asynchronously.
-- Hot-reload watches textures, shaders, environments (`.hdr`, reloaded in place and baked again at the next use), irradiance volumes (`.dgi`, reloaded in place), colour LUTs (`.cube`, reloaded in place: same pointer and `GetId`, the next frame grades with the new table) and models with their `.events` and `.ragdoll` files. Fonts and audio
+  textures, audio clips, environments, irradiance volumes and colour LUTs decode on the loader
+  thread; shaders, models, fonts and prefabs load on the main thread, one per frame when loaded
+  asynchronously.
+- Hot-reload watches textures, shaders, environments (`.hdr`, reloaded in place and baked again at the next use), irradiance volumes (`.dgi`, reloaded in place), colour LUTs (`.cube`, reloaded in place: same pointer and `GetId`, the frame after the loader thread finishes grades with the new table) and models with their `.events` and `.ragdoll` files. Fonts and audio
   clips are not watched, `Reload` recreates them (invalidating borrowed pointers), a `.dprefab` is watched like a texture (a scene file is not), a glTF's `.bin`
   is not watched, and a file read from a package never reloads.
 - Inline shaders (`Shader::CreateFromSource`) have no file to watch.
