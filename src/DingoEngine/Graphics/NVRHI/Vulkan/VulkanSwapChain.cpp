@@ -462,11 +462,6 @@ namespace Dingo
 
 		m_PresentSemaphoreIndex = (m_PresentSemaphoreIndex + 1) % m_PresentSemaphores.size();
 		m_AcquireSemaphoreIndex = (m_AcquireSemaphoreIndex + 1) % m_AcquireSemaphores.size();
-
-		if (m_Params.VSync) // vsync 
-		{
-			graphicsContext.m_PresentQueue.waitIdle();
-		}
 	}
 
 	Framebuffer* Internal::SwapChain::GetFramebuffer(uint32_t index) const
