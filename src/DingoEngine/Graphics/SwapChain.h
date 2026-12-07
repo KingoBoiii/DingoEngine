@@ -52,6 +52,12 @@ namespace Dingo::Internal
 			HdrOutput = hdrOutput;
 			return *this;
 		}
+
+		SwapChainParams& SetHdrDisplay(const DisplayHdrInfo& hdrDisplay)
+		{
+			HdrDisplay = hdrDisplay;
+			return *this;
+		}
 	};
 
 	class SwapChain

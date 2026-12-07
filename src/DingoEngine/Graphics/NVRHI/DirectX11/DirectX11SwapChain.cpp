@@ -63,6 +63,7 @@ namespace Dingo
 	{
 		CreateSwapChainAndBuffer();
 		CreateFramebuffer();
+		UpdateHdrMetadata();
 	}
 
 	void DirectX11SwapChain::Destroy()
@@ -77,6 +78,7 @@ namespace Dingo
 			ctx.GetD3D11DeviceContext()->ClearState();
 			ctx.GetDeviceHandle()->runGarbageCollection();
 		}
+		if (m_SwapChain4) { m_SwapChain4->Release(); m_SwapChain4 = nullptr; }
 		if (m_SwapChain) { m_SwapChain->Release(); m_SwapChain = nullptr; }
 	}
 
@@ -90,7 +92,11 @@ namespace Dingo
 
 		m_Params.Width = width;
 		m_Params.Height = height;
+		RecreateBuffers();
+	}
 
+	void DirectX11SwapChain::RecreateBuffers()
+	{
 		auto& ctx = GraphicsContext::Get().As<DirectX11GraphicsContext>();
 
 		DestroyBufferAndFramebuffer();
@@ -104,17 +110,85 @@ namespace Dingo
 		ctx.GetD3D11DeviceContext()->ClearState();
 		ctx.GetDeviceHandle()->runGarbageCollection();
 
-		HRESULT hr = m_SwapChain->ResizeBuffers(2, (UINT)width, (UINT)height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
-		if (FAILED(hr))
-		{
-			DE_CORE_ERROR("ResizeBuffers({}x{}) failed, hr=0x{:08X}", width, height, (uint32_t)hr);
-			Utils::DumpDebugLayerMessages();
-		}
-		DE_CORE_ASSERT(SUCCEEDED(hr), "Failed to resize D3D11 swap chain buffers.");
+		ResizeBuffersForOutput(GetWantedOutput());
 
 		m_ResizeGeneration++;
 		AcquireBackBuffer();
 		CreateFramebuffer();
+		UpdateHdrMetadata();
+	}
+
+	void DirectX11SwapChain::ResizeBuffersForOutput(Internal::HdrOutputFormat wanted)
+	{
+		const int32_t width = m_Params.Width;
+		const int32_t height = m_Params.Height;
+		m_BuiltForOutput = wanted;
+		m_BuiltForDisplay = m_Params.HdrDisplay;
+
+		for (const Internal::HdrOutputFormat candidate : Internal::GetDxgiOutputCandidates(wanted))
+		{
+			const bool sdr = candidate == Internal::HdrOutputFormat::Sdr;
+			const Internal::DxgiOutput output = Internal::GetDxgiOutput(candidate);
+			HRESULT hr = m_SwapChain->ResizeBuffers(2, (UINT)width, (UINT)height, output.Format, 0);
+			if (FAILED(hr))
+			{
+				DE_CORE_ERROR("ResizeBuffers({}x{}, format {}) failed, hr=0x{:08X}", width, height, (uint32_t)output.Format, (uint32_t)hr);
+				Utils::DumpDebugLayerMessages();
+				if (!sdr)
+					continue;
+				DE_CORE_ASSERT(false, "Failed to resize D3D11 swap chain buffers.");
+			}
+			else if (!sdr && !Internal::CanPresentColorSpace(m_SwapChain4, output.ColorSpace))
+			{
+				continue;
+			}
+
+			// An SDR-only chain never sets a colour space; one that has left SDR sets it after every resize.
+			if (SUCCEEDED(hr) && m_SwapChain4 && (!sdr || output.ColorSpace != m_ColorSpace))
+			{
+				hr = m_SwapChain4->SetColorSpace1(output.ColorSpace);
+				if (FAILED(hr))
+				{
+					DE_CORE_ERROR("SetColorSpace1({}) failed, hr=0x{:08X}", (uint32_t)output.ColorSpace, (uint32_t)hr);
+					if (!sdr)
+						continue;
+				}
+				else
+				{
+					m_ColorSpace = output.ColorSpace;
+				}
+			}
+
+			if (!sdr && candidate != m_Output)
+				m_HdrMetadataKey.reset();
+			m_Output = candidate;
+			return;
+		}
+	}
+
+	Internal::HdrOutputFormat DirectX11SwapChain::GetWantedOutput() const
+	{
+		return Internal::ChooseDxgiOutput(m_Params.HdrOutput, m_Params.HdrDisplay, m_SwapChain4 != nullptr);
+	}
+
+	void DirectX11SwapChain::SetHdrRequest(const HdrOutputSettings& request, const Internal::DisplayHdrInfo& display)
+	{
+		SetHdrRequestFlag(request, display);
+		if (!m_SwapChain)
+			return;
+
+		const Internal::HdrOutputFormat wanted = GetWantedOutput();
+		if (wanted != m_BuiltForOutput || (wanted != m_Output && !Internal::SameDisplay(display, m_BuiltForDisplay)))
+		{
+			RecreateBuffers();
+			return;
+		}
+		UpdateHdrMetadata();
+	}
+
+	void DirectX11SwapChain::UpdateHdrMetadata()
+	{
+		Internal::UpdateDxgiHdrMetadata(m_SwapChain4, m_Output, GetHdrNits(), m_Params.HdrDisplay, m_HdrMetadataKey);
 	}
 
 	void DirectX11SwapChain::AcquireNextImage()
@@ -157,6 +231,13 @@ namespace Dingo
 		// fullscreen through Window::SetFullscreen instead, uniformly across back-ends.
 		ctx.GetDXGIFactory()->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
 
+		if (FAILED(m_SwapChain->QueryInterface(IID_PPV_ARGS(&m_SwapChain4))))
+			m_SwapChain4 = nullptr;
+
+		const Internal::HdrOutputFormat wanted = GetWantedOutput();
+		if (wanted != Internal::HdrOutputFormat::Sdr)
+			ResizeBuffersForOutput(wanted);
+
 		AcquireBackBuffer();
 	}
 
@@ -170,7 +251,7 @@ namespace Dingo
 		nvrhi::TextureDesc textureDesc;
 		textureDesc.width = m_Params.Width;
 		textureDesc.height = m_Params.Height;
-		textureDesc.format = nvrhi::Format::RGBA8_UNORM;
+		textureDesc.format = Internal::GetDxgiOutput(m_Output).RhiFormat;
 		textureDesc.initialState = nvrhi::ResourceStates::Present;
 		textureDesc.keepInitialState = true;
 		textureDesc.isRenderTarget = true;

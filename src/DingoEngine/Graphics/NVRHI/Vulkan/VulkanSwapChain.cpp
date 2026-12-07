@@ -50,7 +50,12 @@ namespace Dingo
 			};
 			const bool hasHdr10 = lists(k_Hdr10Surface);
 			const bool hasScRgb = lists(k_ScRgbSurface);
+#if defined(DE_PLATFORM_WINDOWS)
+			// Some Windows drivers list HDR colour spaces with Windows HDR off; only the DXGI probe can tell.
+			const bool displayHdrOn = display.Known && display.HdrOn;
+#else
 			const bool displayHdrOn = display.Known ? display.HdrOn : (hasHdr10 || hasScRgb);
+#endif
 			switch (Internal::ChooseHdrOutput(request.Mode, displayHdrOn, hasHdr10, hasScRgb))
 			{
 				case Internal::HdrOutputFormat::Hdr10: return { k_Hdr10Surface, Internal::HdrOutputFormat::Hdr10 };

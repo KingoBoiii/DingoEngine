@@ -1,6 +1,7 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/RendererBackend.h"
 #include "DingoEngine/Graphics/SwapChain.h"
+#include "DingoEngine/Graphics/DisplayHdrProbe.h"
 #include "DingoEngine/Windowing/WindowAccess.h"
 #include "DingoEngine/Runtime/Application.h"
 #include "DingoEngine/Core/Timer.h"
@@ -266,12 +267,18 @@ namespace Dingo
 				FatalError("No graphics device could be created. See the log for why.");
 			m_GraphicsContext->Initialize();
 
+			const HdrOutputSettings startHdr = withLaunchHdr(m_Params.Window.HdrOutput);
+			Internal::DisplayHdrInfo startDisplay;
+			if (startHdr.Mode != HdrOutputMode::Off)
+				startDisplay = Internal::DisplayHdrProbe().Probe(Internal::WindowAccess::NativeHandle(*m_Window));
+
 			m_SwapChain = Internal::SwapChain::Create(Internal::SwapChainParams()
 				.SetNativeWindowHandle(Internal::WindowAccess::NativeHandle(*m_Window))
 				.SetWidth(m_Window->GetWidth())
 				.SetHeight(m_Window->GetHeight())
 				.SetVSync(m_Params.Window.VSync && !Internal::WindowAccess::IsVSyncForcedOff(*m_Window))
-				.SetHdrOutput(withLaunchHdr(m_Params.Window.HdrOutput)));
+				.SetHdrOutput(startHdr)
+				.SetHdrDisplay(startDisplay));
 			m_SwapChain->Initialize();
 
 			Internal::RendererBackend::Initialize(m_SwapChain);
