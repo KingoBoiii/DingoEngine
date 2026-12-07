@@ -40,7 +40,7 @@ namespace Dingo::Internal::Jobs
 		constexpr uint32_t k_MaxParallelForJobs = 512;
 		constexpr uint32_t k_MaxJobs = 4096;
 		static_assert(k_MaxJobs >= 2 * k_MaxParallelForJobs + JPH::cMaxPhysicsJobs && (k_MaxJobs & (k_MaxJobs - 1)) == 0,
-			"Jolt's job free list needs a power of two, room for a physics step and two ParallelFor calls");
+			"Jolt's job free list needs a power of two, and room for a physics step's jobs beside two ParallelFor calls");
 		constexpr uint32_t k_MaxWorkers = 256;
 		constexpr uint32_t k_MinChunk = 8;
 		constexpr uint32_t k_MaxBarriers = 16 + JPH::cMaxPhysicsBarriers;

@@ -205,6 +205,8 @@ namespace Dingo
 
 					// A sleeping body doesn't move, so one asleep since the last write-back keeps the pose
 					// written then; a parented one still goes the long way, since its parent may have moved.
+					// Holds while a step is shorter than Jolt's 0.5 s time before sleep: a body woken
+					// between two write-backs can't move and fall asleep again before the second.
 					const bool awake = m_Physics3D->IsBodyAwake(body);
 					const bool settled = !awake && !runtime.WasAwake;
 					runtime.WasAwake = awake;

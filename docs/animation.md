@@ -1284,7 +1284,7 @@ default is `bind`; an unknown value warns and shows `bind`), and every check log
 | `--anim-skeleton` | all but `crowd` and `pose` | Draw every joint and bone as boxes inside a see-through Fox (also a checkbox). |
 | `--anim-reload` | `clip` | Play a managed copy of the Fox with hot-reload on and edit it on disk: after 1 s Walk and Run trade names, then `Fox.events` gains a mark. Each reload is a check. |
 | `--no-vsync` | test app | Time the crowd. |
-| `--anim-jobs=N` | test app | Animation worker threads (0 is serial; default hardware threads minus one), to time a crowd serial against parallel. |
+| `--anim-jobs=N` | test app | Engine job pool threads (0 is serial; default hardware threads minus one), to time a crowd serial against parallel. 3D physics worlds created while it is set step on the same pool. |
 | `--anim-parallel-repeats=N` | test app | Repeats of the check that serial and parallel evaluation agree (default 2). |
 
 ## Limits

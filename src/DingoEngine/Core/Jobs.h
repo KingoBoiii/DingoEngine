@@ -18,6 +18,8 @@ namespace Dingo::Internal::Jobs
 {
 
 	// Runs fn(context, begin, end) over contiguous chunks that together cover [0, count) exactly once.
+	// Never on another thread while a 3D physics world steps on the same pool: Jolt's 1024-entry run
+	// queue can fill with chunks while a physics job waits to queue its successor, which hangs the step.
 	// fn must not throw (one that does ends the program). Runs inline, in one chunk, when
 	// count < serialBelow, when there are no workers, when count is under two chunks of at least 8
 	// items, when called from inside another ParallelFor (nested), on a pool thread (a physics job)
