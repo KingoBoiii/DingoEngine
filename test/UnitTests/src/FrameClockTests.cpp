@@ -2,6 +2,8 @@
 
 #include "DingoEngine/Core/FrameClock.h"
 
+#include <cmath>
+
 using namespace Dingo::Internal;
 
 TEST_CASE("FrameClock: is steady")
@@ -19,9 +21,9 @@ TEST_CASE("FrameClock: a 1 ms delta keeps its precision hours into a run")
 		const auto frame = start + std::chrono::hours(hours);
 		const auto next = frame + std::chrono::microseconds(1000);
 		const float delta = static_cast<float>(clock.Seconds(next) - clock.Seconds(frame));
-		CHECK(delta == doctest::Approx(0.001f).epsilon(1e-6));
+		CHECK(std::abs(delta - 0.001f) < 1e-9f);
 
 		const float floatDelta = static_cast<float>(clock.Seconds(next)) - static_cast<float>(clock.Seconds(frame));
-		CHECK(floatDelta != doctest::Approx(0.001f).epsilon(1e-3));
+		CHECK(std::abs(floatDelta - 0.001f) > 1e-5f);
 	}
 }
