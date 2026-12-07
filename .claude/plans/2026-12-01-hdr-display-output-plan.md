@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: in progress — Phase 1 done; next Phase 2a. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
 
 # HDR display output: HDR10 and scRGB swap chains, display-aware tone curves
 
@@ -6,7 +6,7 @@ All three backends present 8-bit SDR only. D3D11 and D3D12 hard-code `DXGI_FORMA
 
 Suggested branch `feat/hdr-display-output`, one PR with a phases checklist.
 
-## Open decisions for the owner
+## Decisions (owner, 2026-12-07: all recommendations accepted)
 
 - **O1. Which HDR formats.** *Recommend:* both HDR10 (RGB10A2 + ST.2084/Rec.2020) and scRGB (RGBA16F + linear Rec.709). The `Auto` mode prefers HDR10 and falls back to scRGB, then SDR. Why HDR10 first: half the back-buffer bandwidth, it's what the panel receives, it's what independent flip and exclusive fullscreen pass straight through, and Vulkan drivers list it most widely. scRGB covers drivers that list only it. *Alternative:* HDR10 only (one shader path less).
 - **O2. Where highlights above paper white come from.** *Recommend:* only the post chain's `Soft`, `ACES` and `Neutral` curves use the headroom. `ToneMapOperator::None`, and any frame where the chain never tone-mapped into the screen, clip at paper white, so a game without the chain looks exactly like its SDR self at paper-white brightness. *Alternative:* no clamp, so light above 1.0 in a no-chain 3D pass shows up to the display peak with no curve (harsh specular).
@@ -470,4 +470,15 @@ Source: `.claude/reviews/2026-12-02-hdr-pipeline-plans-review.md`. Applied here:
 
 ## As built
 
-(added per phase)
+### Phase 1 (2026-12-07)
+
+- `src/DingoEngine/Graphics/Shaders/HdrOutput.glsl`, registered in `EngineShaders.cpp`. It needs `<DingoEngine/ToneMapping.glsl>` included first (it reuses `FiniteColor`, `ToneMapACES` and the `TONEMAP_*` numbers) instead of including it itself, so the doctest can compile both into one namespace. Nothing compiles it as GLSL yet; Phase 2a's pass shader is the first.
+- `ToneMapNeutralHdr` spells its shared prefix (start compression, desaturation, toe offset) with the same unsuffixed literals as `ToneMapNeutral`: compiled as C++ those are doubles, and `f` literals gave results one ulp off the SDR curve below the knee. In GLSL both are float.
+- The sRGB helpers select with `lessThanEqual` (a `bvec3` mix), not `step`, so a huge or infinite input can't make `inf * 0` = NaN.
+- `HdrOutputMath.h` (`Dingo::Internal`): `HdrOutputFormat`, `DisplayHdrInfo` (`Known`, `HdrOn`, `Peak`, `Min`, `FullFrame`, `SdrWhite`), `HdrNits`, `ResolveHdrNits`, `EncodedPeak`, `ChooseHdrOutput`.
+  - `ResolveHdrNits` clamps the peak to 80..10000 first, then lowers paper white to 80..peak (a paper white above the peak gives peak = paper white = the peak, not a raised peak); the `///` text says so.
+  - `EncodedPeak` returns exactly 1.0 when the peak is at or below paper white or the ratio isn't finite, since the shaders read `Output.y > 1` as HDR (float maths gave 0.99999994).
+  - `ChooseHdrOutput` is pure and logs nothing: the "info once" / "warn once" lines belong to Phase 3a's caller, which compares the request with the result.
+- `HdrOutputMode`, `ToString(HdrOutputMode)` and `HdrOutputSettings` in `DisplayMode.h` / `.cpp`. No docs page yet: nothing reads the types until Phase 3a, which adds the docs listed under Docs.
+- `test/UnitTests/src/HdrOutputTests.cpp`: PQ, matrices, extended sRGB, the three curves (SDR-identical below knee/junction, monotonic, ≤ E, C1 via second-order one-sided quotients), `None` clip, non-finite input, the full `ChooseHdrOutput` table (plus an out-of-range mode), `ResolveHdrNits`, names. The Settings round-trip test moves to Phase 3a with the keys.
+- Doxygen isn't installed on the Windows box; the PR's `API reference` check covers the new `///` lines.
