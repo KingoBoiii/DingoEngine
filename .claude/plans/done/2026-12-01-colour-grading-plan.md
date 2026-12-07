@@ -1,4 +1,4 @@
-**Status**: Done. Phases 1, 2a, 2b and 3 merged in PR #394 (`8f523dba`, 2026-12-07); GPU-checked by the owner on 3 backends. O1–O9 as recommended; follow-up #393 (.cube main-thread parse).
+**Status**: Done. Phases 1, 2a, 2b and 3 merged in PR #394 (`8f523dba`, 2026-12-07); GPU-checked by the owner on 3 backends. O1–O9 as recommended; follow-up #393 (.cube decoded on the loader thread) merged in PR #395 (`7dd91b1c`).
 
 # Colour grading in the HDR post chain
 
