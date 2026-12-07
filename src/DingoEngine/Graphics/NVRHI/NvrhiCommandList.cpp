@@ -6,6 +6,7 @@
 #include "NvrhiGraphicsContext.h"
 #include "NvrhiRenderPass.h"
 #include "NvrhiComputePass.h"
+#include "DingoEngine/Graphics/RendererBackend.h"
 #include "NvrhiShader.h"
 #include "NvrhiTexture.h"
 
@@ -331,8 +332,10 @@ namespace Dingo
 		Texture* texture = nvrhiPipeline->GetParams().Texture;
 		const bool shaderReloaded = shader && shader->GetGeneration() != nvrhiPipeline->m_BuiltShaderGeneration;
 		const bool textureReloaded = texture && texture->GetGeneration() != nvrhiPipeline->m_BuiltTextureGeneration;
+		const bool hdrToggled = nvrhiPipeline->m_SwapChainTarget != NvrhiPipeline::SwapChainTarget::None
+			&& nvrhiPipeline->m_BuiltHdrGeneration != Internal::RendererBackend::GetHdrOutputGeneration();
 
-		if (shaderReloaded || textureReloaded)
+		if (shaderReloaded || textureReloaded || hdrToggled)
 		{
 			nvrhiPipeline->Destroy();
 			nvrhiPipeline->Initialize();

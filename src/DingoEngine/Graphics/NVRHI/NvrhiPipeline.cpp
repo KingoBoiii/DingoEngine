@@ -109,10 +109,23 @@ namespace Dingo
 		// on every resize. A rebuild after one — a hot-reloaded shader bumping the
 		// generation — must re-resolve the current target, not dereference the freed
 		// pointer it captured. Non-swap-chain targets are the caller's to keep alive.
-		if (m_TargetsSwapChain)
-			m_Params.Framebuffer = Renderer::GetSwapChainFramebuffer();
-		else
-			m_TargetsSwapChain = Internal::RendererBackend::IsSwapChainFramebuffer(m_Params.Framebuffer);
+		switch (m_SwapChainTarget)
+		{
+			case SwapChainTarget::Draw:
+				m_Params.Framebuffer = Renderer::GetSwapChainFramebuffer();
+				break;
+			case SwapChainTarget::BackBuffer:
+				m_Params.Framebuffer = Internal::RendererBackend::GetSwapChainBackBuffer();
+				break;
+			case SwapChainTarget::None:
+				if (Internal::RendererBackend::IsHdrComposite(m_Params.Framebuffer))
+					m_SwapChainTarget = SwapChainTarget::Draw;
+				else if (Internal::RendererBackend::IsSwapChainFramebuffer(m_Params.Framebuffer))
+					m_SwapChainTarget = Renderer::GetSwapChainFramebuffer() != Internal::RendererBackend::GetSwapChainBackBuffer()
+						? SwapChainTarget::BackBuffer : SwapChainTarget::Draw;
+				break;
+		}
+		m_BuiltHdrGeneration = Internal::RendererBackend::GetHdrOutputGeneration();
 
 		const auto device = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle();
 		const auto nvrhiShader = static_cast<NvrhiShader*>(m_Params.Shader);

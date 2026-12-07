@@ -2,6 +2,11 @@
 #include "DingoEngine/Graphics/CommandList.h"
 #include "DingoEngine/Graphics/Renderer.h"
 
+namespace Dingo
+{
+	struct RendererData;
+}
+
 namespace Dingo::Internal
 {
 
@@ -26,6 +31,14 @@ namespace Dingo::Internal
 		static uint64_t GetSwapChainResizeGeneration() { return Renderer::GetSwapChainResizeGeneration(); }
 		static SwapChain* GetSwapChain();
 		static TextureFormat GetSwapChainColorFormat();
+
+		// The back buffer the HDR output transform writes, under the composite that GetSwapChainFramebuffer
+		// returns while HDR output is active.
+		static Framebuffer* GetSwapChainBackBuffer();
+		static bool IsHdrComposite(const Framebuffer* framebuffer);
+		static uint64_t GetHdrOutputGeneration();
+		static void MarkHdrHeadroomUsed();
+		static RendererData* GetData();
 	};
 
 }

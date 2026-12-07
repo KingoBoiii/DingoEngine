@@ -1,5 +1,6 @@
 #pragma once
 #include "DingoEngine/Graphics/Framebuffer.h"
+#include "DingoEngine/Graphics/HdrOutputMath.h"
 
 struct GLFWwindow;
 
@@ -82,6 +83,7 @@ namespace Dingo::Internal
 		virtual uint32_t GetCurrentBackBufferIndex() const = 0;
 		// The images' real colour format; Unknown for one TextureFormat can't name (an sRGB surface).
 		virtual TextureFormat GetColorFormat() const { return TextureFormat::RGBA8_UNORM; }
+		virtual HdrOutputFormat GetOutputFormat() const { return HdrOutputFormat::Sdr; }
 
 		// Whether this swap chain currently owns `framebuffer`. Pointer identity only —
 		// safe to ask with a pointer that may already have been freed by a resize.

@@ -13,6 +13,7 @@ namespace Dingo
 	{
 		class SwapChain;
 	}
+	class Framebuffer;
 
 	class ImGuiRenderer
 	{
@@ -32,6 +33,7 @@ namespace Dingo
 		bool UpdateGeometry(ImDrawData* drawData, nvrhi::ICommandList* commandList);
 
 		nvrhi::GraphicsPipelineHandle GetOrCreatePipeline(Internal::SwapChain* swapchain);
+		static Framebuffer* GetDrawTarget(Internal::SwapChain* swapchain);
 		nvrhi::IBindingSet* GetBindingSet(nvrhi::ITexture* texture);
 		void EvictUnusedBindingSets();
 
