@@ -1453,12 +1453,14 @@ namespace Dingo
 					data.Stats.LutBytes += Internal::GetSubresourceBytes(lut->GetParams(), mip);
 
 			SetUniformIfChanged(target.ToneMap, toneData);
+			Renderer::BeginGpuTimer("ToneMap");
 			if (antiAlias)
 				Internal::DrawFullscreen(target.ToneMap, data.EnsureLdr(target));
 			else if (data.CallerViewport)
 				Internal::DrawFullscreen(target.ToneMap, data.Caller, *data.CallerViewport);
 			else
 				Internal::DrawFullscreen(target.ToneMap, data.Caller);
+			Renderer::EndGpuTimer();
 		}
 
 		if (multisampled && !target.Hdr)

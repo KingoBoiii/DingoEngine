@@ -347,6 +347,24 @@ void main()
 		Entity loadedSprite = read ? loaded.GetEntityByUUID(sprite.GetUUID()) : Entity();
 		Check(loadedSprite && loadedSprite.HasComponent<SpriteRendererComponent>() && !loadedSprite.GetComponent<SpriteRendererComponent>().Texture,
 			"A LUT in a sprite's texture is saved as null: only a Lut field takes a 3D texture");
+
+		const uint32_t white = 0xFFFFFFFFu;
+		Texture* flat = Texture::CreateFromData(1, 1, &white, TextureFormat::RGBA8_UNORM, "ColourGradingTest flat");
+		SceneResources flatResources(&assets, &Application::Get().GetAudioEngine());
+		flatResources.Add("look", flat);
+		SceneResources lutResources(&assets, &Application::Get().GetAudioEngine());
+		lutResources.Add("look", m_AssetLut);
+		const std::filesystem::path resPath = m_LutDirectory / FileSystem::PathFromUtf8("res-scene.json");
+		Scene resSource("ColourGradingTest res scene");
+		Entity resSprite = resSource.CreateEntity("Sprite");
+		resSprite.AddComponent<SpriteRendererComponent>().Texture = flat;
+		const bool resWritten = flat && SceneSerializer::Save(resSource, resPath, flatResources);
+		Scene resLoaded("ColourGradingTest res scene loaded");
+		const bool resRead = resWritten && SceneSerializer::Load(resLoaded, resPath, lutResources, &error);
+		Entity resLoadedSprite = resRead ? resLoaded.GetEntityByUUID(resSprite.GetUUID()) : Entity();
+		Check(resLoadedSprite && resLoadedSprite.HasComponent<SpriteRendererComponent>() && !resLoadedSprite.GetComponent<SpriteRendererComponent>().Texture,
+			std::format("A res: name that resolves to a LUT loads as null in a sprite's texture (written {}, read {})", resWritten, resRead));
+		delete flat;
 	}
 
 	void ColourGradingTest::ReloadAssetLut()

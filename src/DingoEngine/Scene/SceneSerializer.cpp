@@ -501,6 +501,11 @@ namespace Dingo
 					found = resources->Find<T>(rest);
 				if (!found)
 					return fail("no " + std::string(ResourceName<T>()) + " is registered as '" + rest + "'");
+				if constexpr (std::same_as<T, Texture>)
+				{
+					if (key != k_ColourLutField && found->GetParams().Dimension == TextureDimension::Texture3D)
+						return fail("'" + rest + "' is a 3D texture, which only a Lut field takes");
+				}
 				return found;
 			}
 

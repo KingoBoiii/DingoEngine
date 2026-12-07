@@ -42,6 +42,7 @@ namespace Dingo
 		void CheckSunCurve();
 		void Check(bool passed, const std::string& name);
 		void AddAutoExposureStages(DustlightLayer& layer);
+		void AddGradeStages(DustlightLayer& layer);
 		void Finish();
 
 	private:

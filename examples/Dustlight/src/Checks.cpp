@@ -1,6 +1,8 @@
 #include "Checks.h"
 
 #include "DustlightLayer.h"
+#include "GradePresets.h"
+#include "LaunchOptions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +103,40 @@ namespace
 		return "mean " + std::to_string(luma.Mean) + ", white " + std::to_string(luma.White * 100.0f) + " %, black " + std::to_string(luma.Black * 100.0f) + " %";
 	}
 
+	struct FrameColour
+	{
+		glm::vec3 Mean{ 0.0f };
+		float Chroma = 0.0f; ///< Mean of max(r, g, b) - min(r, g, b).
+	};
+
+	FrameColour MeasureColour(const TexturePixels& pixels)
+	{
+		constexpr uint32_t k_Step = 2;
+		FrameColour colour;
+		uint32_t count = 0;
+		for (uint32_t y = 0; y < pixels.Height; y += k_Step)
+		{
+			for (uint32_t x = 0; x < pixels.Width; x += k_Step)
+			{
+				const glm::vec3 c = glm::vec3(pixels.GetPixel(x, y));
+				colour.Mean += c;
+				colour.Chroma += (std::max)({ c.r, c.g, c.b }) - (std::min)({ c.r, c.g, c.b });
+				++count;
+			}
+		}
+		if (count > 0)
+		{
+			colour.Mean /= static_cast<float>(count);
+			colour.Chroma /= static_cast<float>(count);
+		}
+		return colour;
+	}
+
+	std::string Describe(const FrameColour& colour)
+	{
+		return std::format("mean ({:.4f}, {:.4f}, {:.4f}), chroma {:.4f}", colour.Mean.r, colour.Mean.g, colour.Mean.b, colour.Chroma);
+	}
+
 	PostProcessComponent& PostOf(DustlightLayer& layer)
 	{
 		return layer.GetCameraEntity().GetComponent<PostProcessComponent>();
@@ -140,7 +176,7 @@ namespace Dingo
 			}
 			return "n/a";
 		};
-		DE_INFO("Dustlight cost: Volumetrics {}, VolumeRaymarch {}, Environment {}, Post {}, AutoExposure {}", mean("Volumetrics"), mean("VolumeRaymarch"), mean("Environment"), mean("Post"), mean("AutoExposure"));
+		DE_INFO("Dustlight cost: Volumetrics {}, VolumeRaymarch {}, Environment {}, Post {}, AutoExposure {}, ToneMap {}, Frame {}, render thread {:.3f} ms", mean("Volumetrics"), mean("VolumeRaymarch"), mean("Environment"), mean("Post"), mean("AutoExposure"), mean("ToneMap"), mean("Frame"), Renderer::GetRenderThreadMilliseconds());
 	}
 
 	void Checks::Finish()
@@ -470,6 +506,7 @@ namespace Dingo
 
 		BuildGlobalIlluminationStages(layer);
 		AddAutoExposureStages(layer);
+		AddGradeStages(layer);
 	}
 
 	void Checks::AddAutoExposureStages(DustlightLayer& layer)
@@ -529,6 +566,78 @@ namespace Dingo
 		m_Stages.push_back({ [view] { view(1, true); }, [&layer, this]
 		{
 			Check(PostOf(layer).Settings.AutoExposure.Enabled && layer.GetFlyCamera().GetPreset() == 1, "auto exposure back on at preset 1");
+		}, {} });
+	}
+
+	void Checks::AddGradeStages(DustlightLayer& layer)
+	{
+		auto off = std::make_shared<FrameColour>();
+		const auto enter = [&layer](GradePreset preset)
+		{
+			return [&layer, preset]
+			{
+				layer.GetFlyCamera().JumpToPreset(1);
+				layer.SetEnvironment(0);
+				layer.SetSunTime(15.0f);
+				PostProcessSettings& post = PostOf(layer).Settings;
+				post.AutoExposure.Enabled = false;
+				post.Grade = MakeGradePreset(preset, layer.GetEmberLut());
+			};
+		};
+		const auto graded = [] { return Renderer::GetPostProcessStack().GetStatistics().ColourGradedScenes; };
+
+		m_Stages.push_back({ enter(GradePreset::Off), {}, [off, graded, this](const TexturePixels& pixels)
+		{
+			*off = MeasureColour(pixels);
+			DE_INFO("Dustlight: grade off: {}", Describe(*off));
+			Check(graded() == 0, "grade off: no scene is colour graded");
+		} });
+
+		for (const GradePreset preset : { GradePreset::Neutral, GradePreset::Warm, GradePreset::Cool, GradePreset::Faded, GradePreset::Ember })
+		{
+			m_Stages.push_back({ enter(preset), {}, [&layer, off, graded, preset, this](const TexturePixels& pixels)
+			{
+				const FrameColour now = MeasureColour(pixels);
+				const std::string label = std::string("grade ") + GetGradePresetFlag(preset);
+				DE_INFO("Dustlight: {}: {}", label, Describe(now));
+				const glm::vec3 delta = glm::abs(now.Mean - off->Mean);
+				const float moved = (std::max)({ delta.r, delta.g, delta.b });
+				switch (preset)
+				{
+				case GradePreset::Neutral:
+					Check(graded() == 0 && moved < 0.01f, label + ": not counted as graded and the frame matches off (" + std::to_string(moved) + ")");
+					break;
+				case GradePreset::Warm:
+					Check(graded() >= 1 && now.Mean.r - now.Mean.b > off->Mean.r - off->Mean.b + 0.02f, label + ": graded, red gains on blue");
+					break;
+				case GradePreset::Cool:
+					Check(graded() >= 1 && now.Mean.b - now.Mean.r > off->Mean.b - off->Mean.r + 0.02f, label + ": graded, blue gains on red");
+					break;
+				case GradePreset::Faded:
+					Check(graded() >= 1 && now.Chroma < off->Chroma * 0.9f, label + ": graded, less chroma than off");
+					break;
+				default:
+					if (!layer.GetEmberLut())
+					{
+						Check(false, label + ": lut/ember.cube loaded as a colour LUT");
+						break;
+					}
+					Check(graded() >= 1 && Renderer::GetPostProcessStack().GetStatistics().LutSize == 17 && moved > 0.02f,
+						label + ": graded with the 17^3 LUT bound, and the frame changed (" + std::to_string(moved) + ")");
+					break;
+				}
+			} });
+		}
+
+		m_Stages.push_back({ [&layer]
+		{
+			PostProcessSettings& post = PostOf(layer).Settings;
+			post.AutoExposure.Enabled = !GetLaunchOptions().NoAutoExposure;
+			post.Grade = MakeLaunchGrade(layer.GetEmberLut());
+			PostOf(layer).ResetAutoExposure = true;
+		}, [&layer, this]
+		{
+			Check(SameGrade(PostOf(layer).Settings.Grade, MakeLaunchGrade(layer.GetEmberLut())), "grade back to the launch grade");
 		}, {} });
 	}
 
