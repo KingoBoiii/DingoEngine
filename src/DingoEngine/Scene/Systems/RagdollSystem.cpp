@@ -834,8 +834,10 @@ namespace Dingo
 			const glm::vec3 targetPosition = jointPosition + jointRotation * root.OffsetPosition;
 			const glm::quat targetRotation = glm::normalize(jointRotation * root.OffsetRotation);
 
-			const glm::vec3 position = physics.GetPosition(root.Body);
-			glm::quat error = targetRotation * glm::inverse(physics.GetRotation(root.Body));
+			glm::vec3 position;
+			glm::quat bodyRotation;
+			physics.GetPositionAndRotation(root.Body, position, bodyRotation);
+			glm::quat error = targetRotation * glm::inverse(bodyRotation);
 			if (error.w < 0.0f)
 				error = -error;
 			const float angle = 2.0f * std::acos(std::clamp(error.w, -1.0f, 1.0f));
@@ -924,8 +926,11 @@ namespace Dingo
 						}
 						runtime.Carried = true;
 						const RagdollRuntime::Part& root = runtime.Parts.front();
-						const glm::quat rotation = glm::normalize(physics.GetRotation(root.Body) * glm::inverse(root.OffsetRotation));
-						const glm::vec3 simulated = physics.GetPosition(root.Body) - rotation * root.OffsetPosition;
+						glm::vec3 bodyPosition;
+						glm::quat bodyRotation;
+						physics.GetPositionAndRotation(root.Body, bodyPosition, bodyRotation);
+						const glm::quat rotation = glm::normalize(bodyRotation * glm::inverse(root.OffsetRotation));
+						const glm::vec3 simulated = bodyPosition - rotation * root.OffsetPosition;
 						const glm::vec3 shift = simulated - glm::vec3(m_JointWorlds[root.Joint][3]);
 						if (Finite(shift) && glm::dot(shift, shift) > 0.0f)
 							HierarchySystem::SetWorldPosition(registry, handle, *transform, glm::vec3(entityWorld[3]) + shift);
@@ -936,8 +941,7 @@ namespace Dingo
 				{
 					part.PreviousPosition = part.Position;
 					part.PreviousRotation = part.Rotation;
-					part.Position = physics.GetPosition(part.Body);
-					part.Rotation = physics.GetRotation(part.Body);
+					physics.GetPositionAndRotation(part.Body, part.Position, part.Rotation);
 					if (!runtime.Recorded)
 					{
 						part.PreviousPosition = part.Position;

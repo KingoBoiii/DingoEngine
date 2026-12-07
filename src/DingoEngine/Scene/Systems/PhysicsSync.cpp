@@ -195,16 +195,32 @@ namespace Dingo
 				{
 					// Static bodies never move — skip the read-back so we don't churn over
 					// them or revert a runtime edit to a static entity's Transform3D.
-					const BodyType3D type = view.get<RigidBody3DRuntime>(handle).Type;
+					RigidBody3DRuntime& runtime = view.get<RigidBody3DRuntime>(handle);
+					const BodyType3D type = runtime.Type;
 					if (type == BodyType3D::Static)
 						continue;
 
-					const PhysicsBodyId3D body = view.get<RigidBody3DRuntime>(handle).Body;
+					const PhysicsBodyId3D body = runtime.Body;
 					const bool parented = HierarchySystem::GetParent(registry, handle) != entt::null;
+
+					// A sleeping body doesn't move, so one asleep since the last write-back keeps the pose
+					// written then; a parented one still goes the long way, since its parent may have moved.
+					const bool awake = m_Physics3D->IsBodyAwake(body);
+					const bool settled = !awake && !runtime.WasAwake;
+					runtime.WasAwake = awake;
+					if (settled && !parented)
+					{
+						Transform3DComponent& transform = view.get<Transform3DComponent>(handle);
+						transform.Position = runtime.WrittenPosition;
+						transform.Rotation = runtime.WrittenRotation;
+						continue;
+					}
 
 					glm::vec3 position;
 					glm::quat rotation;
 					m_Physics3D->GetPositionAndRotation(body, position, rotation);
+					runtime.WrittenPosition = position;
+					runtime.WrittenRotation = rotation;
 
 					if (parented)
 					{

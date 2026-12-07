@@ -76,6 +76,10 @@ namespace Dingo
 		/// True while the handle names a body in this world; false for k_InvalidBody3D or a
 		/// destroyed body.
 		virtual bool IsBodyValid(PhysicsBodyId3D body) const = 0;
+		/// True while the body is simulated; false once it has come to rest and sleeps, for a static body
+		/// and for an invalid handle. Moving, pushing or hitting a body wakes it. Like
+		/// GetPositionAndRotation it takes no lock, so call it only between Steps.
+		virtual bool IsBodyAwake(PhysicsBodyId3D body) const = 0;
 
 		// --- Simulation -------------------------------------------------------
 

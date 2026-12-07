@@ -701,18 +701,32 @@ namespace Dingo
 		return m_Data->PhysicsSystem.GetBodyInterface().IsAdded(ToBodyId(body));
 	}
 
+	bool JoltPhysics3D::IsBodyAwake(PhysicsBodyId3D body) const
+	{
+		if (!m_Data || body == k_InvalidBody3D)
+			return false;
+
+		DE_ASSERT(!m_Data->Stepping, "IsBodyAwake is not valid while Step is running");
+		const JPH::BodyInterface& bodies = m_Data->PhysicsSystem.GetBodyInterfaceNoLock();
+		const JPH::BodyID id = ToBodyId(body);
+		return bodies.IsAdded(id) && bodies.IsActive(id);
+	}
+
 	void JoltPhysics3D::Step(float deltaTime, int collisionSteps)
 	{
 		if (!m_Data || deltaTime <= 0.0f)
 			return;
 		if (Internal::CrashHandler::ProbeFunction probe = Internal::CrashHandler::TakeProbe(Internal::CrashHandler::ProbeThread::PhysicsWorker))
-			m_Data->JobSystem.CreateJob("CrashProbe", JPH::Color::sRed, [probe] { probe(); });
+			m_Data->JobSystem->CreateJob("CrashProbe", JPH::Color::sRed, [probe] { probe(); });
 		m_Data->LastDeltaTime = deltaTime;
 		m_Data->LastCollisionSteps = (std::max)(collisionSteps, 1);
 		for (auto& [id, record] : m_Data->Constraints)
 			record.SolvedLastStep = record.Constraint->IsActive();
 		m_Data->Stepping = true;
-		m_Data->PhysicsSystem.Update(deltaTime, collisionSteps, &m_Data->TempAllocator, &m_Data->JobSystem);
+		{
+			Internal::Jobs::InlineScope inlineJobs;
+			m_Data->PhysicsSystem.Update(deltaTime, collisionSteps, &m_Data->TempAllocator, m_Data->JobSystem);
+		}
 		m_Data->Stepping = false;
 
 		Internal::JoltPhysics3DData& data = *m_Data;

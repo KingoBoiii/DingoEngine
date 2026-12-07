@@ -82,8 +82,11 @@ namespace Dingo
 						const PhysicsBodyId3D body = physics.RuntimeBody3D(registry, handle);
 						if (body != k_InvalidBody3D)
 						{
-							positionMoved = positionMoved || world->GetPosition(body) != pose.Position;
-							rotationMoved = rotationMoved || world->GetRotation(body) != pose.Rotation;
+							glm::vec3 position;
+							glm::quat rotation;
+							world->GetPositionAndRotation(body, position, rotation);
+							positionMoved = positionMoved || position != pose.Position;
+							rotationMoved = rotationMoved || rotation != pose.Rotation;
 						}
 					}
 				}

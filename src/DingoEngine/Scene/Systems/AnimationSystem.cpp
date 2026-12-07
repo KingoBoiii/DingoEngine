@@ -156,8 +156,10 @@ namespace Dingo
 						if (HierarchySystem::GetParent(registry, handle) == entt::null)
 						{
 							Physics3D& world = *physics.Get3D();
-							const glm::quat rotation = world.GetRotation(body);
-							const glm::vec3 target = world.GetPosition(body) + rotation * (transform->Scale * delta.Translation);
+							glm::vec3 position;
+							glm::quat rotation;
+							world.GetPositionAndRotation(body, position, rotation);
+							const glm::vec3 target = position + rotation * (transform->Scale * delta.Translation);
 							world.MoveKinematic(body, target, glm::normalize(rotation * delta.Rotation), deltaTime);
 							return false;
 						}

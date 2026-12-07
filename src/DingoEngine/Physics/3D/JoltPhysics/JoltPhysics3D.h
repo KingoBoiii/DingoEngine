@@ -24,6 +24,7 @@ namespace Dingo
 		PhysicsBodyId3D CreateBody(const RigidBodyParams3D& params) override;
 		void DestroyBody(PhysicsBodyId3D body) override;
 		bool IsBodyValid(PhysicsBodyId3D body) const override;
+		bool IsBodyAwake(PhysicsBodyId3D body) const override;
 
 		void Step(float deltaTime, int collisionSteps) override;
 
