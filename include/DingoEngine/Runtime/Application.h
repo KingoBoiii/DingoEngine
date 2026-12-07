@@ -356,7 +356,7 @@ namespace Dingo
 		bool m_IsRunning = true;
 		bool m_Minimized = false;
 		bool m_Focused = true;
-		float m_LastFrameTime = 0.0f;
+		double m_LastFrameTime = 0.0;
 		std::optional<float> m_StartupMasterVolume;
 		std::optional<WindowParams> m_LaunchDisplayRequest;
 		float m_DeltaTime = 0.0f;

@@ -4,7 +4,7 @@
 namespace Dingo
 {
 
-	/// A stopwatch on std::chrono::high_resolution_clock, for measuring durations in your own code.
+	/// A stopwatch on std::chrono::steady_clock, so a system clock change never moves it, for measuring durations in your own code.
 	class Timer
 	{
 	public:
@@ -19,7 +19,7 @@ namespace Dingo
 		/// Milliseconds since construction or the last Reset.
 		float ElapsedMillis() const;
 	private:
-		std::chrono::time_point<std::chrono::high_resolution_clock> m_Start;
+		std::chrono::steady_clock::time_point m_Start;
 	};
 
 }
