@@ -952,7 +952,7 @@ with the second depth layer) and #381. #378 ran its cases on the same three back
 their smoke tests, passed on the release commit. Release assets: 32.
 
 ## v1.5.0 — Global Illumination, Auto Exposure, Colour Grading and HDR Output
-**Status**: planned.
+**Status**: released on 2026-12-07 (tag on `29b0af93`, pushed straight to master).
 
 A minor release. Rooms get baked global illumination from irradiance probe volumes, and the HDR post chain
 gains auto exposure, colour grading with 3D LUTs and opt-in HDR10 and scRGB display output. Every new
