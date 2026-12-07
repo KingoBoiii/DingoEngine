@@ -42,6 +42,7 @@ namespace Dingo
 		AssetHandle m_AsyncModel = k_InvalidAsset;
 		AssetHandle m_AsyncFont = k_InvalidAsset;
 		AssetHandle m_AsyncClip = k_InvalidAsset;
+		AssetHandle m_AsyncLut = k_InvalidAsset;
 
 		bool m_AsyncChecksDone = false;
 	};
