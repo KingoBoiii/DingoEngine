@@ -77,6 +77,8 @@ namespace Dingo
 		m_AsyncModel = assets.LoadAsync("models/Duck/Duck.gltf");
 		m_AsyncFont = assets.LoadAsync("fonts/Inter-Regular.ttf");
 		m_AsyncClip = assets.LoadAsync("audio/beep.wav");
+		m_AsyncLut = assets.LoadAsync("lut/identity17.cube");
+		Check(assets.GetState(m_AsyncLut) == AssetState::Loading, "LoadAsync hands a .cube colour LUT to the loader thread");
 		Check(IsValidAssetHandle(m_AsyncTexture) && IsValidAssetHandle(m_AsyncModel)
 			&& IsValidAssetHandle(m_AsyncFont) && IsValidAssetHandle(m_AsyncClip),
 			"LoadAsync returns valid handles");
@@ -193,6 +195,9 @@ namespace Dingo
 			Check(assets.IsReady(m_AsyncModel) && assets.GetModel(m_AsyncModel) != nullptr, "async model Ready (main-thread fallback)");
 			Check(assets.IsReady(m_AsyncFont) && assets.GetFont(m_AsyncFont) != nullptr && assets.GetFont(m_AsyncFont)->IsValid(), "async font Ready (main-thread fallback)");
 			Check(assets.IsReady(m_AsyncClip) && assets.GetAudioClip(m_AsyncClip) != nullptr, "async audio clip Ready (worker thread)");
+			const Texture* asyncLut = assets.GetColourLut(m_AsyncLut);
+			Check(assets.IsReady(m_AsyncLut) && asyncLut && asyncLut->GetParams().Dimension == TextureDimension::Texture3D && asyncLut->GetParams().Depth == 17,
+				"async colour LUT Ready as a 17^3 Texture3D (worker thread)");
 
 			uint32_t failed = 0;
 			for (const CheckResult& check : m_Checks)
@@ -236,6 +241,7 @@ namespace Dingo
 		assets.Remove(m_AsyncModel);
 		assets.Remove(m_AsyncFont);
 		assets.Remove(m_AsyncClip);
+		assets.Remove(m_AsyncLut);
 
 		Renderer2DTest::Cleanup();
 	}

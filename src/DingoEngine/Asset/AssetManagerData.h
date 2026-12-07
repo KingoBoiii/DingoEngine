@@ -7,6 +7,7 @@
 #include "DingoEngine/Asset/AssetManager.h"
 #include "DingoEngine/Asset/AssetMetadata.h"
 #include "DingoEngine/Core/VirtualFileSystem.h"
+#include "DingoEngine/Graphics/ColourGrade.h"
 #include "DingoEngine/Graphics/IrradianceVolume.h"
 #include "DingoEngine/Graphics/Model.h"
 
@@ -78,6 +79,7 @@ namespace Dingo
 			std::shared_ptr<AudioClip> Clip; // decoded audio payload
 			std::vector<uint16_t> HalfPixels; // decoded environment payload, RGBA16F, Width x Height
 			std::optional<IrradianceVolumeData> Volume; // decoded irradiance volume payload
+			std::optional<Internal::LutData> Lut; // decoded colour LUT payload
 			std::string DebugName;
 			bool IsReload = false;
 		};
