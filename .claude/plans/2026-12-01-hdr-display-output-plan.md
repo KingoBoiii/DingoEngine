@@ -1,4 +1,4 @@
-**Status**: in progress — Phases 1 and 2a done; next Phase 2b. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
+**Status**: in progress — Phases 1, 2a and 2b done; next Phase 3a. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
 
 # HDR display output: HDR10 and scRGB swap chains, display-aware tone curves
 
@@ -512,3 +512,16 @@ Source: `.claude/reviews/2026-12-02-hdr-pipeline-plans-review.md`. Applied here:
   - L3, fixed: the redirect check and the readback-completion check.
   - L4: the header comments move to 3a.
 - Needs a real GPU: whether NaN in fresh memory can still show on the first frame, the preview pass into a BGRA8 back buffer on all three backends, and an HDR toggle during a resize on D3D12.
+
+### Phase 2b (2026-12-07)
+
+- `PostToneMap.glsl` branches on `Output.y` (E, 0 in SDR): above 1 it runs `ToneMapHdr` and adds the LUT's shift of the clamped SDR value (O9, `max(hdr + s*(lut(sdr) - sdr), 0)`); otherwise it runs the old SDR path unchanged.
+- `End` sets `Output.y` only when the destination is the composite, and calls `MarkHdrHeadroomUsed` only for a curve other than None (O2). E comes from a new `RendererBackend::GetHdrEncodedPeak()`. The dither amplitude comes from the real destination format, so it is 0 into RGBA16F (D5).
+- `Ldr` is RGBA16F while FXAA draws for the composite, RGBA8 otherwise (`EnsureLdr` rebuilds it and the FXAA materials on a format change). `AcquireTarget` prefers a target whose `Ldr` already has the wanted format (review M1), so two outputs sharing a target kind don't flip it every frame.
+- The AA-only path picks RGBA16F only when `GetSwapChainColorFormat()` is RGBA16F, so SDR output allocates exactly as before.
+- The headroom flag is per frame, not per output: a curve drawing into the composite lets every other draw into it that frame use the headroom too. Phase 4's docs say so.
+- F4: a new "HDR output" section (mode, simulated or not, nits, encoded peak, headroom used or clipped, composite memory), through `HdrOutputAccess::IsHeadroomUsedThisFrame()`. The display's peak and SDR-white rows wait for Phase 3a's probe.
+- `HdrOutputTest` adds tests 4 and 7 (28 checks): six post frames into the simulated HDR10 composite (Soft, None, FXAA, MSAA 4x, identity LUT, inverted LUT) against an owned RGBA16F target. On Vulkan, Soft maps 3.0 to 1.7725 (CPU 1.7733) and leaves 0.5 alone; None clips to 1.0 with the flag clear; FXAA and MSAA keep 1.7725; the identity LUT changes nothing; the inverted LUT maps 0.3 to 0.7002 on both branches; no scene is dithered.
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12, simulated HDR on an SDR swap chain: hdr 28/28, post 34/34, antialias 39/39, grading 26/26, no VUIDs, D3D12 debug layer clean. One earlier run flagged dx11-post as exited early with every check passed; the rerun after the review fixes was clean.
+- Review (engine-reviewer, Opus): no High findings. M1 (the `Ldr` format flip) fixed. Lows: the per-frame headroom flag (kept, documented above), the missing F4 headroom row (fixed), the flag's reset timing (tests read it right after `End`, fine).
+- Needs a real GPU: SDR output byte-identical to master on all three backends (FXC/DXC may restructure the branch) and the branch's cost there; FXAA on an RGBA16F `Ldr` above 1 on a real HDR display; the hitch when the `Ldr` format changes.
