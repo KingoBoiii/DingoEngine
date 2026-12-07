@@ -1,4 +1,4 @@
-**Status**: in progress — Phase 1 done; next Phase 2a. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
+**Status**: in progress — Phases 1 and 2a done; next Phase 2b. The owner accepted every recommendation (O1–O10, D1–D6) on 2026-12-07.
 
 # HDR display output: HDR10 and scRGB swap chains, display-aware tone curves
 
@@ -482,3 +482,33 @@ Source: `.claude/reviews/2026-12-02-hdr-pipeline-plans-review.md`. Applied here:
 - `HdrOutputMode`, `ToString(HdrOutputMode)` and `HdrOutputSettings` in `DisplayMode.h` / `.cpp`. No docs page yet: nothing reads the types until Phase 3a, which adds the docs listed under Docs.
 - `test/UnitTests/src/HdrOutputTests.cpp`: PQ, matrices, extended sRGB, the three curves (SDR-identical below knee/junction, monotonic, ≤ E, C1 via second-order one-sided quotients), `None` clip, non-finite input, the full `ChooseHdrOutput` table (plus an out-of-range mode), `ResolveHdrNits`, names. The Settings round-trip test moves to Phase 3a with the keys.
 - Doxygen isn't installed on the Windows box; the PR's `API reference` check covers the new `///` lines.
+
+### Phase 2a (2026-12-07)
+
+- The pass shader is `Shaders/HdrOutputPass.glsl` (Phase 1's `HdrOutput.glsl` is the include it uses), registered in `EngineShaders.cpp`. `Internal::HdrOutputPass` (`HdrOutputPass.h/.cpp`) holds one `FullscreenShader` + opaque `Material` per encoding (PQ, scRGB, preview), built lazily; its uniform is written only when it changes, since `Material` uploads it in every frame that binds it. The texture is set every call (`BindTexture` skips same pointer + id), so a composite freed and reallocated at the same address can't leave a stale binding.
+- Renderer seam (`Renderer.cpp`): `SyncHdrComposite` runs in `BeginFrame` after the acquire. The format comes from `SwapChain::GetOutputFormat()` (new virtual, `Sdr` by default until Phase 3a) or the simulation; nits come from `ResolveHdrNits` with the simulation's paper white and peak, else `HdrNits{}`. The composite is RGBA16F + D32 at the back buffer's size. `HdrOutputGeneration` bumps when the composite or the simulated back buffer is created or freed (not on resize: the swap-chain generation covers that). `RecordHdrOutput` is the first thing in `EndFrame`, under the GPU timer "HDR output", with `ClampMax` = `EncodedPeak` only when `MarkHdrHeadroomUsed` was called that frame.
+- Nothing calls `MarkHdrHeadroomUsed` yet (2b's post chain does), and nothing in the engine clears the composite: apps clear the current target as they did the back buffer.
+- `Internal::HdrOutputAccess` (`HdrOutputAccess.h`) reaches `s_Data` through a new `RendererBackend::GetData()`, so `Renderer.h` is unchanged. Its `GetSwapChainFramebuffer` and `GetSwapChainResizeGeneration` `///` text doesn't mention the composite yet: Phase 3a updates it with the public API.
+- The public `HdrOutputStatus` / `GetHdrOutputStatus` move to 3a; 2a reads state through `HdrOutputAccess` only.
+- `NvrhiPipeline`: `SwapChainTarget` `None` / `Draw` / `BackBuffer`; `BackBuffer` is only the output pass's pipelines (classified when the target is the swap chain's framebuffer but not `GetSwapChainFramebuffer()`). `SetPipeline` rebuilds a swap-chain pipeline when the HDR generation changed.
+- ImGui: the main viewport draws into `Renderer::GetSwapChainFramebuffer()` with pipeline index 0 while the composite exists, keyed by the summed generation; secondary viewports are unchanged.
+- Not done: the optional no-depth back buffers (see Limits).
+- `HdrOutputTest` (`--test=hdr`, 19 checks):
+  - The maths use the test's own pass and RGBA16F targets with five patches, not patches on the screen. The test app draws into its own output framebuffer and ImGui's dockspace covers the screen.
+  - The redirect check draws the patches with the render target reset and reads the composite mid-frame: 2.0 must arrive unclipped.
+  - The seam is checked by reading the composite and the simulated back buffer from `SubmitPostExecution`, so both hold the whole frame.
+  - A last stage waits up to 120 frames for every readback, so a callback that never fires fails.
+  - Tests 4 and 7 are 2b's.
+  - The test app's `GetResult()` samples `GetSwapChainFramebuffer()`, which is the composite while HDR is simulated.
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12, all with simulated HDR on an SDR swap chain:
+  - hdr 19/19, post 34/34, antialias 39/39, grading 26/26.
+  - No VUIDs, and the D3D12 debug layer is clean.
+  - HDR10 white is code 594. The worst maths error is 0.32 code. 2.0 with 1000-nit headroom gives code 769. scRGB white is 2.537.
+  - The seam's worst error is 0.32 code for HDR10 and 0.09 for scRGB.
+  - Unit tests: 434/434.
+- Review (engine-reviewer, Opus): no High findings.
+  - M1, fixed: the output materials now use opaque blending. With the default alpha blend they read the destination back, and a NaN in fresh memory would have come through as `NaN*0`.
+  - L1 and L2, fixed: the stale texture binding, and the generation bump on the simulated back buffer.
+  - L3, fixed: the redirect check and the readback-completion check.
+  - L4: the header comments move to 3a.
+- Needs a real GPU: whether NaN in fresh memory can still show on the first frame, the preview pass into a BGRA8 back buffer on all three backends, and an HDR toggle during a resize on D3D12.
