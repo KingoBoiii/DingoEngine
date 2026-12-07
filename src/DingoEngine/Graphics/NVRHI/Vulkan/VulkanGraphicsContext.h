@@ -60,6 +60,8 @@ namespace Dingo
 		nvrhi::vulkan::IDevice* m_NvrhiDevice = nullptr;
 
 		bool m_BufferDeviceAddressSupported = false;
+		bool m_SwapChainColorSpaceSupported = false;
+		bool m_HdrMetadataSupported = false;
 
 		struct VulkanExtensionSet
 		{
@@ -88,7 +90,8 @@ namespace Dingo
 			// instance
 			{
 				VK_EXT_SAMPLER_FILTER_MINMAX_EXTENSION_NAME,
-				VK_EXT_DEBUG_UTILS_EXTENSION_NAME
+				VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+				VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME
 			},
 			// layers
 			{ },

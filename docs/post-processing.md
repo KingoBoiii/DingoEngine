@@ -61,6 +61,37 @@ The engine stays *display-referred*: textures, light colours and the lit shader 
 did, and the curve only decides what happens to light that goes past 1. So a game can switch the
 chain on without re-tuning, and then raise its lights or emissive strengths past what used to clip.
 
+## HDR displays
+
+With [HDR output](application-and-layers.md#hdr-output) on (`Window::SetHdrOutput`, off by default),
+the frame goes to the display as HDR10 or scRGB and the curves get room above 1.0. The frame's 1.0 is
+*paper white*: the scene's white and every UI pixel, by default at Windows' SDR content brightness, so
+the UI matches the desktop. The curves may then reach the *peak*, by default the display's reported
+peak. Let `E` be the peak in the chain's encoded units (about 2.0 for 1000 nits over 203).
+
+| `ToneMapOperator` | In HDR |
+|---|---|
+| `None` | clips at 1.0 (paper white), exactly as in SDR |
+| `Soft` | identical up to `Knee`; the shoulder rolls off to `E` instead of 1.0, reaching it at `max(WhitePoint, E)` |
+| `ACES` | identical up to output 0.8; above, a shoulder that continues the curve's slope and rolls off to `E` |
+| `Neutral` | identical below 0.76; compresses towards `E` instead of 1.0 |
+
+So a game needs no re-tuning: everything under the knee is the value it had in SDR, and only light
+that used to roll off or clip now reaches above paper white.
+
+- **Only the curves make highlights.** A frame where no chain tone-mapped into the screen with a curve
+  other than `None` clips at paper white, so a game without the chain looks like its SDR self, apart
+  from blending over light above 1.0 (see Limits). The
+  choice is per frame: once one curve draws into the screen, every other draw into it that frame
+  (a second scene, 2D, UI) may go above 1.0 too.
+- **Colour grading** runs as in SDR. The LUT shifts the SDR value, and the same shift is added to the
+  stretched shoulder, so a LUT keeps its look under the knee and highlights keep their headroom.
+- **Dithering.** The 8-bit dither step is 0 into the float composite; HDR10's output pass adds its own
+  static ±1 step of noise at 10 bits. scRGB isn't dithered.
+- **FXAA and MSAA** work in HDR: FXAA's intermediate is RGBA16F while the output is HDR, so values
+  above paper white survive it, and MSAA resolves as before.
+- The GPU timer `HDR output` is the last pass, which converts the composite for the display.
+
 ## Dither
 
 `PostProcessSettings::Dither` adds a little noise to the finished image so smooth gradients (a sky, fog,
@@ -521,6 +552,10 @@ The curves live in an engine include, so a shader of your own can use them:
 // ToneMap(color, op, knee, white): op is a ToneMapOperator value (TONEMAP_NONE ... TONEMAP_NEUTRAL)
 ```
 
+`<DingoEngine/HdrOutput.glsl>` has the HDR side: `ToneMapHdr(color, op, knee, white, encodedPeak)`,
+the extended sRGB pair `SrgbToLinearExt`/`LinearToSrgbExt`, `Rec709ToRec2020`, and `PqEncode`/`PqDecode`
+(on nits / 10000). Include `<DingoEngine/ToneMapping.glsl>` before it.
+
 `<DingoEngine/ColourGrading.glsl>` holds `DE_ApplyGrade`, the grade the tone map runs. It takes the
 engine's packed form of `ColourGradeSettings` (per-channel white-balance gains, 1/`Gamma`, a flag mask),
 which is internal, so a custom shader should treat it as a reference rather than an API.
@@ -536,7 +571,11 @@ which is internal, so a custom shader should treat it as a reference rather than
   1/255 of no chain, not exact.
 - The scene target costs 12 bytes a pixel per output size in use (more with bloom and AO).
 - With the chain on, FXAA reads an RGBA8 image of the tone map, so its output is clamped to 0..1 even
-  for a floating-point render target.
+  for a floating-point render target. The exception is HDR output, where it reads RGBA16F.
+- Under HDR output the screen is a float composite that keeps values above 1.0 (and below 0) between
+  draws, where an 8-bit back buffer clamps each one. A panel or sprite blended over an emissive
+  3.0, a tint above 1 or stacked additive particles comes out brighter than in SDR, even in a frame
+  that clips at paper white.
 - FXAA works on the finished 8-bit image: it smooths geometry edges and high-contrast detail (a hard
   texture edge, specular shimmer) alike, blurs fine text drawn into the 3D pass slightly, and cannot
   restore detail that was never sampled (a thin wire thinner than a pixel stays broken up). It does not
@@ -591,5 +630,10 @@ which is internal, so a custom shader should treat it as a reference rather than
   holds only with dither off.
 - The pattern is static: it has no temporal variation, so it doesn't shimmer, and it doesn't average out
   over frames.
+- HDR: one paper white for the scene and the UI; content stays Rec.709 (Rec.2020 is only HDR10's
+  container); the HDR metadata is static (MaxCLL = the peak in use). FXAA in HDR finds edges on an
+  unclamped luma, tuned for SDR ranges, so an edge between two highlights can be smoothed differently.
+  A readback of `Renderer::GetSwapChainFramebuffer()` in HDR returns the composite's encoded RGBA16F
+  values, not the display's image.
 - Dither runs in the tone map, before FXAA, so FXAA keeps the noise on flat pixels. 2D drawn after `End`
   isn't dithered, and bands already baked into an 8-bit texture can't be fixed.

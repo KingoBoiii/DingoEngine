@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: Done. Phases 1 to 4 built and reviewed, PR #396; real-HDR checks passed on Vulkan, DX11 and DX12 (2026-12-07). O1–O10 and D1–D6 as recommended; O2 reworded rather than clamped.
 
 # HDR display output: HDR10 and scRGB swap chains, display-aware tone curves
 
@@ -6,10 +6,10 @@ All three backends present 8-bit SDR only. D3D11 and D3D12 hard-code `DXGI_FORMA
 
 Suggested branch `feat/hdr-display-output`, one PR with a phases checklist.
 
-## Open decisions for the owner
+## Decisions (owner, 2026-12-07: all recommendations accepted)
 
 - **O1. Which HDR formats.** *Recommend:* both HDR10 (RGB10A2 + ST.2084/Rec.2020) and scRGB (RGBA16F + linear Rec.709). The `Auto` mode prefers HDR10 and falls back to scRGB, then SDR. Why HDR10 first: half the back-buffer bandwidth, it's what the panel receives, it's what independent flip and exclusive fullscreen pass straight through, and Vulkan drivers list it most widely. scRGB covers drivers that list only it. *Alternative:* HDR10 only (one shader path less).
-- **O2. Where highlights above paper white come from.** *Recommend:* only the post chain's `Soft`, `ACES` and `Neutral` curves use the headroom. `ToneMapOperator::None`, and any frame where the chain never tone-mapped into the screen, clip at paper white, so a game without the chain looks exactly like its SDR self at paper-white brightness. *Alternative:* no clamp, so light above 1.0 in a no-chain 3D pass shows up to the display peak with no curve (harsh specular).
+- **O2. Where highlights above paper white come from.** *Recommend:* only the post chain's `Soft`, `ACES` and `Neutral` curves use the headroom. `ToneMapOperator::None`, and any frame where the chain never tone-mapped into the screen, clip at paper white, so a game without the chain looks like its SDR self at paper-white brightness, unless it blends over light above 1.0 (emissive, a tint above 1, additive particles): the RGBA16F composite keeps that value between draws, so the blend comes out brighter than in SDR, still capped at paper white (owner, 2026-12-07: reword, don't clamp). *Alternative:* no clamp, so light above 1.0 in a no-chain 3D pass shows up to the display peak with no curve (harsh specular).
 - **O3. What the tone curves become in HDR.** *Recommend:* each curve keeps its SDR shape up to its knee, and only the shoulder stretches to the display peak (Design → "Tone curves in HDR"). Everything under the knee is identical to SDR, so an existing game needs no re-tuning. *Alternatives:* a BT.2390 EETF on linear scene light (the standard, but every curve's look changes); the ACES 1.x RRT+ODT (heavy, and the look changes).
 - **O4. Paper white.** *Recommend:* one paper-white value for the 3D scene's 1.0 and for all UI. Its default (`PaperWhiteNits = 0`) is Windows' "SDR content brightness" for that monitor, so the game's UI matches the desktop; where the OS doesn't report it (Linux), 203 nits (BT.2408). A separate UI brightness waits for a later plan. *Alternative:* a fixed 203 nits everywhere.
 - **O5. Where the setting lives.** *Recommend:* follow VSync's pattern exactly. `WindowParams::HdrOutput` is the start value (so `ApplicationParams::Window.HdrOutput`), `Window::SetHdrOutput` switches it at runtime, `Settings::Display.HdrOutput` persists it, and the renderer queues the change to the render thread. A read-only `Renderer::GetHdrOutputStatus()` reports what is actually in use. *Rejected:* inside `PostProcessSettings` (it's per scene, while the output is per frame and per display) and inside `GraphicsParams` (that's fixed for the run).
@@ -200,7 +200,7 @@ Exposure (`2^EV`), bloom and auto-exposure all apply before the curve and are un
   - The NVRHI wrap (`:173`, `:183`) uses the matching `nvrhi::Format`.
   - D3D11: QI `IDXGISwapChain3` / `IDXGISwapChain4` from `m_SwapChain` (`.h:41`). D3D12: QI `IDXGISwapChain4` from `m_SwapChain`.
   - A format change goes through the existing idle / ClearState / GC / `ResizeBuffers` path (D3D11 `:96-117`, D3D12 `:73-103`) and bumps `m_ResizeGeneration`.
-  - Metadata: `SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, …)` with Rec.2020 primaries and D65 white (×50000), `MaxMasteringLuminance` = peak (nits), `MinMasteringLuminance` = display min ×10000, `MaxContentLightLevel` = peak (the curve guarantees the output stays at or below it), `MaxFrameAverageLightLevel` = min(full-frame, peak). Sent on create and when the nits change. `TYPE_NONE` in SDR.
+  - Metadata: `SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, …)` with Rec.2020 primaries and D65 white (×50000), `MaxMasteringLuminance` = peak ×10000 (both mastering values are in 0.0001-nit units), `MinMasteringLuminance` = display min ×10000, `MaxContentLightLevel` = peak (the curve guarantees the output stays at or below it), `MaxFrameAverageLightLevel` = min(full-frame, peak). Sent on create and when the nits change. `TYPE_NONE` in SDR.
 - **Vulkan:**
   - Add `VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME` to the optional instance list (`VulkanGraphicsContext.h:87-91`) and `VK_EXT_HDR_METADATA_EXTENSION_NAME` to the optional device list (`:95-103`). Store whether each got enabled.
   - `ChooseSurfaceFormat(available, wanted)` (`VulkanSwapChain.cpp:34-63`):
@@ -470,4 +470,94 @@ Source: `.claude/reviews/2026-12-02-hdr-pipeline-plans-review.md`. Applied here:
 
 ## As built
 
-(added per phase)
+### Phase 1 (2026-12-07)
+
+- `src/DingoEngine/Graphics/Shaders/HdrOutput.glsl`, registered in `EngineShaders.cpp`. It needs `<DingoEngine/ToneMapping.glsl>` included first (it reuses `FiniteColor`, `ToneMapACES` and the `TONEMAP_*` numbers) instead of including it itself, so the doctest can compile both into one namespace. Nothing compiles it as GLSL yet; Phase 2a's pass shader is the first.
+- `ToneMapNeutralHdr` spells its shared prefix (start compression, desaturation, toe offset) with the same unsuffixed literals as `ToneMapNeutral`: compiled as C++ those are doubles, and `f` literals gave results one ulp off the SDR curve below the knee. In GLSL both are float.
+- The sRGB helpers select with `lessThanEqual` (a `bvec3` mix), not `step`, so a huge or infinite input can't make `inf * 0` = NaN.
+- `HdrOutputMath.h` (`Dingo::Internal`): `HdrOutputFormat`, `DisplayHdrInfo` (`Known`, `HdrOn`, `Peak`, `Min`, `FullFrame`, `SdrWhite`), `HdrNits`, `ResolveHdrNits`, `EncodedPeak`, `ChooseHdrOutput`.
+  - `ResolveHdrNits` clamps the peak to 80..10000 first, then lowers paper white to 80..peak (a paper white above the peak gives peak = paper white = the peak, not a raised peak); the `///` text says so.
+  - `EncodedPeak` returns exactly 1.0 when the peak is at or below paper white or the ratio isn't finite, since the shaders read `Output.y > 1` as HDR (float maths gave 0.99999994).
+  - `ChooseHdrOutput` is pure and logs nothing: the "info once" / "warn once" lines belong to Phase 3a's caller, which compares the request with the result.
+- `HdrOutputMode`, `ToString(HdrOutputMode)` and `HdrOutputSettings` in `DisplayMode.h` / `.cpp`. No docs page yet: nothing reads the types until Phase 3a, which adds the docs listed under Docs.
+- `test/UnitTests/src/HdrOutputTests.cpp`: PQ, matrices, extended sRGB, the three curves (SDR-identical below knee/junction, monotonic, ≤ E, C1 via second-order one-sided quotients), `None` clip, non-finite input, the full `ChooseHdrOutput` table (plus an out-of-range mode), `ResolveHdrNits`, names. The Settings round-trip test moves to Phase 3a with the keys.
+- Doxygen isn't installed on the Windows box; the PR's `API reference` check covers the new `///` lines.
+
+### Phase 2a (2026-12-07)
+
+- The pass shader is `Shaders/HdrOutputPass.glsl` (Phase 1's `HdrOutput.glsl` is the include it uses), registered in `EngineShaders.cpp`. `Internal::HdrOutputPass` (`HdrOutputPass.h/.cpp`) holds one `FullscreenShader` + opaque `Material` per encoding (PQ, scRGB, preview), built lazily; its uniform is written only when it changes, since `Material` uploads it in every frame that binds it. The texture is set every call (`BindTexture` skips same pointer + id), so a composite freed and reallocated at the same address can't leave a stale binding.
+- Renderer seam (`Renderer.cpp`): `SyncHdrComposite` runs in `BeginFrame` after the acquire. The format comes from `SwapChain::GetOutputFormat()` (new virtual, `Sdr` by default until Phase 3a) or the simulation; nits come from `ResolveHdrNits` with the simulation's paper white and peak, else `HdrNits{}`. The composite is RGBA16F + D32 at the back buffer's size. `HdrOutputGeneration` bumps when the composite or the simulated back buffer is created or freed (not on resize: the swap-chain generation covers that). `RecordHdrOutput` is the first thing in `EndFrame`, under the GPU timer "HDR output", with `ClampMax` = `EncodedPeak` only when `MarkHdrHeadroomUsed` was called that frame.
+- Nothing calls `MarkHdrHeadroomUsed` yet (2b's post chain does), and nothing in the engine clears the composite: apps clear the current target as they did the back buffer.
+- `Internal::HdrOutputAccess` (`HdrOutputAccess.h`) reaches `s_Data` through a new `RendererBackend::GetData()`, so `Renderer.h` is unchanged. Its `GetSwapChainFramebuffer` and `GetSwapChainResizeGeneration` `///` text doesn't mention the composite yet: Phase 3a updates it with the public API.
+- The public `HdrOutputStatus` / `GetHdrOutputStatus` move to 3a; 2a reads state through `HdrOutputAccess` only.
+- `NvrhiPipeline`: `SwapChainTarget` `None` / `Draw` / `BackBuffer`; `BackBuffer` is only the output pass's pipelines (classified when the target is the swap chain's framebuffer but not `GetSwapChainFramebuffer()`). `SetPipeline` rebuilds a swap-chain pipeline when the HDR generation changed.
+- ImGui: the main viewport draws into `Renderer::GetSwapChainFramebuffer()` with pipeline index 0 while the composite exists, keyed by the summed generation; secondary viewports are unchanged.
+- Not done: the optional no-depth back buffers (see Limits).
+- `HdrOutputTest` (`--test=hdr`, 19 checks):
+  - The maths use the test's own pass and RGBA16F targets with five patches, not patches on the screen. The test app draws into its own output framebuffer and ImGui's dockspace covers the screen.
+  - The redirect check draws the patches with the render target reset and reads the composite mid-frame: 2.0 must arrive unclipped.
+  - The seam is checked by reading the composite and the simulated back buffer from `SubmitPostExecution`, so both hold the whole frame.
+  - A last stage waits up to 120 frames for every readback, so a callback that never fires fails.
+  - Tests 4 and 7 are 2b's.
+  - The test app's `GetResult()` samples `GetSwapChainFramebuffer()`, which is the composite while HDR is simulated.
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12, all with simulated HDR on an SDR swap chain:
+  - hdr 19/19, post 34/34, antialias 39/39, grading 26/26.
+  - No VUIDs, and the D3D12 debug layer is clean.
+  - HDR10 white is code 594. The worst maths error is 0.32 code. 2.0 with 1000-nit headroom gives code 769. scRGB white is 2.537.
+  - The seam's worst error is 0.32 code for HDR10 and 0.09 for scRGB.
+  - Unit tests: 434/434.
+- Review (engine-reviewer, Opus): no High findings.
+  - M1, fixed: the output materials now use opaque blending. With the default alpha blend they read the destination back, and a NaN in fresh memory would have come through as `NaN*0`.
+  - L1 and L2, fixed: the stale texture binding, and the generation bump on the simulated back buffer.
+  - L3, fixed: the redirect check and the readback-completion check.
+  - L4: the header comments move to 3a.
+- Needs a real GPU: whether NaN in fresh memory can still show on the first frame, the preview pass into a BGRA8 back buffer on all three backends, and an HDR toggle during a resize on D3D12.
+
+### Phase 2b (2026-12-07)
+
+- `PostToneMap.glsl` branches on `Output.y` (E, 0 in SDR): above 1 it runs `ToneMapHdr` and adds the LUT's shift of the clamped SDR value (O9, `max(hdr + s*(lut(sdr) - sdr), 0)`); otherwise it runs the old SDR path unchanged.
+- `End` sets `Output.y` only when the destination is the composite, and calls `MarkHdrHeadroomUsed` only for a curve other than None (O2). E comes from a new `RendererBackend::GetHdrEncodedPeak()`. The dither amplitude comes from the real destination format, so it is 0 into RGBA16F (D5).
+- `Ldr` is RGBA16F while FXAA draws for the composite, RGBA8 otherwise (`EnsureLdr` rebuilds it and the FXAA materials on a format change). `AcquireTarget` prefers a target whose `Ldr` already has the wanted format (review M1), so two outputs sharing a target kind don't flip it every frame.
+- The AA-only path picks RGBA16F only when `GetSwapChainColorFormat()` is RGBA16F, so SDR output allocates exactly as before.
+- The headroom flag is per frame, not per output: a curve drawing into the composite lets every other draw into it that frame use the headroom too. Phase 4's docs say so.
+- F4: a new "HDR output" section (mode, simulated or not, nits, encoded peak, headroom used or clipped, composite memory), through `HdrOutputAccess::IsHeadroomUsedThisFrame()`. The display's peak and SDR-white rows wait for Phase 3a's probe.
+- `HdrOutputTest` adds tests 4 and 7 (28 checks): six post frames into the simulated HDR10 composite (Soft, None, FXAA, MSAA 4x, identity LUT, inverted LUT) against an owned RGBA16F target. On Vulkan, Soft maps 3.0 to 1.7725 (CPU 1.7733) and leaves 0.5 alone; None clips to 1.0 with the flag clear; FXAA and MSAA keep 1.7725; the identity LUT changes nothing; the inverted LUT maps 0.3 to 0.7002 on both branches; no scene is dithered.
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12, simulated HDR on an SDR swap chain: hdr 28/28, post 34/34, antialias 39/39, grading 26/26, no VUIDs, D3D12 debug layer clean. One earlier run flagged dx11-post as exited early with every check passed; the rerun after the review fixes was clean.
+- Review (engine-reviewer, Opus): no High findings. M1 (the `Ldr` format flip) fixed. Lows: the per-frame headroom flag (kept, documented above), the missing F4 headroom row (fixed), the flag's reset timing (tests read it right after `End`, fine).
+- Needs a real GPU: SDR output byte-identical to master on all three backends (FXC/DXC may restructure the branch) and the branch's cost there; FXAA on an RGBA16F `Ldr` above 1 on a real HDR display; the hitch when the `Ldr` format changes.
+
+### Phase 3a (2026-12-07)
+
+- Public API: `WindowParams::HdrOutput`, `Window::SetHdrOutput`/`GetHdrOutput`, `DisplaySettings::HdrOutput` (save keys `hdr`, `hdrPaperWhite`, `hdrPeak`; nits clamped 0..10000, a bad mode keeps the default), `Renderer::GetHdrOutputStatus()` returning `HdrOutputStatus` (new `include/DingoEngine/Graphics/HdrOutput.h`, in the umbrella header).
+- `--hdr=off|auto|hdr10|scrgb` holds for the whole run like `--no-vsync` (not only the start value): `Application::Initialize` wraps the HDR callback and the first `SwapChainParams`, so `GetHdrOutput()` and `Settings::Capture()` keep the player's request. The values are lowercase; the save file uses `ToString` (`HDR10`, `ScRGB`).
+- Swap-chain changes: `SwapChainChange` carries the HDR request with the resize and VSync. `ApplySwapChainChange` sets every flag first (`SetHdrRequestFlag`), then `Resize`/`SetVSync` recreates once, then `SetHdrRequest` recreates only if the wanted output still differs; a nits-only change refreshes the metadata. `Resize`'s keep-the-chain test (#333) also compares the wanted output, and skips the surface query while the request is Off.
+- Vulkan: `VK_EXT_swapchain_colorspace` (instance) and `VK_EXT_hdr_metadata` (device) are enabled when listed. HDR10 = `A2B10G10R10_UNORM_PACK32` + `HDR10_ST2084` → `R10G10B10A2_UNORM`; scRGB = `R16G16B16A16_SFLOAT` + `EXTENDED_SRGB_LINEAR` → `RGBA16_FLOAT`. The SDR choice is unchanged. Metadata: Rec.2020 primaries, D65, MaxCLL = peak, MaxFALL = the display's full-frame value capped at the peak; cached on peak, paper white, display min and full-frame.
+- `DisplayHdrProbe` (main thread, pImpl) with Linux and Windows stubs returning `Known = false`. With an unknown display, a surface that lists an HDR pair counts as an HDR display, so on Windows `Auto` can choose HDR10 with Windows HDR off on a driver that always lists it. Phase 3b's probe must land before this merges (review L2).
+- Status and logging: `RefreshHdrStatus` runs in `BeginFrame` and logs once per (mode, format) change, never while a change is pending (read after `RunPendingAfterFrame`, review L1). An explicit mode that ends at SDR logs an info line, not the plan's warning: SDR is the documented fallback for every mode; only HDR10↔scRGB substitution warns (review L5).
+- The display fields of `HdrOutputStatus` are filled only while an HDR mode is requested; the `///` says so (review L8). F4 shows the request (with `--hdr=` when forced), the display's HDR state, peak and SDR white ("unknown" at 0).
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12: hdr 28/28, post 34/34, antialias 39/39, grading 26/26, and `--test=hdr --hdr=auto` 28/28 with one "using SDR" info line on each backend (the runner's hidden desktop lists no HDR surface format, so the real HDR chain did not run). No VUIDs, D3D12 debug layer clean. 434 unit tests pass, the Settings round-trip and clamp cases now cover the HDR keys.
+- Review (engine-reviewer, Opus): no High or Medium. Lows fixed: L1 log timing, L3 metadata cache key, L4 surface query while Off, L7 F4 forced mode, L9 docs wording. Kept: L2 (above), L5 (above), L6 two swap-chain creations at start-up once 3b's probe reports `Known` (3b fills `SwapChainParams::HdrDisplay` before `Initialize`), L8 (documented).
+- Needs a real GPU: HDR10 and scRGB chains with Windows HDR on; Off↔HDR toggles, also during a resize and a minimize-restore; the output pass into `R10G10B10A2` and `RGBA16F` back buffers; `vkSetHdrMetadataEXT` under validation; whether a driver reports `SUBOPTIMAL` on every present of an HDR chain (that would recreate it each frame); ImGui over the composite on a real HDR chain.
+
+### Phase 3b (2026-12-07)
+
+- `DisplayHdrProbe_Windows.cpp`: the window's monitor → every adapter's outputs (loops stop on any failed `EnumAdapters1`/`EnumOutputs`, not only `NOT_FOUND`, since Session 0 returns `NOT_CURRENTLY_AVAILABLE`) → `IDXGIOutput6::GetDesc1` for HDR on, peak, min and full-frame; DisplayConfig's target for the monitor → SDR white. `Changed()`: another monitor, a stale factory (`IsCurrent()`), or, at most once a second, a new SDR white level (Windows' SDR brightness slider leaves the factory current). A failed factory creation doesn't re-probe every frame. `dxgi.lib` was already linked.
+- Vulkan on Windows: an unknown display counts as SDR (`Known && HdrOn`), so `Auto` never picks HDR10 with Windows HDR off; the surface-format inference stays for Linux. Closes 3a review L2.
+- D3D11 and D3D12 (`DxgiHdrOutput.h` shared): Sdr → RGBA8 + G22, Hdr10 → `R10G10B10A2_UNORM` + G2084/P2020, scRGB → `R16G16B16A16_FLOAT` + G10/P709. `ResizeBuffers` tries the wanted format, then the other HDR one, then SDR, keeping the first that `CheckColorSpaceSupport` can present; SDR is tried once. A chain that has left SDR sets the colour space after every resize; an SDR-only chain never calls `SetColorSpace1` or `SetHDRMetaData`, so Off makes the same calls as before plus one `QueryInterface` for `IDXGISwapChain4` (none on old Windows: SDR only). `GetColorFormat`: RGBA8, Unknown (HDR10), RGBA16F (scRGB), as on Vulkan.
+- `SetHdrRequest` rebuilds the buffers when the wanted output changes, or when a fallback is active and the display info changed; otherwise it only refreshes the metadata (nits-slider drags never rebuild). Metadata: HDR10 type with Rec.2020 primaries for both HDR formats (matches Vulkan; the mastering primaries describe the display, not the encoding), cache reset on each format change, `TYPE_NONE` on the way back to SDR.
+- D3D12 resize no longer restarts `m_NextFenceValue` at 1 (the fence's completed value was already past it, so the first waits after a resize never blocked).
+- Review L6 of 3a: `Application` probes once and fills `SwapChainParams::HdrDisplay` before `Initialize`, so start-up builds the right chain once; `Renderer::Initialize`'s re-probe gives the same display and only touches metadata.
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12, before and after the review fixes: hdr 28/28, post 34/34, antialias 39/39 (the expected Renderer2D refusal), grading 26/26, `--test=hdr --hdr=auto` 28/28 with one "using SDR" info line each (the hidden desktop has no HDR output). No VUIDs, D3D12 debug layer clean. 434 unit tests pass.
+- Review (engine-reviewer, Opus): no High. Fixed M1 (null output on a failed enumeration), M2 (`MaxMasteringLuminance` sent in nits, not 0.0001 nits), L1 (a fallback stuck until a resize), L2 (repeated SDR `ResizeBuffers` on failure), L3 (a failed `SetColorSpace1` recorded as set), L4 (metadata cache across format changes), L5 (SDR slider), L6 (failed factory re-probe), L7 (Vulkan guessing HDR on Windows), L8 (D3D12 fence counter). Kept: scRGB metadata primaries (above).
+- Needs a real GPU: everything with Windows HDR on: HDR10 and scRGB on D3D11 and D3D12 (`R10G10B10A2` and `RGBA16F` back buffers through NVRHI), the colour space surviving a window resize, Win+Alt+B toggles (also a burst of `IsCurrent` flips: two rebuilds in a row), moving the window between an HDR and an SDR monitor, the SDR brightness slider changing paper white within a second, and the probe's peak/SDR white in F4 against Windows' display settings.
+
+### Phase 4 (2026-12-07)
+
+- Dustlight: an *HDR output* section in the control panel (mode combo, paper white and peak sliders whose leftmost notch is "display", the active output and nits, the display's HDR state, peak and SDR white, and the `HDR output` timer). `--check` gains two stages: request `Auto` and check the status (an HDR display gets HDR10 or scRGB with paper white ≥ 80 and peak ≥ paper white; otherwise `Active` is Off with 0 nits), then restore the launch request and check it again. README covers both and suggests `--check --hdr=auto`.
+- Docs: `docs/post-processing.md` "HDR displays" (E, per-curve behaviour, only curves make highlights, LUT delta, dither, FXAA/MSAA, the timer), the `HdrOutput.glsl` include for custom shaders, Limits; `rendering.md` "HDR output" section and a Vulkan colour-space bullet; `LINUX-SUPPORT.md` (Linux always ends at SDR).
+- `RefreshHdrStatus` reports the display fields only while a mode is requested (Dustlight review High): before, an Auto → Off change left the last probe in them, against `HdrOutput.h`. HDR Output Test checks it ("Auto then Off leaves no display fields behind"), skipped when a mode is already requested at that point (`--hdr=`).
+- `scripts/check-layers.py` lists `DisplayHdrProbe.h` and `HdrOutputAccess.h` as engine-internal (milestone M1: lint would have failed).
+- The composite doesn't clamp between draws (milestone M2): documented in the docs above instead of clamping, so a blend over light above 1.0 is brighter than in SDR. The owner chose to reword O2 rather than clamp (2026-12-07).
+- Review: `.claude/reviews/2026-12-07-hdr-display-output-review.md` (High 1, Medium 2, Low 4, all fixed or documented; no issue opened).
+- Verified on the RX 7900 XTX with `gpu-test.ps1` on Vulkan, DX11 and DX12 (hidden desktops, SDR): hdr 29/29, post 34/34, antialias 39/39 (the expected refusal), grading 26/26, Dustlight `--check --hdr=auto` 96/96. No VUIDs; D3D12 only the known shadow-atlas barrier warning.
+- Needs a real GPU: the plan's list above plus 3a and 3b's items; Dustlight's panel and `--check` on an HDR display (the HDR branch of the stages); M2's blend difference.

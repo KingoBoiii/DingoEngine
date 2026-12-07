@@ -7,6 +7,8 @@ namespace
 #include "Fullscreen.glsl.inl"
 #include "ToneMapping.glsl.inl"
 #include "Dither.glsl.inl"
+#include "HdrOutput.glsl.inl"
+#include "HdrOutputPass.glsl.inl"
 #include "AutoExposureMath.glsl.inl"
 #include "ColourGrading.glsl.inl"
 #include "AutoExposure.glsl.inl"
@@ -71,10 +73,12 @@ namespace
 		{ "Fullscreen.glsl", View(k_Fullscreen_glsl) },
 		{ "ToneMapping.glsl", View(k_ToneMapping_glsl) },
 		{ "Dither.glsl", View(k_Dither_glsl) },
+		{ "HdrOutput.glsl", View(k_HdrOutput_glsl) },
 		{ "AutoExposureMath.glsl", View(k_AutoExposureMath_glsl) },
 		{ "ColourGrading.glsl", View(k_ColourGrading_glsl) },
 		{ "AutoExposure.glsl", View(k_AutoExposure_glsl) },
 		{ "PostToneMap.glsl", View(k_PostToneMap_glsl) },
+		{ "HdrOutputPass.glsl", View(k_HdrOutputPass_glsl) },
 		{ "PostFxaa.glsl", View(k_PostFxaa_glsl) },
 		{ "PostResolve.glsl", View(k_PostResolve_glsl) },
 		{ "PostBloom.glsl", View(k_PostBloom_glsl) },

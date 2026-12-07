@@ -572,6 +572,17 @@ namespace Dingo
 			.setBufferDeviceAddress(bufferDeviceAddressFeatures.bufferDeviceAddress)
 			.setPNext(&vulkan13features);
 
+		// Enabled on its own rather than through optionalExtensions.device, which is never enabled.
+		m_SwapChainColorSpaceSupported = enabledExtensions.instance.contains(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+		for (const vk::ExtensionProperties& ext : m_VulkanPhysicalDevice.enumerateDeviceExtensionProperties())
+		{
+			if (std::string_view(ext.extensionName.data()) == VK_EXT_HDR_METADATA_EXTENSION_NAME)
+			{
+				enabledExtensions.device.insert(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+				m_HdrMetadataSupported = true;
+			}
+		}
+
 		auto layerVec = Utils::stringSetToVector(enabledExtensions.layers);
 		auto extVec = Utils::stringSetToVector(enabledExtensions.device);
 

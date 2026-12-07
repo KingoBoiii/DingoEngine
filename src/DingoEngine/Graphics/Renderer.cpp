@@ -10,6 +10,9 @@
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Graphics/GpuTimers.h"
 #include "DingoEngine/Graphics/PostProcess.h"
+#include "DingoEngine/Graphics/HdrOutputPass.h"
+#include "DingoEngine/Graphics/HdrOutputAccess.h"
+#include "DingoEngine/Graphics/DisplayHdrProbe.h"
 #include "DingoEngine/Core/Profiler.h"
 #include "DingoEngine/Core/Timer.h"
 #include "DingoEngine/Core/CrashHandler.h"
@@ -57,6 +60,9 @@ namespace Dingo
 		int32_t PendingResizeHeight = 0;
 		bool    HasPendingVSync     = false;
 		bool    PendingVSync        = false;
+		bool    HasPendingHdr       = false;
+		HdrOutputSettings        PendingHdr;
+		Internal::DisplayHdrInfo PendingHdrDisplay;
 
 		// Main thread only: run at the next BeginFrame or SkipFrame, or at Shutdown.
 		std::vector<std::function<void()>> AfterFrame;
@@ -72,9 +78,33 @@ namespace Dingo
 		Internal::GpuTimers GpuTimers;
 		PostProcessStack PostProcess;
 		std::atomic<float> RenderThreadMs = 0.0f;
+
+		// Main thread only. While HDR output is active (or simulated) every draw that targets the
+		// screen lands in HdrComposite, which EndFrame's output transform encodes into the back buffer.
+		Framebuffer* HdrComposite = nullptr;
+		Framebuffer* SimulatedBackBuffer = nullptr;
+		uint64_t HdrOutputGeneration = 0;
+		Internal::HdrOutputFormat HdrActiveFormat = Internal::HdrOutputFormat::Sdr;
+		Internal::HdrNits HdrNits;
+		std::optional<Internal::HdrSimulation> HdrSimulation;
+		bool HdrDither = true;
+		bool HdrHeadroomUsedThisFrame = false;
+		std::unique_ptr<Internal::HdrOutputPass> HdrOutput;
+
+		// Main thread only: the latest request, the last probe and what BeginFrame found.
+		HdrOutputSettings HdrRequest;
+		Internal::DisplayHdrInfo HdrDisplay;
+		Internal::DisplayHdrProbe HdrProbe;
+		HdrOutputStatus HdrStatus;
+		HdrOutputMode HdrLoggedMode = HdrOutputMode::Off;
+		Internal::HdrOutputFormat HdrLoggedFormat = Internal::HdrOutputFormat::Sdr;
 	};
 
 	RendererData* Renderer::s_Data = nullptr;
+
+	static void SyncHdrComposite(RendererData& data);
+	static void RecordHdrOutput(RendererData& data);
+	static void RefreshHdrStatus(RendererData& data, bool changePending);
 
 	namespace
 	{
@@ -85,6 +115,9 @@ namespace Dingo
 			int32_t Height = 0;
 			bool    HasVSync = false;
 			bool    VSync    = false;
+			bool    HasHdr   = false;
+			HdrOutputSettings        Hdr;
+			Internal::DisplayHdrInfo HdrDisplay;
 		};
 
 		// Caller holds data.Mutex.
@@ -96,15 +129,22 @@ namespace Dingo
 			change.Height   = data.PendingResizeHeight;
 			change.HasVSync = data.HasPendingVSync;
 			change.VSync    = data.PendingVSync;
+			change.HasHdr     = data.HasPendingHdr;
+			change.Hdr        = data.PendingHdr;
+			change.HdrDisplay = data.PendingHdrDisplay;
 			data.HasPendingResize = false;
 			data.HasPendingVSync  = false;
+			data.HasPendingHdr    = false;
 			return change;
 		}
 
-		// A resize recreates the swap chain anyway, so it takes the new flag along instead of
-		// SetVSync recreating it a second time.
+		// One recreation at most: the flags go in first, so a resize or VSync recreation takes the
+		// HDR request along, and SetHdrRequest then recreates only if the chain still differs.
 		void ApplySwapChainChange(Internal::SwapChain& swapChain, const SwapChainChange& change)
 		{
+			if (change.HasHdr)
+				swapChain.SetHdrRequestFlag(change.Hdr, change.HdrDisplay);
+
 			if (change.Resize)
 			{
 				if (change.HasVSync)
@@ -115,6 +155,9 @@ namespace Dingo
 			{
 				swapChain.SetVSync(change.VSync);
 			}
+
+			if (change.HasHdr)
+				swapChain.SetHdrRequest(change.Hdr, change.HdrDisplay);
 		}
 	}
 
@@ -135,6 +178,14 @@ namespace Dingo
 
 		s_Data->PointSampler = Sampler::Create(SamplerParams()
 			.SetFilter(SamplerFilter::Nearest));
+
+		s_Data->HdrRequest = swapChain->GetHdrRequest();
+		if (s_Data->HdrRequest.Mode != HdrOutputMode::Off)
+		{
+			s_Data->HdrDisplay = s_Data->HdrProbe.Probe(swapChain->GetNativeWindowHandle());
+			if (s_Data->HdrDisplay.Known)
+				swapChain->SetHdrRequest(s_Data->HdrRequest, s_Data->HdrDisplay);
+		}
 
 		swapChain->AcquireNextImage();
 		s_Data->Running      = true;
@@ -181,6 +232,9 @@ namespace Dingo
 		Internal::DestroyEnvironmentShaders();
 		Internal::DestroyVolumetricShaders();
 		s_Data->PostProcess.Shutdown();
+		s_Data->HdrOutput.reset();
+		DestroyAndDelete(s_Data->HdrComposite);
+		DestroyAndDelete(s_Data->SimulatedBackBuffer);
 		DestroyAndDelete(s_Data->WhiteTexture);
 		DestroyAndDelete(s_Data->ClampSampler);
 		DestroyAndDelete(s_Data->PointSampler);
@@ -212,7 +266,32 @@ namespace Dingo
 				change = TakePendingSwapChainChange(*s_Data);
 		}
 
+		GLFWwindow* window = s_Data->SwapChain->GetNativeWindowHandle();
+		if (s_Data->HdrRequest.Mode != HdrOutputMode::Off && s_Data->HdrProbe.Changed(window))
+		{
+			s_Data->HdrDisplay = s_Data->HdrProbe.Probe(window);
+			if (acquire)
+			{
+				change.HasHdr = true;
+				change.Hdr = s_Data->HdrRequest;
+				change.HdrDisplay = s_Data->HdrDisplay;
+			}
+			else
+			{
+				std::lock_guard<std::mutex> lock(s_Data->Mutex);
+				s_Data->HasPendingHdr = true;
+				s_Data->PendingHdr = s_Data->HdrRequest;
+				s_Data->PendingHdrDisplay = s_Data->HdrDisplay;
+			}
+		}
+
 		RunPendingAfterFrame();
+
+		bool hdrChangePending = false;
+		{
+			std::lock_guard<std::mutex> lock(s_Data->Mutex);
+			hdrChangePending = s_Data->HasPendingHdr;
+		}
 
 		if (acquire)
 		{
@@ -220,6 +299,9 @@ namespace Dingo
 			s_Data->SwapChain->AcquireNextImage();
 			s_Data->FrameSkipped = !s_Data->SwapChain->IsImageAcquired();
 		}
+
+		SyncHdrComposite(*s_Data);
+		RefreshHdrStatus(*s_Data, hdrChangePending);
 
 		Begin();
 		s_Data->GpuTimers.BeginFrame(s_Data->FrameIndex);
@@ -260,8 +342,137 @@ namespace Dingo
 			fn();
 	}
 
+	static void SyncHdrComposite(RendererData& data)
+	{
+		data.HdrHeadroomUsedThisFrame = false;
+
+		const Internal::HdrOutputFormat swapChainFormat = data.SwapChain->GetOutputFormat();
+		Internal::HdrOutputFormat format = swapChainFormat;
+		Internal::HdrNits nits = data.SwapChain->GetHdrNits();
+		if (swapChainFormat == Internal::HdrOutputFormat::Sdr && data.HdrSimulation)
+		{
+			format = data.HdrSimulation->Format;
+			nits = Internal::ResolveHdrNits(HdrOutputSettings{ HdrOutputMode::Auto, data.HdrSimulation->PaperWhiteNits, data.HdrSimulation->PeakNits }, {});
+		}
+		data.HdrActiveFormat = format;
+		data.HdrNits = nits;
+
+		const Framebuffer* backBuffer = data.SwapChain->GetCurrentFramebuffer();
+		const bool simulated = format != Internal::HdrOutputFormat::Sdr && swapChainFormat == Internal::HdrOutputFormat::Sdr;
+		const bool wanted = format != Internal::HdrOutputFormat::Sdr && backBuffer;
+		if (!wanted)
+		{
+			if (data.HdrComposite || data.SimulatedBackBuffer)
+				++data.HdrOutputGeneration;
+			DestroyAndDelete(data.HdrComposite);
+			DestroyAndDelete(data.SimulatedBackBuffer);
+			return;
+		}
+
+		const uint32_t width = backBuffer->GetWidth();
+		const uint32_t height = backBuffer->GetHeight();
+		if (!data.HdrComposite)
+		{
+			data.HdrComposite = Framebuffer::Create(FramebufferParams()
+				.SetDebugName("HDR composite")
+				.SetWidth(static_cast<int32_t>(width))
+				.SetHeight(static_cast<int32_t>(height))
+				.SetEnableDepth(true)
+				.AddAttachment({ TextureFormat::RGBA16F }));
+			++data.HdrOutputGeneration;
+		}
+		else if (data.HdrComposite->GetWidth() != width || data.HdrComposite->GetHeight() != height)
+		{
+			data.HdrComposite->Resize(width, height);
+		}
+
+		if (!simulated)
+		{
+			if (data.SimulatedBackBuffer)
+				++data.HdrOutputGeneration;
+			DestroyAndDelete(data.SimulatedBackBuffer);
+		}
+		else if (!data.SimulatedBackBuffer)
+		{
+			data.SimulatedBackBuffer = Framebuffer::Create(FramebufferParams()
+				.SetDebugName("HDR simulated back buffer")
+				.SetWidth(static_cast<int32_t>(width))
+				.SetHeight(static_cast<int32_t>(height))
+				.AddAttachment({ TextureFormat::RGBA16F }));
+			++data.HdrOutputGeneration;
+		}
+		else if (data.SimulatedBackBuffer->GetWidth() != width || data.SimulatedBackBuffer->GetHeight() != height)
+		{
+			data.SimulatedBackBuffer->Resize(width, height);
+		}
+	}
+
+	static void RefreshHdrStatus(RendererData& data, bool changePending)
+	{
+		const Internal::HdrOutputFormat format = data.SwapChain->GetOutputFormat();
+		const Internal::DisplayHdrInfo& display = data.HdrDisplay;
+		const Internal::HdrNits nits = data.SwapChain->GetHdrNits();
+		const bool active = format != Internal::HdrOutputFormat::Sdr;
+
+		HdrOutputStatus& status = data.HdrStatus;
+		status.Active = format == Internal::HdrOutputFormat::Hdr10 ? HdrOutputMode::HDR10
+			: format == Internal::HdrOutputFormat::ScRgb ? HdrOutputMode::ScRGB : HdrOutputMode::Off;
+		const bool requested = data.HdrRequest.Mode != HdrOutputMode::Off;
+		status.DisplayHdr = requested && (display.Known ? display.HdrOn : active);
+		status.DisplayPeakNits = requested ? display.Peak : 0.0f;
+		status.DisplaySdrWhiteNits = requested ? display.SdrWhite : 0.0f;
+		status.PeakNits = active ? nits.Peak : 0.0f;
+		status.PaperWhiteNits = active ? nits.PaperWhite : 0.0f;
+
+		const HdrOutputMode mode = data.HdrRequest.Mode;
+		if (changePending || (mode == data.HdrLoggedMode && format == data.HdrLoggedFormat))
+			return;
+		data.HdrLoggedMode = mode;
+		data.HdrLoggedFormat = format;
+		if (mode == HdrOutputMode::Off)
+			return;
+
+		if (!active)
+			DE_CORE_INFO("HDR output {} requested, but the display or its swap chain offers no HDR output; using SDR.", ToString(mode));
+		else if ((mode == HdrOutputMode::HDR10 && status.Active != HdrOutputMode::HDR10) || (mode == HdrOutputMode::ScRGB && status.Active != HdrOutputMode::ScRGB))
+			DE_CORE_WARN("HDR output {} requested, but the swap chain offers only {}; using {}.", ToString(mode), ToString(status.Active), ToString(status.Active));
+		else
+			DE_CORE_INFO("HDR output {}: peak {:.0f} nits, paper white {:.0f} nits.", ToString(status.Active), nits.Peak, nits.PaperWhite);
+	}
+
+	static void RecordHdrOutput(RendererData& data)
+	{
+		if (data.FrameSkipped || !data.HdrComposite)
+			return;
+		if (!data.HdrOutput)
+			data.HdrOutput = std::make_unique<Internal::HdrOutputPass>();
+
+		Internal::HdrOutputParams params;
+		params.PaperWhiteNits = data.HdrNits.PaperWhite;
+		params.PeakNits = data.HdrNits.Peak;
+		params.ClampMax = data.HdrHeadroomUsedThisFrame ? Internal::EncodedPeak(data.HdrNits.Peak, data.HdrNits.PaperWhite) : 1.0f;
+		params.Dither = data.HdrDither;
+
+		const Internal::HdrOutputEncoding encoding = data.HdrActiveFormat == Internal::HdrOutputFormat::ScRgb
+			? Internal::HdrOutputEncoding::ScRgb : Internal::HdrOutputEncoding::Pq;
+		Framebuffer* backBuffer = data.SwapChain->GetCurrentFramebuffer();
+
+		Renderer::BeginGpuTimer("HDR output");
+		if (data.SimulatedBackBuffer)
+		{
+			data.HdrOutput->Record(encoding, data.HdrComposite, data.SimulatedBackBuffer, params);
+			data.HdrOutput->Record(Internal::HdrOutputEncoding::Preview, data.HdrComposite, backBuffer, params);
+		}
+		else
+		{
+			data.HdrOutput->Record(encoding, data.HdrComposite, backBuffer, params);
+		}
+		Renderer::EndGpuTimer();
+	}
+
 	void Renderer::EndFrame()
 	{
+		RecordHdrOutput(*s_Data);
 		s_Data->GpuTimers.EndFrame(s_Data->FrameSkipped ? nullptr : s_Data->CommandList);
 		Close();
 		{
@@ -304,6 +515,26 @@ namespace Dingo
 		std::lock_guard<std::mutex> lock(s_Data->Mutex);
 		s_Data->HasPendingVSync = true;
 		s_Data->PendingVSync    = vsync;
+	}
+
+	void Renderer::QueueHdrOutput(const HdrOutputSettings& settings)
+	{
+		if (!s_Data)
+			return;
+
+		if (settings.Mode != HdrOutputMode::Off && s_Data->HdrRequest.Mode == HdrOutputMode::Off)
+			s_Data->HdrDisplay = s_Data->HdrProbe.Probe(s_Data->SwapChain->GetNativeWindowHandle());
+		s_Data->HdrRequest = settings;
+
+		std::lock_guard<std::mutex> lock(s_Data->Mutex);
+		s_Data->HasPendingHdr     = true;
+		s_Data->PendingHdr        = settings;
+		s_Data->PendingHdrDisplay = s_Data->HdrDisplay;
+	}
+
+	HdrOutputStatus Renderer::GetHdrOutputStatus()
+	{
+		return s_Data ? s_Data->HdrStatus : HdrOutputStatus{};
 	}
 
 	void Renderer::RenderThreadLoop()
@@ -414,9 +645,9 @@ namespace Dingo
 
 	Framebuffer* Renderer::GetCurrentTarget()
 	{
-		return s_Data->RenderTarget
-			? s_Data->RenderTarget
-			: s_Data->SwapChain->GetCurrentFramebuffer();
+		if (s_Data->RenderTarget)
+			return s_Data->RenderTarget;
+		return s_Data->HdrComposite ? s_Data->HdrComposite : s_Data->SwapChain->GetCurrentFramebuffer();
 	}
 
 	void Renderer::SetRenderTarget(Framebuffer* framebuffer)
@@ -687,24 +918,111 @@ namespace Dingo
 
 	TextureFormat Internal::RendererBackend::GetSwapChainColorFormat()
 	{
+		if (Renderer::s_Data && Renderer::s_Data->HdrComposite)
+			return TextureFormat::RGBA16F;
 		const SwapChain* swapChain = GetSwapChain();
 		return swapChain ? swapChain->GetColorFormat() : TextureFormat::Unknown;
+	}
+
+	Framebuffer* Internal::RendererBackend::GetSwapChainBackBuffer()
+	{
+		return Renderer::s_Data && Renderer::s_Data->SwapChain ? Renderer::s_Data->SwapChain->GetCurrentFramebuffer() : nullptr;
+	}
+
+	bool Internal::RendererBackend::IsHdrComposite(const Framebuffer* framebuffer)
+	{
+		return Renderer::s_Data && framebuffer && framebuffer == Renderer::s_Data->HdrComposite;
+	}
+
+	uint64_t Internal::RendererBackend::GetHdrOutputGeneration()
+	{
+		return Renderer::s_Data ? Renderer::s_Data->HdrOutputGeneration : 0;
+	}
+
+	float Internal::RendererBackend::GetHdrEncodedPeak()
+	{
+		const RendererData* data = Renderer::s_Data;
+		return data && data->HdrComposite ? Internal::EncodedPeak(data->HdrNits.Peak, data->HdrNits.PaperWhite) : 1.0f;
+	}
+
+	void Internal::RendererBackend::MarkHdrHeadroomUsed()
+	{
+		if (Renderer::s_Data)
+			Renderer::s_Data->HdrHeadroomUsedThisFrame = true;
+	}
+
+	void Internal::HdrOutputAccess::Simulate(std::optional<HdrSimulation> simulation)
+	{
+		if (RendererData* data = RendererBackend::GetData())
+			data->HdrSimulation = simulation && simulation->Format != HdrOutputFormat::Sdr ? simulation : std::nullopt;
+	}
+
+	void Internal::HdrOutputAccess::SetDither(bool enabled)
+	{
+		if (RendererData* data = RendererBackend::GetData())
+			data->HdrDither = enabled;
+	}
+
+	Internal::HdrOutputFormat Internal::HdrOutputAccess::GetActiveFormat()
+	{
+		const RendererData* data = RendererBackend::GetData();
+		return data ? data->HdrActiveFormat : HdrOutputFormat::Sdr;
+	}
+
+	Internal::HdrNits Internal::HdrOutputAccess::GetNits()
+	{
+		const RendererData* data = RendererBackend::GetData();
+		return data ? data->HdrNits : HdrNits{};
+	}
+
+	Framebuffer* Internal::HdrOutputAccess::GetComposite()
+	{
+		const RendererData* data = RendererBackend::GetData();
+		return data ? data->HdrComposite : nullptr;
+	}
+
+	Framebuffer* Internal::HdrOutputAccess::GetSimulatedBackBuffer()
+	{
+		const RendererData* data = RendererBackend::GetData();
+		return data ? data->SimulatedBackBuffer : nullptr;
+	}
+
+	uint64_t Internal::HdrOutputAccess::GetGeneration()
+	{
+		return RendererBackend::GetHdrOutputGeneration();
+	}
+
+	bool Internal::HdrOutputAccess::IsHeadroomUsedThisFrame()
+	{
+		const RendererData* data = RendererBackend::GetData();
+		return data && data->HdrHeadroomUsedThisFrame;
+	}
+
+	RendererData* Internal::RendererBackend::GetData()
+	{
+		return Renderer::s_Data;
 	}
 
 	Framebuffer* Renderer::GetSwapChainFramebuffer()
 	{
 		DE_CORE_ASSERT(s_Data, "Renderer used after Renderer::Destroy()");
-		return s_Data ? s_Data->SwapChain->GetCurrentFramebuffer() : nullptr;
+		if (!s_Data)
+			return nullptr;
+		return s_Data->HdrComposite ? s_Data->HdrComposite : s_Data->SwapChain->GetCurrentFramebuffer();
 	}
 
 	bool Renderer::IsSwapChainFramebuffer(const Framebuffer* framebuffer)
 	{
-		return s_Data && framebuffer && s_Data->SwapChain && s_Data->SwapChain->OwnsFramebuffer(framebuffer);
+		if (!s_Data || !framebuffer)
+			return false;
+		return framebuffer == s_Data->HdrComposite || (s_Data->SwapChain && s_Data->SwapChain->OwnsFramebuffer(framebuffer));
 	}
 
 	uint64_t Renderer::GetSwapChainResizeGeneration()
 	{
-		return (s_Data && s_Data->SwapChain) ? s_Data->SwapChain->GetResizeGeneration() : 0;
+		if (!s_Data || !s_Data->SwapChain)
+			return 0;
+		return s_Data->SwapChain->GetResizeGeneration() + s_Data->HdrOutputGeneration;
 	}
 
 	uint64_t Renderer::GetFrameIndex()

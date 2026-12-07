@@ -3,6 +3,7 @@
 
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Graphics/SwapChain.h"
+#include "DingoEngine/Graphics/RendererBackend.h"
 #include "DingoEngine/Graphics/NVRHI/NvrhiShader.h"
 #include "DingoEngine/Graphics/NVRHI/NvrhiGraphicsContext.h"
 #include "DingoEngine/Graphics/NVRHI/NvrhiFramebuffer.h"
@@ -362,7 +363,14 @@ void main()
 		// owner queues the wait.
 		if (!sharedCmdList)
 			swapchain->QueueImageWait();
-		return Render(viewport, GetOrCreatePipeline(swapchain), static_cast<NvrhiFramebuffer*>(swapchain->GetCurrentFramebuffer())->m_FramebufferHandle, sharedCmdList);
+		return Render(viewport, GetOrCreatePipeline(swapchain), static_cast<NvrhiFramebuffer*>(GetDrawTarget(swapchain))->m_FramebufferHandle, sharedCmdList);
+	}
+
+	// The main viewport draws into the HDR composite while HDR output is active; platform
+	// windows always draw into their own back buffers.
+	Framebuffer* ImGuiRenderer::GetDrawTarget(Internal::SwapChain* swapchain)
+	{
+		return swapchain == Internal::RendererBackend::GetSwapChain() ? Renderer::GetSwapChainFramebuffer() : swapchain->GetCurrentFramebuffer();
 	}
 
 	bool ImGuiRenderer::ReallocateBuffer(nvrhi::BufferHandle& buffer, size_t requiredSize, size_t reallocateSize, bool isIndexBuffer)
@@ -445,16 +453,19 @@ void main()
 
 	nvrhi::GraphicsPipelineHandle ImGuiRenderer::GetOrCreatePipeline(Internal::SwapChain* swapchain)
 	{
-		uint32_t currentFramebufferIndex = swapchain->GetCurrentBackBufferIndex();
+		Framebuffer* target = GetDrawTarget(swapchain);
+		const bool mainSwapChain = swapchain == Internal::RendererBackend::GetSwapChain();
+		const uint32_t currentFramebufferIndex = target == swapchain->GetCurrentFramebuffer() ? swapchain->GetCurrentBackBufferIndex() : 0;
+		const uint64_t generation = mainSwapChain ? Internal::RendererBackend::GetSwapChainResizeGeneration() : swapchain->GetResizeGeneration();
 		auto& swapchainPipelineCache = m_PipelineCache[swapchain];
 
 		// The swap chain's framebuffers are recreated on every resize; drop the pipelines
 		// built against the previous generation. Never store the framebuffer handle itself
 		// (see SwapchainPipelineCache).
-		if (swapchainPipelineCache.ResizeGeneration != swapchain->GetResizeGeneration())
+		if (swapchainPipelineCache.ResizeGeneration != generation)
 		{
 			swapchainPipelineCache.Pipelines.clear();
-			swapchainPipelineCache.ResizeGeneration = swapchain->GetResizeGeneration();
+			swapchainPipelineCache.ResizeGeneration = generation;
 		}
 
 		// A driver may create more images than the swap chain asks for, most often for mailbox.
@@ -464,7 +475,7 @@ void main()
 		nvrhi::GraphicsPipelineHandle pipeline = swapchainPipelineCache.Pipelines[currentFramebufferIndex];
 		if (!pipeline)
 		{
-			nvrhi::IFramebuffer* targetFramebuffer = static_cast<NvrhiFramebuffer*>(swapchain->GetCurrentFramebuffer())->m_FramebufferHandle;
+			nvrhi::IFramebuffer* targetFramebuffer = static_cast<NvrhiFramebuffer*>(target)->m_FramebufferHandle;
 			nvrhi::IDevice* device = GraphicsContext::Get().As<NvrhiGraphicsContext>().GetDeviceHandle();
 			pipeline = device->createGraphicsPipeline(m_BasePSODesc, targetFramebuffer);
 			swapchainPipelineCache.Pipelines[currentFramebufferIndex] = pipeline;

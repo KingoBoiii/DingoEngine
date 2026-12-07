@@ -217,6 +217,54 @@ Limits:
 - Started with `--no-vsync`, the swap chain stays off whatever is asked; `IsVSync()` still
   reports the request (see [Command-line arguments](#command-line-arguments)).
 
+### HDR output
+
+HDR output is opt-in. `WindowParams::HdrOutput` sets the start value; the window changes it at runtime:
+
+```cpp
+Window& window = Application::Get().GetWindow();
+window.SetHdrOutput({ .Mode = HdrOutputMode::Auto, .PaperWhiteNits = 0.0f, .PeakNits = 0.0f });
+
+// Off while SDR: the display isn't in HDR mode, or the driver offers no HDR swap chain.
+const bool hdrActive = Renderer::GetHdrOutputStatus().Active != HdrOutputMode::Off;
+```
+
+| `HdrOutputMode` | Swap chain |
+|---|---|
+| `Off` (default) | 8-bit SDR: the same format, colour space and images as before. |
+| `Auto` | HDR10 if the display is in HDR mode and the driver lists it, else scRGB, else SDR. |
+| `HDR10` | 10-bit ST.2084 PQ in Rec.2020, else scRGB, else SDR. |
+| `ScRGB` | 16-bit float, linear Rec.709 (1.0 = 80 nits), else HDR10, else SDR. |
+
+`PaperWhiteNits` is the brightness of the frame's 1.0 (the scene's white and all UI); 0 means the
+display's SDR white, else 203. `PeakNits` is how bright the tone curves may go; 0 means the display's
+reported peak, else 1000. With HDR on, the frame is tone mapped
+into a float composite and converted for the display in a last pass; with it `Off`, SDR output is
+unchanged.
+
+`SetHdrOutput` goes through the same queue as a resize and `SetVSync`: a change of format recreates
+the swap chain once, after the next present; a change of nits alone only updates the HDR metadata.
+`GetHdrOutputStatus()` reports what the swap chain really runs (`Active`), the display's HDR state,
+peak and SDR white (0 when unknown) and the nits in use; it trails a change by one frame. A mode that
+falls back logs one info line; an explicit mode that got the other HDR format logs a warning.
+
+Limits:
+
+- On Windows the engine reads the display the window is on (Windows' HDR switch, its peak, minimum
+  and full-frame brightness, and the SDR content brightness slider) on every back-end, and follows
+  the window to another display or a toggle of the switch. With Windows HDR off, every mode ends at
+  SDR. Without the Windows 10 1709 display API, the display counts as SDR.
+- D3D11 and D3D12 fall back from a format the swap chain can't present to the other HDR format,
+  then to SDR.
+- On Linux the engine runs GLFW on X11 or XWayland, whose Vulkan surfaces list only SDR formats, so
+  every mode ends at SDR with one info line.
+- Started with `--hdr=<mode>`, the swap chain uses that mode for the whole run, whatever is asked;
+  `GetHdrOutput()` still reports the request (see [Command-line arguments](#command-line-arguments)).
+- The F4 panel's "HDR output" section shows the request, the display and the nits in use.
+- The float composite doesn't clamp between draws as an 8-bit back buffer does, so anything blended
+  over light above 1.0 comes out brighter than in SDR (see
+  [Post-processing](post-processing.md#limits)).
+
 ### Command-line arguments
 
 The engine reads a few standard flags itself at start-up, so they override what
@@ -226,6 +274,7 @@ The engine reads a few standard flags itself at start-up, so they override what
 |---|---|
 | `--graphics=vulkan\|dx11\|dx12\|headless` | Sets `Graphics.GraphicsAPI` (`directx11` and `directx12` work too). DirectX on Linux, or any other value, is ignored with a warning. `RequestRestart`'s back-end still wins on a restart. `headless` only suits an app written to run [headless](#headless); the examples aren't. |
 | `--window=WxH` | Starts windowed at a `W`x`H` client size, over `Window.Width`, `Height` and `Mode` and a `SettingsSlot`'s display settings. Ignored with a warning outside 640x360 to 16384x16384 or when it doesn't read as `WxH`. For the whole run `Settings::Apply` leaves the window alone and `Settings::Capture` returns what the game asked for (see [Saves & Settings](saves-and-settings.md)); the game's own `Window::SetSize` and `SetWindowMode` still change the window, but `Settings::Capture` doesn't see them. |
+| `--hdr=off\|auto\|hdr10\|scrgb` | The swap chain uses this [HDR output](#hdr-output) mode for the whole run, whatever `WindowParams::HdrOutput` and later `Window::SetHdrOutput` calls ask for; the nits still follow them. `GetHdrOutput()` still reports the request, so a settings screen saves the player's own choice. Any other value is ignored with a warning. |
 | `--no-vsync` | The swap chain runs without VSync for the whole run, whatever `WindowParams::VSync` and later `Window::SetVSync` calls ask for. `IsVSync()` still reports the request, so a settings screen saves the player's own choice; the F3 tab's VSync checkbox says "off: --no-vsync". `--no-vsync=off` (or `false`, `0`, `no`) leaves VSync alone. |
 | `--log-here`, `--log-dir=<path>` | Where the log goes (see [Logs and crashes](#logs-and-crashes)). |
 | `--save-dir=<path>` | Where `SaveSlots` keeps its files (see [Saves & Settings](saves-and-settings.md)). |

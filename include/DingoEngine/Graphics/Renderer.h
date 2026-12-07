@@ -9,6 +9,7 @@
 #include "DingoEngine/Graphics/Sampler.h"
 #include "DingoEngine/Graphics/Material.h"
 #include "DingoEngine/Graphics/Viewport.h"
+#include "DingoEngine/Graphics/HdrOutput.h"
 
 #include <glm/glm.hpp>
 
@@ -188,9 +189,15 @@ namespace Dingo
 		/// The override, or null while draws go to the swap chain.
 		static Framebuffer* GetRenderTarget();
 
-		/// The swap chain's framebuffer for the image drawn this frame. It is freed and recreated
-		/// on every resize, so fetch it again each frame rather than keeping it.
+		/// The framebuffer that draws for the screen land in this frame: the swap chain's image, or,
+		/// while HDR output is active, the renderer's RGBA16F composite that the output pass encodes
+		/// into the image at EndFrame. It is freed and recreated on every resize and every HDR change,
+		/// so fetch it again each frame rather than keeping it.
 		static Framebuffer*  GetSwapChainFramebuffer();
+
+		/// What the HDR output is actually doing on the window's display (Window::SetHdrOutput makes
+		/// the request). Main thread; updated at each BeginFrame.
+		static HdrOutputStatus GetHdrOutputStatus();
 
 		/// Bumped each time the frame command list opens, so per-frame budgets (such as a volatile
 		/// buffer's writes) can tell when a new frame starts.
@@ -251,6 +258,9 @@ namespace Dingo
 		static void QueueResize(int32_t width, int32_t height);
 		// Thread-safe, applied at the same points as QueueResize. Window::SetVSync calls it.
 		static void QueueVSync(bool vsync);
+		// Main thread (it probes the display when HDR turns on); applied like QueueResize, in the
+		// same recreation. Window::SetHdrOutput calls it.
+		static void QueueHdrOutput(const HdrOutputSettings& settings);
 
 		static void Begin();
 		static void Close();
@@ -266,9 +276,10 @@ namespace Dingo
 		// and recreated on every resize, so anything holding one must re-resolve rather
 		// than dereference what it captured.
 		static bool IsSwapChainFramebuffer(const Framebuffer* framebuffer);
-		// Bumped every time the swap chain recreates its framebuffers. Anything that caches
-		// objects built against one must compare this rather than trusting the pointer,
-		// which the allocator is free to hand back for a different framebuffer.
+		// Bumped every time the swap chain recreates its framebuffers, and when the HDR composite
+		// appears or goes. Anything that caches objects built against GetSwapChainFramebuffer()
+		// must compare this rather than trusting the pointer, which the allocator is free to hand
+		// back for a different framebuffer.
 		static uint64_t GetSwapChainResizeGeneration();
 
 		static void RenderThreadLoop();

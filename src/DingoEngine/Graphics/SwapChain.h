@@ -1,5 +1,6 @@
 #pragma once
 #include "DingoEngine/Graphics/Framebuffer.h"
+#include "DingoEngine/Graphics/HdrOutputMath.h"
 
 struct GLFWwindow;
 
@@ -17,6 +18,8 @@ namespace Dingo::Internal
 		int32_t Width = 0;
 		int32_t Height = 0;
 		bool VSync = true;
+		HdrOutputSettings HdrOutput;
+		DisplayHdrInfo HdrDisplay;
 
 		vk::SurfaceKHR* VulkanSurface = nullptr; // Used for Vulkan (ImGui multiple viewports)
 
@@ -41,6 +44,18 @@ namespace Dingo::Internal
 		SwapChainParams& SetVSync(bool vsync)
 		{
 			VSync = vsync;
+			return *this;
+		}
+
+		SwapChainParams& SetHdrOutput(const HdrOutputSettings& hdrOutput)
+		{
+			HdrOutput = hdrOutput;
+			return *this;
+		}
+
+		SwapChainParams& SetHdrDisplay(const DisplayHdrInfo& hdrDisplay)
+		{
+			HdrDisplay = hdrDisplay;
 			return *this;
 		}
 	};
@@ -77,11 +92,28 @@ namespace Dingo::Internal
 		// once. Read the setting through Window::IsVSync(); this flag belongs to the render thread.
 		void SetVSyncFlag(bool vsync) { m_Params.VSync = vsync; }
 
+		// Same threading as SetVSync. A backend with HDR swap chains recreates when the chosen output
+		// format changes and otherwise only refreshes the HDR metadata; the default stays SDR.
+		virtual void SetHdrRequest(const HdrOutputSettings& request, const DisplayHdrInfo& display)
+		{
+			SetHdrRequestFlag(request, display);
+		}
+		void SetHdrRequestFlag(const HdrOutputSettings& request, const DisplayHdrInfo& display)
+		{
+			m_Params.HdrOutput = request;
+			m_Params.HdrDisplay = display;
+		}
+		const HdrOutputSettings& GetHdrRequest() const { return m_Params.HdrOutput; }
+		const DisplayHdrInfo& GetHdrDisplay() const { return m_Params.HdrDisplay; }
+		HdrNits GetHdrNits() const { return ResolveHdrNits(m_Params.HdrOutput, m_Params.HdrDisplay); }
+		GLFWwindow* GetNativeWindowHandle() const { return m_Params.NativeWindowHandle; }
+
 		Framebuffer* GetFramebuffer(uint32_t index) const;
 		virtual Framebuffer* GetCurrentFramebuffer() const = 0;
 		virtual uint32_t GetCurrentBackBufferIndex() const = 0;
 		// The images' real colour format; Unknown for one TextureFormat can't name (an sRGB surface).
 		virtual TextureFormat GetColorFormat() const { return TextureFormat::RGBA8_UNORM; }
+		virtual HdrOutputFormat GetOutputFormat() const { return HdrOutputFormat::Sdr; }
 
 		// Whether this swap chain currently owns `framebuffer`. Pointer identity only —
 		// safe to ask with a pointer that may already have been freed by a resize.

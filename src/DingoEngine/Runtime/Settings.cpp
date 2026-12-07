@@ -25,6 +25,22 @@ namespace Dingo
 			return std::nullopt;
 		}
 
+		std::optional<HdrOutputMode> ParseHdrOutputMode(std::string_view text)
+		{
+			for (HdrOutputMode mode : { HdrOutputMode::Off, HdrOutputMode::Auto, HdrOutputMode::HDR10, HdrOutputMode::ScRGB })
+			{
+				if (text == ToString(mode))
+					return mode;
+			}
+			return std::nullopt;
+		}
+
+		float ReadNits(const SaveData& value, float fallback)
+		{
+			const double nits = value.AsDouble(fallback);
+			return std::isfinite(nits) ? static_cast<float>(std::clamp(nits, 0.0, 10000.0)) : fallback;
+		}
+
 		float ReadVolume(const SaveData& value, float fallback)
 		{
 			const double volume = value.AsDouble(fallback);
@@ -63,6 +79,7 @@ namespace Dingo
 					settings.Display.FullscreenMode = window.GetFullscreenDisplayMode();
 			}
 			settings.Display.VSync = window.IsVSync();
+			settings.Display.HdrOutput = window.GetHdrOutput();
 		}
 
 		const AudioEngine& audio = application.GetAudioEngine();
@@ -108,6 +125,7 @@ namespace Dingo
 					window.SetSize(Display.Width, Display.Height);
 			}
 			window.SetVSync(Display.VSync);
+			window.SetHdrOutput(Display.HdrOutput);
 		}
 
 		AudioEngine& audio = application.GetAudioEngine();
@@ -129,6 +147,7 @@ namespace Dingo
 		params.Height = Display.Height;
 		params.FullscreenMode = Display.FullscreenMode;
 		params.VSync = Display.VSync;
+		params.HdrOutput = Display.HdrOutput;
 	}
 
 	SaveData Settings::ToSaveData() const
@@ -142,6 +161,9 @@ namespace Dingo
 		display["height"] = Display.Height;
 		display["fullscreenMode"] = glm::ivec3(Display.FullscreenMode.Width, Display.FullscreenMode.Height, Display.FullscreenMode.RefreshRate);
 		display["vsync"] = Display.VSync;
+		display["hdr"] = ToString(Display.HdrOutput.Mode);
+		display["hdrPaperWhite"] = Display.HdrOutput.PaperWhiteNits;
+		display["hdrPeak"] = Display.HdrOutput.PeakNits;
 
 		SaveData& audio = data["audio"];
 		audio["master"] = Audio.MasterVolume;
@@ -181,6 +203,10 @@ namespace Dingo
 				settings.Display.FullscreenMode = DisplayMode{ mode.x, mode.y, mode.z };
 		}
 		settings.Display.VSync = display.Get("vsync", settings.Display.VSync);
+		if (const std::optional<HdrOutputMode> mode = ParseHdrOutputMode(display["hdr"].AsString()))
+			settings.Display.HdrOutput.Mode = *mode;
+		settings.Display.HdrOutput.PaperWhiteNits = ReadNits(display["hdrPaperWhite"], settings.Display.HdrOutput.PaperWhiteNits);
+		settings.Display.HdrOutput.PeakNits = ReadNits(display["hdrPeak"], settings.Display.HdrOutput.PeakNits);
 
 		const SaveData& audio = data["audio"];
 		settings.Audio.MasterVolume = ReadVolume(audio["master"], settings.Audio.MasterVolume);

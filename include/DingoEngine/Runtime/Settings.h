@@ -21,6 +21,8 @@ namespace Dingo
 		int32_t Height = 900;		///< The windowed height in pixels; loading clamps it to 16384.
 		DisplayMode FullscreenMode;	///< ExclusiveFullscreen's; invalid = the desktop's
 		bool VSync = true;			///< Whether presentation waits for the display's refresh.
+		/// HDR output; saved as `hdr`, `hdrPaperWhite` and `hdrPeak`. Loading clamps the nits to 0..10000.
+		HdrOutputSettings HdrOutput;
 	};
 
 	/// The volume options a player picks.

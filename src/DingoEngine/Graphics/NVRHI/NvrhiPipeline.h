@@ -34,8 +34,12 @@ namespace Dingo
 		uint32_t m_BuiltShaderGeneration = 0;
 		uint32_t m_BuiltTextureGeneration = 0;
 		// Latched on the first build, while the params framebuffer is still guaranteed
-		// live: marks a target that a resize frees, so a rebuild must re-resolve it.
-		bool m_TargetsSwapChain = false;
+		// live: marks a target that a resize frees, so a rebuild must re-resolve it. Draw is
+		// whatever GetSwapChainFramebuffer returns (the HDR composite while HDR output is on);
+		// BackBuffer is the real back buffer under it, which only the HDR output pass targets.
+		enum class SwapChainTarget : uint8_t { None, Draw, BackBuffer };
+		SwapChainTarget m_SwapChainTarget = SwapChainTarget::None;
+		uint64_t m_BuiltHdrGeneration = 0;
 
 		friend class NvrhiCommandList; // Allow CommandList to access private members
 		friend class NvrhiRenderPass; // Allow RenderPass to access private members

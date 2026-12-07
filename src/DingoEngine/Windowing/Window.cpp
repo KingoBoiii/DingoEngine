@@ -208,6 +208,16 @@ namespace Dingo
 			m_VSyncCallback(vsync);
 	}
 
+	void Window::SetHdrOutput(const HdrOutputSettings& hdrOutput)
+	{
+		if (m_Params.HdrOutput == hdrOutput)
+			return;
+
+		m_Params.HdrOutput = hdrOutput;
+		if (m_HdrOutputCallback)
+			m_HdrOutputCallback(hdrOutput);
+	}
+
 	GLFWmonitor* Window::GetCurrentMonitor() const
 	{
 		if (GLFWmonitor* monitor = glfwGetWindowMonitor(m_WindowHandle))

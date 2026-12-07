@@ -5,6 +5,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -35,6 +37,59 @@ namespace
 			}
 		}
 		ImGui::Text("%-14s n/a", name);
+	}
+
+	constexpr HdrOutputMode k_HdrModes[] = { HdrOutputMode::Off, HdrOutputMode::Auto, HdrOutputMode::HDR10, HdrOutputMode::ScRGB };
+
+	bool NitsSlider(const char* label, float& nits, float min, float max)
+	{
+		float shown = nits > 0.0f ? std::clamp(nits, min, max) : min - 1.0f;
+		if (!ImGui::SliderFloat(label, &shown, min - 1.0f, max, shown < min ? "display" : "%.0f nits"))
+			return false;
+		nits = shown < min ? 0.0f : shown;
+		return true;
+	}
+
+	const char* NitsText(float nits, char (&buffer)[32])
+	{
+		if (nits <= 0.0f)
+			return "unknown";
+		std::snprintf(buffer, sizeof(buffer), "%.0f nits", nits);
+		return buffer;
+	}
+
+	void HdrOutputControls()
+	{
+		ImGui::SeparatorText("HDR output");
+		Window& window = Application::Get().GetWindow();
+		HdrOutputSettings settings = window.GetHdrOutput();
+		bool changed = false;
+		if (ImGui::BeginCombo("HDR mode", ToString(settings.Mode)))
+		{
+			for (HdrOutputMode mode : k_HdrModes)
+			{
+				if (ImGui::Selectable(ToString(mode), mode == settings.Mode))
+				{
+					settings.Mode = mode;
+					changed = true;
+				}
+			}
+			ImGui::EndCombo();
+		}
+		changed |= NitsSlider("Paper white", settings.PaperWhiteNits, 80.0f, 500.0f);
+		changed |= NitsSlider("Peak", settings.PeakNits, 400.0f, 4000.0f);
+		if (changed)
+			window.SetHdrOutput(settings);
+
+		const HdrOutputStatus status = Renderer::GetHdrOutputStatus();
+		char peak[32];
+		char white[32];
+		if (status.Active == HdrOutputMode::Off)
+			ImGui::Text("Active: Off (SDR)");
+		else
+			ImGui::Text("Active: %s, white %.0f, peak %.0f nits", ToString(status.Active), status.PaperWhiteNits, status.PeakNits);
+		ImGui::Text("Display: %s, peak %s, SDR white %s", status.DisplayHdr ? "HDR" : "SDR", NitsText(status.DisplayPeakNits, peak), NitsText(status.DisplaySdrWhiteNits, white));
+		TimerRow("HDR output");
 	}
 
 	struct AntiAliasingPreset
@@ -305,6 +360,7 @@ namespace Dingo
 		}
 
 		ShadowControls(layer, renderer);
+		HdrOutputControls();
 
 		ImGui::SeparatorText("Volumetrics");
 		bool volumetrics = renderer.IsVolumetricsEnabled();
