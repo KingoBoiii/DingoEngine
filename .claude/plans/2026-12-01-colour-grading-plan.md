@@ -1,4 +1,4 @@
-**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; Phase 2b built 2026-12-07; next: Phase 3
+**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; Phase 2b built 2026-12-07; Phase 3 built 2026-12-07; next: the milestone PR
 
 # Colour grading in the HDR post chain
 
@@ -145,6 +145,14 @@ struct PostProcessSettings { ...; ColourGradeSettings Grade; };
 - Dustlight `ControlPanel.cpp`: a "Grade" header (sliders for the controls; a combo of presets: Neutral, Warm, Cool, Faded, plus an optional LUT preset from `examples/Dustlight/assets/`, not persisted, like the AA combo) and a `--grade=` launch option in `LaunchOptions.cpp` so `--check` can cover it. Add one small `.cube` look (generated, CC0 by construction).
 - Perf A/B on Release: grade off vs on vs on+LUT, before/after screenshots of the same Dustlight view per the owner's standing rule; milestone review (`.claude/reviews/2026-12-..-colour-grading-review.md` if the owner treats it as a milestone), `fresh-reviewer` once before the final push.
 - Docs sweep: Doxygen warnings empty (`mkdir -p build/docs && doxygen docs/Doxyfile`), `docs/README.md`, the "Limits" list.
+
+**As built (2026-12-07).**
+- Dustlight: `GradePresets.h/.cpp` (Off, Neutral, Warm, Cool, Faded, Ember LUT; `MakeLaunchGrade` builds the start-up grade, `SameGrade` compares field-wise), a *Grade* section in the panel (a *Look* combo that reads *Custom* when no preset matches, the switch, every slider, an *Ember LUT* checkbox and strength, the `ToneMap` timer), `--grade=off|neutral|warm|cool|faded|ember` and `--grade-lut` (turns the grade on with `off`). The LUT is `assets/lut/ember.cube` (17 points, teal shadows, warm highlights), written by `scripts/generate-dustlight-lut.py` and loaded with `AssetManager::GetColourLut`; the layer never deletes it.
+- `--check` adds 7 grade stages (92 in all) on the room view with auto exposure off: neutral within 0.01 of off (frame noise between stages is up to 0.004 on D3D), warm and cool move R-B by over 0.02 (measured 0.14 and 0.10), faded under 0.9x off's chroma (measured 0.56x), Ember binds a 17-point LUT and moves the mean over 0.02 (measured 0.05); the last stage restores auto exposure and the launch grade.
+- Engine: a `ToneMap` GPU timer around the tone map draw (inside `Post`). Milestone review fix L4: a `res:` name that resolves to a 3D texture loads as null in any field but `Lut` (`SceneSerializer.cpp`), with a ColourGrading row (26 checks).
+- Perf (7900 XTX, Vulkan, Release, 1600 x 900, Dustlight frozen room view): `ToneMap` 0.021 ms off, 0.024 warm, 0.023 Ember LUT, 0.027 warm + LUT; frame 1.38-1.39 ms in all four. `Post` with the grade off against master: 0.172 vs 0.168 ms in one back-to-back pair, 0.188 vs 0.190 ms in another with the timer removed, so within run-to-run noise (about 0.02 ms between launches).
+- Review: `.claude/reviews/2026-12-07-colour-grading-review.md` (High 0, Medium 1, Low 12); all fixed or documented except L5, `.cube` parsing on the main thread (#393).
+- PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Release): ColourGrading 26/26, Dustlight `--check` 92/92 and 92/92 with `--grade=warm --grade-lut`. `gpu-test.ps1` now accepts Dustlight check jobs with extra flags in their names. Doxygen was not run locally (not installed); CI's `API reference` covers it.
 
 ### Tests
 

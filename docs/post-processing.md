@@ -298,8 +298,9 @@ colour is looked up at texel centres with trilinear filtering, so an identity LU
 or a LUT, and `LutSize` and `LutBytes` give the LUT the last scene sampled (0 for none, or when that
 scene didn't run the chain). The F4 *Post
 chain* section shows both. A scene file stores the grade as `"Grade":{...}` under the post-process
-`Settings`; the LUT is saved as a `res:` name registered with `SceneResources`, and one not registered
-is saved as none, with a warning.
+`Settings`; the LUT is saved as a `res:` name registered with `SceneResources`, or as `asset:<path>` when
+the `AssetManager` loaded it; any other is saved as none, with a warning. Only the `Lut` field takes a 3D
+texture: a 3D one named in any other texture field loads as null, with a warning.
 
 ## What it costs and what differs
 
@@ -320,6 +321,13 @@ is saved as none, with a warning.
   and clears the bins and steps the exposure. Measured on an RX 7900 XTX at 1600 x 900 (Vulkan, Debug,
   Dustlight looking out of a window): 0.010 ms, and the `Post` timer within noise of the same frame
   with auto exposure off. About 1 KB of GPU memory a view.
+- **Colour grading** adds no pass: it runs inside the tone map, timed as `ToneMap` (inside `Post`) in
+  the F8 Profiler tab. Measured on an RX 7900 XTX at 1600 x 900 (Vulkan, Release, Dustlight's frozen
+  room view): `ToneMap` 0.021 ms with the grade off, 0.024 ms with a parametric grade (warm), 0.023 ms
+  with only a 17-point LUT and 0.027 ms with both; the whole frame stayed at 1.38-1.39 ms, and `Post`
+  with the grade off within run-to-run noise (about 0.02 ms) of v1.4's. A LUT costs its texels at 8
+  bytes each (39 KB at 17, 2 MB at 64). `ToneMap` is one more of the 32 GPU timers a frame
+  (`Renderer::BeginGpuTimer`): two HDR views with every effect on, plus the overlays, use about 30.
 - **Blending in 16-bit float** rounds differently from 8-bit, so the chain with `None` comes within
   1/255 of the frame without it, not exactly to it.
 - **16-bit float tops out at 65504**: a brighter pixel is stored as +Inf. The tone map and bloom's
@@ -409,6 +417,11 @@ temperature and tint shift a grey the right way; gain 2 under `Soft` equals `Sof
 FXAA and a viewport change nothing inside a patch; and the stats count only graded scenes. The window
 shows a ramp and the patches under a preset, `--grade=off|neutral|warm|cool|desat|contrast|lgg|faded`,
 with sliders for every control.
+
+**Dustlight** has a *Grade* section in its panel with looks and a `.cube` LUT, and takes
+`--grade=off|neutral|warm|cool|faded|ember` and `--grade-lut`. Its `--check` reads the room view back
+under each look: neutral moves nothing, warm and cool shift red against blue the right way, faded
+lowers the chroma, and the Ember LUT loads as a 17-point cube and changes the frame.
 
 ## With the sky and volumetrics
 
