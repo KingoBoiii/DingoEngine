@@ -826,6 +826,12 @@ namespace Dingo
 		return Renderer::s_Data ? Renderer::s_Data->HdrOutputGeneration : 0;
 	}
 
+	float Internal::RendererBackend::GetHdrEncodedPeak()
+	{
+		const RendererData* data = Renderer::s_Data;
+		return data && data->HdrComposite ? Internal::EncodedPeak(data->HdrNits.Peak, data->HdrNits.PaperWhite) : 1.0f;
+	}
+
 	void Internal::RendererBackend::MarkHdrHeadroomUsed()
 	{
 		if (Renderer::s_Data)
@@ -871,6 +877,12 @@ namespace Dingo
 	uint64_t Internal::HdrOutputAccess::GetGeneration()
 	{
 		return RendererBackend::GetHdrOutputGeneration();
+	}
+
+	bool Internal::HdrOutputAccess::IsHeadroomUsedThisFrame()
+	{
+		const RendererData* data = RendererBackend::GetData();
+		return data && data->HdrHeadroomUsedThisFrame;
 	}
 
 	RendererData* Internal::RendererBackend::GetData()

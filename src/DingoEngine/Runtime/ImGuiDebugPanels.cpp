@@ -12,6 +12,7 @@
 #include "DingoEngine/Graphics/Renderer3DAccess.h"
 #include "DingoEngine/Graphics/PostProcess.h"
 #include "DingoEngine/Graphics/PostProcessAccess.h"
+#include "DingoEngine/Graphics/HdrOutputAccess.h"
 #include "DingoEngine/Graphics/ParticleRenderer.h"
 #include "DingoEngine/Graphics/GraphicsContext.h"
 #include "DingoEngine/Windowing/Window.h"
@@ -733,6 +734,26 @@ namespace Dingo::Internal
 				ImGui::TextDisabled("LUT          : none bound");
 			else
 				ImGui::Text("LUT          : %u^3 bound, %.1f KB", post.LutSize, static_cast<double>(post.LutBytes) / 1024.0);
+		}
+
+		ImGui::Spacing();
+		ImGui::TextUnformatted("HDR output");
+		ImGui::Separator();
+		const Internal::HdrOutputFormat hdrFormat = Internal::HdrOutputAccess::GetActiveFormat();
+		const Framebuffer* composite = Internal::HdrOutputAccess::GetComposite();
+		if (hdrFormat == Internal::HdrOutputFormat::Sdr || !composite)
+			ImGui::TextDisabled("Off: SDR swap chain, no composite");
+		else
+		{
+			const Internal::HdrNits nits = Internal::HdrOutputAccess::GetNits();
+			const bool simulated = Internal::HdrOutputAccess::GetSimulatedBackBuffer() != nullptr;
+			ImGui::Text("Mode       : %s%s", hdrFormat == Internal::HdrOutputFormat::Hdr10 ? "HDR10 (PQ, Rec.2020)" : "scRGB (linear Rec.709)", simulated ? "   (simulated)" : "");
+			ImGui::Text("Nits       : peak %.0f, paper white %.0f, encoded peak %.3f", nits.Peak, nits.PaperWhite, Internal::EncodedPeak(nits.Peak, nits.PaperWhite));
+			ImGui::Text("Headroom   : %s", Internal::HdrOutputAccess::IsHeadroomUsedThisFrame() ? "used (a post chain curve drew into the composite)" : "clipped at paper white (no curve this frame)");
+			uint64_t bytes = static_cast<uint64_t>(composite->GetWidth()) * composite->GetHeight() * (GetBytesPerPixel(TextureFormat::RGBA16F) + GetBytesPerPixel(TextureFormat::D32));
+			if (const Framebuffer* simulatedBackBuffer = Internal::HdrOutputAccess::GetSimulatedBackBuffer())
+				bytes += static_cast<uint64_t>(simulatedBackBuffer->GetWidth()) * simulatedBackBuffer->GetHeight() * GetBytesPerPixel(TextureFormat::RGBA16F);
+			ImGui::Text("Composite  : %u x %u, %.1f MB", composite->GetWidth(), composite->GetHeight(), static_cast<double>(bytes) / (1024.0 * 1024.0));
 		}
 	}
 

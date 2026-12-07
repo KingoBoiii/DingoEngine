@@ -744,7 +744,7 @@ namespace Dingo
 			if (target.Resolved)
 				bytes += static_cast<uint64_t>(target.Resolved->GetWidth()) * target.Resolved->GetHeight() * GetBytesPerPixel(target.Format);
 			if (target.Ldr)
-				bytes += static_cast<uint64_t>(target.Ldr->GetWidth()) * target.Ldr->GetHeight() * GetBytesPerPixel(TextureFormat::RGBA8_UNORM);
+				bytes += static_cast<uint64_t>(target.Ldr->GetWidth()) * target.Ldr->GetHeight() * GetBytesPerPixel(LdrFormat(target));
 			if (target.Bloom)
 			{
 				for (const Framebuffer* level : target.Bloom->Levels)
@@ -757,17 +757,29 @@ namespace Dingo
 			return bytes;
 		}
 
-		// The 8-bit image FXAA reads after the tone map; the swap chain can't be sampled, so the tone map can't
-		// go straight into it.
-		Framebuffer* EnsureLdr(SceneTarget& target)
+		static TextureFormat LdrFormat(const SceneTarget& target)
 		{
+			return target.Ldr ? target.Ldr->GetParams().Attachments[0].Format : TextureFormat::Unknown;
+		}
+
+		// The image FXAA reads after the tone map; the swap chain can't be sampled, so the tone map can't
+		// go straight into it. RGBA8 for an SDR output, RGBA16F for the HDR composite so the headroom
+		// above paper white survives.
+		Framebuffer* EnsureLdr(SceneTarget& target, TextureFormat format)
+		{
+			if (target.Ldr && LdrFormat(target) != format)
+			{
+				for (Material*& fxaa : target.Fxaa)
+					DestroyAndDelete(fxaa);
+				DestroyAndDelete(target.Ldr);
+			}
 			if (!target.Ldr)
 			{
 				target.Ldr = Framebuffer::Create(FramebufferParams()
 					.SetDebugName("Post tone-mapped")
 					.SetWidth(static_cast<int32_t>(target.Target->GetWidth()))
 					.SetHeight(static_cast<int32_t>(target.Target->GetHeight()))
-					.AddAttachment({ TextureFormat::RGBA8_UNORM }));
+					.AddAttachment({ format }));
 			}
 			return target.Ldr;
 		}
@@ -783,7 +795,8 @@ namespace Dingo
 			}
 			if (!target.Fxaa[index])
 			{
-				const Framebuffer* source = target.Hdr ? EnsureLdr(target) : target.Target;
+				// End made Ldr in this frame's format before the tone map drew into it.
+				const Framebuffer* source = target.Hdr ? target.Ldr : target.Target;
 				target.Fxaa[index] = FxaaShaders[index]->CreateMaterial("Post FXAA");
 				target.Fxaa[index]->SetTexture(0, source->GetAttachment(0));
 				target.Fxaa[index]->SetSampler(0, Renderer::GetClampSampler());
@@ -865,7 +878,7 @@ namespace Dingo
 		}
 
 		// nullptr when the multisampled target can't be made: the caller falls back to one sample.
-		SceneTarget* AcquireTarget(uint32_t width, uint32_t height, uint64_t frame, const Internal::SceneTargetKind& kind)
+		SceneTarget* AcquireTarget(uint32_t width, uint32_t height, uint64_t frame, const Internal::SceneTargetKind& kind, TextureFormat ldrFormat)
 		{
 			for (auto it = Targets.begin(); it != Targets.end();)
 			{
@@ -886,13 +899,19 @@ namespace Dingo
 
 			// One target per Begin of a frame: two scenes sharing one would swap its tone map's bloom
 			// slot (a pipeline rebuild), resize its AO targets and spend its uniform buffer's Vulkan
-			// writes back and forth every frame.
-			for (SceneTarget& target : Targets)
+			// writes back and forth every frame. Likewise a target whose Ldr is already in the wanted
+			// format comes first, so an HDR composite output and an SDR one don't swap a target and
+			// recreate its Ldr each frame.
+			for (int pass = ldrFormat == TextureFormat::Unknown ? 1 : 0; pass < 2; ++pass)
 			{
-				if (target.LastFrame != frame && matchOf(target) == Internal::SceneTargetMatch::Exact)
+				for (SceneTarget& target : Targets)
 				{
-					target.LastFrame = frame;
-					return &target;
+					if (target.LastFrame != frame && matchOf(target) == Internal::SceneTargetMatch::Exact
+						&& (pass == 1 || !target.Ldr || LdrFormat(target) == ldrFormat))
+					{
+						target.LastFrame = frame;
+						return &target;
+					}
 				}
 			}
 
@@ -1078,12 +1097,12 @@ namespace Dingo
 
 		data.Caller = Renderer::GetRenderTarget();
 		// Anti-aliasing alone draws the scene in the caller's own colour format, so blending rounds as it
-		// would without the stack. The swap chain's is taken as RGBA8_UNORM.
+		// would without the stack. The swap chain's is taken as RGBA8_UNORM, or RGBA16F for the HDR composite.
 		const bool hdr = settings.Enabled;
 		TextureFormat format = TextureFormat::RGBA16F;
 		if (!hdr)
 		{
-			format = TextureFormat::RGBA8_UNORM;
+			format = Internal::RendererBackend::GetSwapChainColorFormat() == TextureFormat::RGBA16F ? TextureFormat::RGBA16F : TextureFormat::RGBA8_UNORM;
 			if (data.Caller)
 			{
 				const std::vector<FramebufferAttachment>& attachments = data.Caller->GetParams().Attachments;
@@ -1128,13 +1147,16 @@ namespace Dingo
 		// framebuffer changes with its image and its recreation: it counts as 0.
 		const uint64_t callerId = data.Caller && !Internal::RendererBackend::IsSwapChainFramebuffer(data.Caller) ? data.Caller->GetId() : 0;
 		const uint64_t exposureKey = hdr ? data.TakeExposureKey(viewKey, callerId, frame) : 0;
+		TextureFormat ldrFormat = TextureFormat::Unknown;
+		if (hdr && settings.AntiAliasing.Mode == AntiAliasingMode::FXAA)
+			ldrFormat = Internal::RendererBackend::IsHdrComposite(output) ? TextureFormat::RGBA16F : TextureFormat::RGBA8_UNORM;
 
-		Data::SceneTarget* acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples });
+		Data::SceneTarget* acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples }, ldrFormat);
 		if (!acquired && samples > 1)
 		{
 			samples = 1;
 			if (hdr)
-				acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples });
+				acquired = data.AcquireTarget(width, height, frame, { hdr, format, samples }, ldrFormat);
 		}
 		if (!acquired)
 		{
@@ -1419,19 +1441,23 @@ namespace Dingo
 
 			toneData.Bloom = glm::vec4(blooms ? FiniteOr(bloom.Intensity, 0.0f) : 0.0f, 0.0f, 0.0f, 0.0f);
 
+			const bool hdrOut = Internal::RendererBackend::IsHdrComposite(data.Caller ? data.Caller : Renderer::GetSwapChainFramebuffer());
+			const float encodedPeak = hdrOut ? Internal::RendererBackend::GetHdrEncodedPeak() : 0.0f;
 			TextureFormat destination = TextureFormat::RGBA8_UNORM;
-			if (!antiAlias)
+			if (antiAlias)
+				destination = data.EnsureLdr(target, hdrOut ? TextureFormat::RGBA16F : TextureFormat::RGBA8_UNORM)->GetParams().Attachments[0].Format;
+			else if (data.Caller && !Internal::RendererBackend::IsSwapChainFramebuffer(data.Caller))
 			{
-				if (data.Caller && !Internal::RendererBackend::IsSwapChainFramebuffer(data.Caller))
-				{
-					const std::vector<FramebufferAttachment>& attachments = data.Caller->GetParams().Attachments;
-					destination = attachments.empty() ? TextureFormat::Unknown : attachments[0].Format;
-				}
-				else
-					destination = Internal::RendererBackend::GetSwapChainColorFormat();
+				const std::vector<FramebufferAttachment>& attachments = data.Caller->GetParams().Attachments;
+				destination = attachments.empty() ? TextureFormat::Unknown : attachments[0].Format;
 			}
+			else
+				destination = Internal::RendererBackend::GetSwapChainColorFormat();
 			const float dither = Internal::GetDitherAmplitude(data.Settings.Dither, Internal::GetDitherStep(destination));
-			toneData.Output = glm::vec4(dither, 0.0f, 0.0f, 0.0f);
+			toneData.Output = glm::vec4(dither, encodedPeak > 1.0f ? encodedPeak : 0.0f, 0.0f, 0.0f);
+			// O2: only a curve may use the headroom above paper white; the output transform clips the rest.
+			if (encodedPeak > 1.0f && tone.Operator != ToneMapOperator::None)
+				Internal::RendererBackend::MarkHdrHeadroomUsed();
 			toneData.Exposure = glm::vec4(autoExposure, 0.0f, 0.0f, 0.0f);
 			if (dither > 0.0f)
 				++data.Stats.DitheredScenes;
@@ -1455,7 +1481,7 @@ namespace Dingo
 			SetUniformIfChanged(target.ToneMap, toneData);
 			Renderer::BeginGpuTimer("ToneMap");
 			if (antiAlias)
-				Internal::DrawFullscreen(target.ToneMap, data.EnsureLdr(target));
+				Internal::DrawFullscreen(target.ToneMap, target.Ldr);
 			else if (data.CallerViewport)
 				Internal::DrawFullscreen(target.ToneMap, data.Caller, *data.CallerViewport);
 			else

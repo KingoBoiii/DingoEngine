@@ -37,6 +37,8 @@ namespace Dingo::Internal
 		static Framebuffer* GetSwapChainBackBuffer();
 		static bool IsHdrComposite(const Framebuffer* framebuffer);
 		static uint64_t GetHdrOutputGeneration();
+		// The HDR curves' top in the composite's encoding; 1 while there is no composite.
+		static float GetHdrEncodedPeak();
 		static void MarkHdrHeadroomUsed();
 		static RendererData* GetData();
 	};

@@ -21,7 +21,7 @@ namespace Dingo::Internal
 		float PeakNits = k_DefaultHdrPeakNits;
 	};
 
-	// Tests only. Main thread; a change takes effect at the next Renderer::BeginFrame.
+	// Tests and the F4 panel only. Main thread; a change takes effect at the next Renderer::BeginFrame.
 	struct HdrOutputAccess
 	{
 		static void Simulate(std::optional<HdrSimulation> simulation);
@@ -32,6 +32,8 @@ namespace Dingo::Internal
 		static Framebuffer* GetComposite();
 		static Framebuffer* GetSimulatedBackBuffer();
 		static uint64_t GetGeneration();
+		// Whether a post chain tone curve drew into the composite since this frame's BeginFrame.
+		static bool IsHeadroomUsedThisFrame();
 	};
 
 }

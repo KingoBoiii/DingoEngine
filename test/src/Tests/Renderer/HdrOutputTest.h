@@ -21,6 +21,10 @@ namespace Dingo
 	// chain's colour format) and bumps the generation; the simulated back buffer read after the frame
 	// holds the PQ encoding of the composite read with it, and under scRGB its linear encoding;
 	// simulation off frees both. Then Off, HDR10, scRGB, Off on consecutive frames.
+	// The post chain: under simulated HDR10 a Soft chain into the composite rises above 1.0 to the
+	// CPU's ToneMapSoftHdr (0.5 unchanged, no dither counted, headroom flagged) while None clips at
+	// 1.0 and flags nothing; FXAA, MSAA and an identity LUT keep the 3.0 patch's value; an inverted
+	// LUT gives the same 0.7 as the SDR path into an RGBA16F target.
 	// The panel switches the simulation once the checks are done; the window shows the composite
 	// clipped to SDR.
 	class HdrOutputTest : public GraphicsTest
@@ -44,6 +48,10 @@ namespace Dingo
 		void Step();
 		void ReadSeamAfterFrame(int slot);
 		void CheckSeam(int slot);
+		void RunPostFrame(int index);
+		void QueuePostRead(Framebuffer* source, TexturePixels& into);
+		void TryCheckPost();
+		void CheckPost();
 
 	private:
 		TestChecks m_Checks;
@@ -63,6 +71,21 @@ namespace Dingo
 		std::array<TexturePixels, SeamCount> m_Composite{};
 		std::array<TexturePixels, SeamCount> m_Simulated{};
 		std::array<int, SeamCount> m_SeamPending{};
+
+		enum PostFrame { PostSoft, PostClip, PostFxaa, PostMsaa, PostLutIdentity, PostLutInvert, PostFrameCount };
+		Material* m_PostMaterial = nullptr;
+		Framebuffer* m_LutTarget = nullptr;
+		Texture* m_IdentityLut = nullptr;
+		Texture* m_InvertLut = nullptr;
+		std::array<TexturePixels, PostFrameCount> m_PostPixels{};
+		TexturePixels m_LutOwnPixels;
+		bool m_SoftHeadroom = false;
+		bool m_ClipHeadroom = true;
+		uint32_t m_SoftDithered = 99;
+		int m_PostFrame = 0;
+		uint32_t m_PostPending = 0;
+		bool m_PostChecked = false;
+		std::string m_PostSummary;
 
 		Framebuffer* m_Hdr10Composite = nullptr;
 		uint64_t m_Generation = 0;
