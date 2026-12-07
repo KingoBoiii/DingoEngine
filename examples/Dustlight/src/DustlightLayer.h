@@ -64,6 +64,8 @@ namespace Dingo
 		bool IsGlobalIlluminationStale() const;
 		void SetCaptureTarget(Framebuffer* target) { m_CaptureTarget = target; }
 		Entity GetDustEmitter() const { return m_Dust.GetEmitter(); }
+		// Owned by the AssetManager; nullptr when lut/ember.cube did not load.
+		Texture* GetEmberLut() const { return m_EmberLut; }
 
 	private:
 		void BuildCamera();
@@ -93,6 +95,7 @@ namespace Dingo
 		Entity m_RaymarchVolume;
 		Entity m_GIVolume;
 		Framebuffer* m_CaptureTarget = nullptr;
+		Texture* m_EmberLut = nullptr;
 
 		SunState m_Sun;
 		float m_SunTime = 15.0f;

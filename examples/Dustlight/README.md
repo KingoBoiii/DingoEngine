@@ -46,6 +46,12 @@ white over a third of a second, then going back the room brightens over about a 
 the percentiles, the centre weight, a *Reset eye* button and the `AutoExposure` GPU timer. The adapted
 EV is on the engine's F4 tab, *Post chain*.
 
+**Colour grading**: the panel's *Grade* section has a *Look* combo (Off, Neutral, Warm, Cool, Faded and
+Ember LUT; it reads *Custom* once a slider moves), the *Grade* switch, temperature, tint, contrast, saturation,
+lift, gamma and gain, an *Ember LUT* checkbox with its strength, and the `ToneMap` GPU timer. The Ember
+LUT is `assets/lut/ember.cube`, a 17-point look (teal shadows, warm highlights) written by
+`scripts/generate-dustlight-lut.py`.
+
 ## Flags
 
 | Flag | Effect |
@@ -63,6 +69,8 @@ EV is on the engine's F4 tab, *Post chain*.
 | `--soft-quality=low\|medium\|high` | PCSS taps (default `medium`) |
 | `--sun-angle=<deg>` | The sun's angular size, 0 to 10 (default 1.5); PCSS softens faster with a larger sun, 8 shows it plainly |
 | `--shadow-layer=on\|off` | PCSS second depth layer for blocker search (default `on`) |
+| `--grade=off\|neutral\|warm\|cool\|faded\|ember` | Starts with that grade preset (default `off`) |
+| `--grade-lut` | Adds the Ember LUT on top of the grade preset, and turns the grade on with `off` |
 
 The engine's own flags apply too (`--graphics=vulkan|dx11|dx12`, `--window=WxH`, ...).
 

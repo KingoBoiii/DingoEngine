@@ -340,6 +340,9 @@ namespace Dingo
 			using Type = AudioClip;
 		};
 
+		// The one Texture* field that takes a 3D texture; every other one feeds a 2D sampler.
+		inline constexpr std::string_view k_ColourLutField = "Lut";
+
 		template<typename T>
 		using ResourcePtr = std::conditional_t<std::same_as<T, AudioClip>, std::shared_ptr<T>, T*>;
 
@@ -498,6 +501,11 @@ namespace Dingo
 					found = resources->Find<T>(rest);
 				if (!found)
 					return fail("no " + std::string(ResourceName<T>()) + " is registered as '" + rest + "'");
+				if constexpr (std::same_as<T, Texture>)
+				{
+					if (key != k_ColourLutField && found->GetParams().Dimension == TextureDimension::Texture3D)
+						return fail("'" + rest + "' is a 3D texture, which only a Lut field takes");
+				}
 				return found;
 			}
 
@@ -561,7 +569,12 @@ namespace Dingo
 						return fail("the asset '" + path + "' could not be loaded");
 
 					const AssetMetadata* metadata = assets->GetMetadata(handle);
-					if (!metadata || metadata->Type != ExpectedAssetType<T>())
+					bool colourLut = false;
+					if constexpr (std::same_as<T, Texture>)
+						colourLut = metadata && metadata->Type == AssetType::ColourLut;
+					if (colourLut && key != k_ColourLutField)
+						return fail("the asset '" + path + "' is a colour LUT, which only a Lut field takes");
+					if (!metadata || (metadata->Type != ExpectedAssetType<T>() && !colourLut))
 						return fail("the asset '" + path + "' is not a " + ResourceName<T>() + " asset");
 
 					if constexpr (std::same_as<T, Mesh>)
@@ -579,6 +592,8 @@ namespace Dingo
 						ResourcePtr<T> loaded;
 						if constexpr (std::same_as<T, AudioClip>)
 							loaded = assets->GetAudioClip(handle);
+						else if constexpr (std::same_as<T, Texture>)
+							loaded = colourLut ? assets->GetColourLut(handle) : assets->GetTexture(handle);
 						else
 							loaded = assets->Get<T>(handle);
 						if (!loaded)
@@ -676,6 +691,14 @@ namespace Dingo
 						object = field;
 					if (!object)
 						return;
+					if constexpr (std::same_as<T, Texture>)
+					{
+						if (key != k_ColourLutField && object->GetParams().Dimension == TextureDimension::Texture3D)
+						{
+							Ctx.Warn("'" + std::string(key) + "' in " + Ctx.Component + " holds a 3D texture, which only a Lut field takes; it was saved as null");
+							return;
+						}
+					}
 
 					std::string text = MakeReference<T>(object, Ctx);
 					if (text.empty())
@@ -951,9 +974,28 @@ namespace Dingo
 			}
 		};
 
+		template<> struct Fields<ColourGradeSettings>
+		{
+			static_assert(sizeof(ColourGradeSettings) == 72, "ColourGradeSettings changed: add the new field to its list below");
+
+			template<typename Io, typename C> static void Visit(Io& io, C& c)
+			{
+				io("Enabled", c.Enabled);
+				io("Temperature", c.Temperature);
+				io("Tint", c.Tint);
+				io("Contrast", c.Contrast);
+				io("Saturation", c.Saturation);
+				io("Lift", c.Lift);
+				io("Gamma", c.Gamma);
+				io("Gain", c.Gain);
+				io("Lut", c.Lut);
+				io("LutStrength", c.LutStrength);
+			}
+		};
+
 		template<> struct Fields<PostProcessSettings>
 		{
-			static_assert(sizeof(PostProcessSettings) == 128, "PostProcessSettings changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessSettings) == 200, "PostProcessSettings changed: add the new field to its list below");
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{
 				io("Enabled", c.Enabled);
@@ -963,6 +1005,7 @@ namespace Dingo
 				io.Sub("AntiAliasing", c.AntiAliasing);
 				io.Sub("Dither", c.Dither);
 				io.Sub("AutoExposure", c.AutoExposure);
+				io.Sub("Grade", c.Grade);
 			}
 		};
 
@@ -1324,7 +1367,7 @@ namespace Dingo
 		{
 			static constexpr const char* Name = "PostProcess";
 			// ResetAutoExposure is a one-frame request, never saved.
-			static_assert(sizeof(PostProcessComponent) == 132, "PostProcessComponent changed: add the new field to its list below");
+			static_assert(sizeof(PostProcessComponent) == 208, "PostProcessComponent changed: add the new field to its list below");
 
 			template<typename Io, typename C> static void Visit(Io& io, C& c)
 			{

@@ -218,6 +218,90 @@ that keeps rendering doesn't slow the eye.
 
 A scene file stores the settings as `"AutoExposure":{...}` under the post-process `Settings`.
 
+## Colour grading
+
+*(v1.5)*
+
+`PostProcessSettings::Grade` sets the look of the image: warmer or cooler, more or less contrast and
+saturation, lifted shadows. It runs in the tone map pass, so it costs no extra pass, and it is off by
+default. Off, or on with every control at its neutral value, the frame is byte-identical to one without it.
+
+```cpp
+post.Settings.Grade.Enabled = true;
+post.Settings.Grade.Temperature = 0.3f;   // a little warmer
+post.Settings.Grade.Contrast = 1.15f;
+post.Settings.Grade.Saturation = 0.9f;
+post.Settings.Grade.Lift = glm::vec3(0.02f, 0.0f, 0.03f); // cool, faded shadows
+```
+
+| `ColourGradeSettings` | Default | Range | Meaning |
+|---|---|---|---|
+| `Enabled` | false | | |
+| `Temperature` | 0 | -1..1 | Positive warms (more red, less blue), negative cools. A grey keeps its brightness (Rec.709 luma). |
+| `Tint` | 0 | -1..1 | Positive towards magenta, negative towards green. Keeps a grey's brightness too. |
+| `Contrast` | 1 | 0.5..2 | Spreads values away from mid-grey (0.46, which is 0.18 linear encoded), which stays put. |
+| `Saturation` | 1 | 0..2 | 0 is greyscale (Rec.709 luma), 2 doubles the distance from grey. |
+| `Lift` | (0, 0, 0) | -0.5..0.5 a channel | Raises (or lowers) the shadows; white doesn't move. |
+| `Gamma` | (1, 1, 1) | 0.2..5 a channel | Bends the midtones: above 1 brightens them (`value^(1/Gamma)`); black and white don't move. Light past 1 is raised too, so below 1 it pushes highlights up. |
+| `Gain` | (1, 1, 1) | 0..4 a channel | Multiplies the whole channel, before the curve: 2 is one stop brighter, rolled off by `Soft`, not clipped. |
+
+Values out of range are clamped when the frame is drawn (the stored value is untouched), and a NaN or
+infinite one counts as neutral. Extreme settings on very bright light are capped at 65000, like the
+rest of the chain.
+
+**Order.** The tone map pass does: the scene plus bloom, times the exposure (manual and auto), then the
+grade (white balance, lift/gamma/gain, contrast, saturation, in that order), then the tone curve, then
+the LUT (below), then dither. So the grade works on the display-referred values the curve is about to compress: lift, gain and
+gamma act on 0..1 the way a colourist expects, and a value the grade pushes past 1 rolls off with the rest.
+
+**Blending two looks** (a cave and the open air, a flashback): there's no built-in blend; lerp the fields
+yourself, `glm::mix` on each, and keep `Enabled` on for both ends so the neutral end stays neutral.
+
+### An artist LUT
+
+A 3D look-up table made in a grading tool (Resolve, Photoshop, Affinity) applies a whole look at
+once. Load it with `Texture::CreateColourLutFromFile` ([Textures](textures.md#colour-luts)) and set it
+on the grade:
+
+```cpp
+Texture* look = Texture::CreateColourLutFromFile("luts/dusk.cube");
+post.Settings.Grade.Enabled = true;
+post.Settings.Grade.Lut = look;           // you own it: delete it after the last frame that uses it
+post.Settings.Grade.LutStrength = 0.8f;   // 0 is no LUT, 1 the full look
+```
+
+Or load the `.cube` through the `AssetManager`, which owns it (never delete it), hot-reloads it in
+place and lets a scene file keep it as an `asset:` reference:
+
+```cpp
+AssetManager& assets = Application::Get().GetAssetManager();
+post.Settings.Grade.Lut = assets.GetColourLut(assets.Load("luts/dusk.cube"));
+```
+
+`Unload`, `Remove` and closing the package it came from free the LUT: clear `Grade.Lut` first. Only
+the `Lut` field takes a LUT asset; a scene file that names one in a sprite's texture reads it as null
+with a warning.
+
+| `ColourGradeSettings` | Default | Range | Meaning |
+|---|---|---|---|
+| `Lut` | nullptr | | A cubic `RGBA16F` `Texture3D`, 2 to 64 texels a side (what the loader makes). Anything else is ignored, with one warning. Only mip 0 is read. |
+| `LutStrength` | 1 | 0..1 | How much of the LUT's colour replaces the tone-mapped one. |
+
+The LUT runs **after the tone curve**, on the display-referred 0..1 colour, which is what a LUT
+exported from a grading tool expects; the parametric controls above still run before the curve. Each
+colour is looked up at texel centres with trilinear filtering, so an identity LUT changes nothing
+(within 1/255). Make one by grading a screenshot taken with the chain on and no LUT, then exporting a
+`.cube`. Swapping `Lut` between frames, or between cameras in one frame, is cheap: every LUT is
+`RGBA16F`, so the pass only rebinds, and only when the texture's id changes.
+
+`PostProcessStack::GetStatistics().ColourGradedScenes` counts the scenes that ran a non-neutral grade
+or a LUT, and `LutSize` and `LutBytes` give the LUT the last scene sampled (0 for none, or when that
+scene didn't run the chain). The F4 *Post
+chain* section shows both. A scene file stores the grade as `"Grade":{...}` under the post-process
+`Settings`; the LUT is saved as a `res:` name registered with `SceneResources`, or as `asset:<path>` when
+the `AssetManager` loaded it; any other is saved as none, with a warning. Only the `Lut` field takes a 3D
+texture: a 3D one named in any other texture field loads as null, with a warning.
+
 ## What it costs and what differs
 
 - **Memory**: one RGBA16F colour target and a D32 depth per output size in use, 12 bytes a pixel (25 MB
@@ -237,6 +321,13 @@ A scene file stores the settings as `"AutoExposure":{...}` under the post-proces
   and clears the bins and steps the exposure. Measured on an RX 7900 XTX at 1600 x 900 (Vulkan, Debug,
   Dustlight looking out of a window): 0.010 ms, and the `Post` timer within noise of the same frame
   with auto exposure off. About 1 KB of GPU memory a view.
+- **Colour grading** adds no pass: it runs inside the tone map, timed as `ToneMap` (inside `Post`) in
+  the F8 Profiler tab. Measured on an RX 7900 XTX at 1600 x 900 (Vulkan, Release, Dustlight's frozen
+  room view): `ToneMap` 0.021 ms with the grade off, 0.024 ms with a parametric grade (warm), 0.023 ms
+  with only a 17-point LUT and 0.027 ms with both; the whole frame stayed at 1.38-1.39 ms, and `Post`
+  with the grade off within run-to-run noise (about 0.02 ms) of v1.4's. A LUT costs its texels at 8
+  bytes each (39 KB at 17, 2 MB at 64). `ToneMap` is one more of the 32 GPU timers a frame
+  (`Renderer::BeginGpuTimer`): two HDR views with every effect on, plus the overlays, use about 30.
 - **Blending in 16-bit float** rounds differently from 8-bit, so the chain with `None` comes within
   1/255 of the frame without it, not exactly to it.
 - **16-bit float tops out at 65504**: a brighter pixel is stored as +Inf. The tone map and bloom's
@@ -271,7 +362,7 @@ A scene file stores the settings as `"AutoExposure":{...}` under the post-proces
   Renderer tab's *Post chain* section shows the total and the sample count in use.
 
 The F4 Renderer tab's *Post chain* section shows the scenes that ran it, how many were anti-aliased
-and how many dithered, the target size and memory, and an *AutoExposure* row: the scenes that measured
+and how many dithered or colour graded, the target size and memory, and an *AutoExposure* row: the scenes that measured
 their exposure, the views that hold one, and the adapted EV of a view drawn most recently with its target and
 the measured average. The EV is read back from the GPU every 4th frame, only while the tab is open; that
 read waits for the GPU, so with the tab open every 4th frame loses its CPU/GPU overlap.
@@ -317,6 +408,20 @@ has no halo under an adapted exposure; and bloom's threshold follows the adapted
 manual one. **Dustlight** (`examples/Dustlight`) has an *Auto exposure* section in its panel and camera
 preset `4` looking out of a window; its `--check` reads both views back and asserts a mean luma of
 0.2..0.7, under 5 % pure white or black, and closer to `Key` than with auto exposure off.
+
+The **ColourGrading Test** (`--test=ColourGrading`) puts strips of flat patches (greys, black, white and
+an orange) through the chain and checks by readback: off with fields set, and on with every field
+neutral, are byte-identical to no grade; saturation 0 greys the orange; contrast keeps the 0.46 pivot;
+temperature and tint shift a grey the right way; gain 2 under `Soft` equals `Soft` on the patches doubled
+(graded before the curve); lift raises black and keeps white; gamma 2 takes 0.46 to its square root;
+FXAA and a viewport change nothing inside a patch; and the stats count only graded scenes. The window
+shows a ramp and the patches under a preset, `--grade=off|neutral|warm|cool|desat|contrast|lgg|faded`,
+with sliders for every control.
+
+**Dustlight** has a *Grade* section in its panel with looks and a `.cube` LUT, and takes
+`--grade=off|neutral|warm|cool|faded|ember` and `--grade-lut`. Its `--check` reads the room view back
+under each look: neutral moves nothing, warm and cool shift red against blue the right way, faded
+lowers the chroma, and the Ember LUT loads as a 17-point cube and changes the frame.
 
 ## With the sky and volumetrics
 
@@ -416,6 +521,10 @@ The curves live in an engine include, so a shader of your own can use them:
 // ToneMap(color, op, knee, white): op is a ToneMapOperator value (TONEMAP_NONE ... TONEMAP_NEUTRAL)
 ```
 
+`<DingoEngine/ColourGrading.glsl>` holds `DE_ApplyGrade`, the grade the tone map runs. It takes the
+engine's packed form of `ColourGradeSettings` (per-channel white-balance gains, 1/`Gamma`, a flag mask),
+which is internal, so a custom shader should treat it as a reference rather than an API.
+
 ## Limits
 
 - The chain is off unless asked for, and the `SceneRenderer` runs it for the primary perspective
@@ -458,6 +567,16 @@ The curves live in an engine include, so a shader of your own can use them:
   `MaxLuminanceEV` pins to an end bin (widen the range if you need to).
 - The MSAA weighted resolve reads the previous frame's exposure (it runs before this frame's is
   measured); the first frame of a view uses 0 EV there.
+- Colour grading is artistic, not physical: it acts on the display-referred values after exposure,
+  not on scene light, and runs only inside the chain (`Enabled` true; FXAA or MSAA alone don't grade).
+  One grade per camera, in a fixed order; auto exposure meters the scene before the grade, so a
+  brighter grade doesn't make the eye adapt down.
+- The LUT is SDR and display-referred: no HDR-range or log-domain LUTs, and values above 1 after the
+  curve are looked up as 1. `.cube` files must be 3D with a 0..1 domain and 2..64 a side; strip images
+  are 8-bit, N*N by N, read without sRGB decode. Two LUTs don't blend: fade one with `LutStrength`.
+- A `Lut` must stay alive until `End` of every frame whose `Begin` had it set. After you delete it the
+  pass never reads it, but its GPU memory is released only when that camera's target next tone maps or
+  is freed.
 - `PostProcessStack::Begin` callers that draw several cameras into one render target in a varying order
   share exposures between them; the `SceneRenderer` keys each camera by its UUID and is immune. Two such
   callers whose order alternates also cost a little CPU each frame (their targets re-bind).

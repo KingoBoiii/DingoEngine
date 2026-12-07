@@ -1,6 +1,7 @@
 #include "ControlPanel.h"
 
 #include "DustlightLayer.h"
+#include "GradePresets.h"
 
 #include <imgui.h>
 
@@ -157,6 +158,48 @@ namespace
 		ImGui::TextDisabled("Adapted EV: F4, Post chain");
 	}
 
+	void GradeControls(ColourGradeSettings& grade, Texture* emberLut)
+	{
+		ImGui::SeparatorText("Grade");
+		int current = -1;
+		for (int i = 0; i < k_GradePresetCount && current < 0; ++i)
+			if (MatchesGradePreset(grade, static_cast<GradePreset>(i), emberLut))
+				current = i;
+		if (ImGui::BeginCombo("Look", current >= 0 ? GetGradePresetName(static_cast<GradePreset>(current)) : "Custom"))
+		{
+			for (int i = 0; i < k_GradePresetCount; ++i)
+			{
+				const GradePreset preset = static_cast<GradePreset>(i);
+				ImGui::BeginDisabled(preset == GradePreset::Ember && !emberLut);
+				if (ImGui::Selectable(GetGradePresetName(preset), i == current))
+					grade = MakeGradePreset(preset, emberLut);
+				ImGui::EndDisabled();
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::Checkbox("Grade", &grade.Enabled);
+		ImGui::BeginDisabled(!grade.Enabled);
+		ImGui::SliderFloat("Temperature", &grade.Temperature, -1.0f, 1.0f);
+		ImGui::SliderFloat("Tint", &grade.Tint, -1.0f, 1.0f);
+		ImGui::SliderFloat("Contrast", &grade.Contrast, 0.5f, 2.0f);
+		ImGui::SliderFloat("Saturation", &grade.Saturation, 0.0f, 2.0f);
+		ImGui::SliderFloat3("Lift", &grade.Lift.x, -0.5f, 0.5f);
+		ImGui::SliderFloat3("Gamma", &grade.Gamma.x, 0.2f, 5.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+		ImGui::SliderFloat3("Gain", &grade.Gain.x, 0.0f, 4.0f);
+		bool lut = grade.Lut != nullptr;
+		ImGui::BeginDisabled(!emberLut);
+		if (ImGui::Checkbox("Ember LUT", &lut))
+			grade.Lut = lut ? emberLut : nullptr;
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(120.0f);
+		ImGui::BeginDisabled(!grade.Lut);
+		ImGui::SliderFloat("Strength", &grade.LutStrength, 0.0f, 1.0f);
+		ImGui::EndDisabled();
+		ImGui::EndDisabled();
+		TimerRow("ToneMap");
+	}
+
 	FogVolume& VolumeOf(Entity entity)
 	{
 		return entity.GetComponent<FogVolumeComponent>().Settings;
@@ -258,6 +301,7 @@ namespace Dingo
 			ImGui::Checkbox("Dither", &post.Dither.Enabled);
 			ImGui::SliderFloat("Dither strength", &post.Dither.Strength, 0.0f, 2.0f);
 			AutoExposureControls(component);
+			GradeControls(post.Grade, layer.GetEmberLut());
 		}
 
 		ShadowControls(layer, renderer);

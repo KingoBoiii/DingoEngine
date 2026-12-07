@@ -11,6 +11,7 @@
 #include "DingoEngine/Core/VirtualFileSystem.h"
 #include "DingoEngine/Graphics/GraphicsDevice.h"
 #include "DingoEngine/Graphics/Texture.h"
+#include "DingoEngine/Graphics/ColourGrade.h"
 #include "DingoEngine/Graphics/Shader.h"
 #include "DingoEngine/Graphics/UnmanagedShaderWatch.h"
 #include "DingoEngine/Graphics/Model.h"
@@ -546,6 +547,38 @@ namespace Dingo
 				},
 				.HotReloadWatched = true,
 				.NeedsGraphicsDevice = true
+			},
+			{
+				.Type = AssetType::ColourLut,
+				.Load = [](AssetManagerData& data, const Internal::AssetRecord& metadata) -> bool
+				{
+					Texture* lut = Texture::CreateColourLutFromFile(metadata.AbsolutePath, Internal::PathToGenericUtf8(metadata.FilePath));
+					if (!lut)
+						return false;
+
+					data.ColourLuts[metadata.Handle] = lut;
+					return true;
+				},
+				.ReloadInPlace = [](AssetManagerData& data, const Internal::AssetRecord& metadata) -> RefreshResult
+				{
+					auto it = data.ColourLuts.find(metadata.Handle);
+					if (it == data.ColourLuts.end())
+						return RefreshResult::NotLoaded;
+
+					std::string error;
+					const std::optional<Internal::LutData> lut = Internal::ReadColourLutFile(metadata.AbsolutePath, error);
+					if (!lut)
+					{
+						DE_CORE_ERROR("AssetManager: reload failed for ColourLut '{}': {} - keeping the loaded version.", Internal::PathToGenericUtf8(metadata.FilePath), error);
+						return RefreshResult::KeptPrevious;
+					}
+					it->second->Reinitialize(Internal::MakeColourLutParams(*lut, Internal::PathToGenericUtf8(metadata.FilePath)));
+					return RefreshResult::Refreshed;
+				},
+				.Unload = [](AssetManagerData& data, AssetHandle handle) { Utils::DestroyFrom(data.ColourLuts, handle); },
+				.IsLoaded = [](const AssetManagerData& data, AssetHandle handle) -> bool { return data.ColourLuts.contains(handle); },
+				.HotReloadWatched = true,
+				.NeedsGraphicsDevice = true
 			}
 		};
 
@@ -1062,6 +1095,7 @@ namespace Dingo
 		Utils::DestroyAll(data.Shaders);
 		Utils::DestroyAll(data.Models);
 		Utils::DestroyAll(data.Fonts);
+		Utils::DestroyAll(data.ColourLuts);
 		for (auto& [handle, environment] : data.Environments)
 			delete environment;
 		data.Environments.clear();
@@ -1265,6 +1299,12 @@ namespace Dingo
 		return it != m_Data->IrradianceVolumes.end() ? it->second : nullptr;
 	}
 
+	Texture* AssetManager::GetColourLut(AssetHandle handle) const
+	{
+		auto it = m_Data->ColourLuts.find(handle);
+		return it != m_Data->ColourLuts.end() ? it->second : nullptr;
+	}
+
 	Environment* AssetManager::GetEnvironment(AssetHandle handle) const
 	{
 		auto it = m_Data->Environments.find(handle);
@@ -1323,6 +1363,7 @@ namespace Dingo
 		case AssetType::Font: return scan(m_Data->Fonts);
 		case AssetType::Environment: return scan(m_Data->Environments);
 		case AssetType::IrradianceVolume: return scan(m_Data->IrradianceVolumes);
+		case AssetType::ColourLut: return scan(m_Data->ColourLuts);
 		case AssetType::AudioClip: return scan(m_Data->AudioClips);
 		default: return k_InvalidAsset;
 		}
@@ -1413,7 +1454,7 @@ namespace Dingo
 	uint32_t AssetManager::GetLoadedCount() const
 	{
 		const AssetManagerData& data = *m_Data;
-		return static_cast<uint32_t>(data.Textures.size() + data.Shaders.size() + data.Models.size() + data.Fonts.size() + data.AudioClips.size() + data.Environments.size() + data.IrradianceVolumes.size() + data.Prefabs.size());
+		return static_cast<uint32_t>(data.Textures.size() + data.Shaders.size() + data.Models.size() + data.Fonts.size() + data.AudioClips.size() + data.Environments.size() + data.IrradianceVolumes.size() + data.ColourLuts.size() + data.Prefabs.size());
 	}
 
 	uint32_t AssetManager::GetPendingCount() const

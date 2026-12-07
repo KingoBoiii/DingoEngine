@@ -7,6 +7,7 @@
 #include "Tests/Renderer/LightingTest.h"
 #include "Tests/Renderer/PostTest.h"
 #include "Tests/Renderer/AutoExposureTest.h"
+#include "Tests/Renderer/ColourGradingTest.h"
 #include "Tests/Renderer/AntiAliasingTest.h"
 #include "Tests/Renderer/ShadowTest.h"
 #include "Tests/Renderer/ComputeTest.h"
@@ -94,6 +95,7 @@ namespace Dingo
 		m_Tests.push_back({ "Audio Capture Test", [&]() { return new AudioCaptureTest(m_Renderer2D); } });
 		m_Tests.push_back({ "Post Test", []() { return new PostTest(); } });
 		m_Tests.push_back({ "AutoExposure Test", []() { return new AutoExposureTest(); } });
+		m_Tests.push_back({ "ColourGrading Test", []() { return new ColourGradingTest(); } });
 		m_Tests.push_back({ "Antialiasing Test", []() { return new AntiAliasingTest(); } });
 		m_Tests.push_back({ "Shadow Test", []() { return new ShadowTest(); } });
 		m_Tests.push_back({ "Compute Test", []() { return new ComputeTest(); } });

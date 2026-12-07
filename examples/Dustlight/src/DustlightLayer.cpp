@@ -17,9 +17,10 @@ namespace
 	constexpr float k_FreezeStep = 1.0f / 60.0f;
 	constexpr const char* k_GIAsset = "gi/hall.dgi";
 	constexpr const char* k_GISavePath = "assets/gi/hall.dgi";
+	constexpr const char* k_EmberLut = "lut/ember.cube";
 	constexpr int k_GISunKeys = 8;
 
-	PostProcessSettings MakePostSettings()
+	PostProcessSettings MakePostSettings(Texture* emberLut)
 	{
 		PostProcessSettings settings;
 		settings.Enabled = true;
@@ -30,6 +31,7 @@ namespace
 		settings.Dither.Enabled = GetLaunchOptions().DitherStrength > 0.0f;
 		settings.Dither.Strength = settings.Dither.Enabled ? GetLaunchOptions().DitherStrength : 1.0f;
 		settings.AutoExposure.Enabled = !GetLaunchOptions().NoAutoExposure;
+		settings.Grade = MakeLaunchGrade(emberLut);
 		return settings;
 	}
 }
@@ -43,6 +45,11 @@ namespace Dingo
 
 		m_Scene = m_SceneManager.CreateScene(k_SceneName);
 		m_Scene->SetClearColor({ 0.02f, 0.02f, 0.03f, 1.0f });
+
+		AssetManager& assets = Application::Get().GetAssetManager();
+		m_EmberLut = assets.GetColourLut(assets.Load(k_EmberLut));
+		if (!m_EmberLut)
+			DE_WARN("Dustlight: {} did not load, the Ember LUT grade is off", k_EmberLut);
 
 		m_Room.Build(*m_Scene);
 		BuildCamera();
@@ -87,6 +94,7 @@ namespace Dingo
 	{
 		m_Checks.Release();
 		m_CaptureTarget = nullptr;
+		m_EmberLut = nullptr;
 		m_Environments.Release();
 		if (Scene* active = m_SceneManager.GetActiveScene())
 			active->OnStop();
@@ -232,7 +240,7 @@ namespace Dingo
 		camera.PerspNear = 0.1f;
 		camera.PerspFar = 80.0f;
 		camera.Primary = true;
-		m_CameraEntity.AddComponent<PostProcessComponent>(PostProcessComponent(MakePostSettings()));
+		m_CameraEntity.AddComponent<PostProcessComponent>(PostProcessComponent(MakePostSettings(m_EmberLut)));
 
 		VolumetricFog fog;
 		fog.Density = 0.012f;

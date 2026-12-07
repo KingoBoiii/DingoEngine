@@ -6,11 +6,13 @@
 #include "DingoEngine/Core/FileSystem.h"
 #include "DingoEngine/Core/PathText.h"
 
+#include "DingoEngine/Graphics/ColourGrade.h"
 #include "DingoEngine/Graphics/HalfFloat.h"
 #include "DingoEngine/Graphics/TextureLayout.h"
 #include "TextureDestroyedHook.h"
 #include "NVRHI/NvrhiTexture.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -158,6 +160,23 @@ namespace Dingo
 		Internal::FreeImageHdr(pixels);
 
 		return texture;
+	}
+
+	Texture* Texture::CreateColourLutFromFile(const std::filesystem::path& filepath, const std::string& debugName)
+	{
+		if (!Internal::RequireGraphicsDevice("Texture::CreateColourLutFromFile"))
+			return nullptr;
+
+		const std::filesystem::path resolvedPath = Internal::ResolveRawAssetPath(filepath);
+		std::string error;
+		const std::optional<Internal::LutData> lut = Internal::ReadColourLutFile(resolvedPath, error);
+		if (!lut)
+		{
+			DE_CORE_ERROR("Texture::CreateColourLutFromFile: '{}': {}", Internal::PathToUtf8(resolvedPath), error);
+			return nullptr;
+		}
+
+		return Create(Internal::MakeColourLutParams(*lut, debugName));
 	}
 
 	Texture* Texture::CreateFromData(uint32_t width, uint32_t height, const void* data, TextureFormat format, const std::string& debugName)

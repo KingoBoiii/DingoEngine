@@ -1,4 +1,4 @@
-**Status**: draft — awaiting owner decisions
+**Status**: in progress (decisions O1–O9 accepted as recommended 2026-12-06, Phase 2b kept in v1); Phase 1 built 2026-12-06; Phase 2a built 2026-12-06; Phase 2b built 2026-12-07; Phase 3 built 2026-12-07; next: the milestone PR
 
 # Colour grading in the HDR post chain
 
@@ -6,7 +6,9 @@ The post chain ends in one pass (`PostToneMap.glsl`) that adds bloom, multiplies
 
 Sibling plans written the same day (interactions only, none is a dependency, but all share one `ToneMapData`, shader and material): output dithering (lands first, last step of the tone map pass), auto-exposure (second, adds the `Exposure` block), HDR display output (last, adds the `Output.y` curve branch and encode). Colour grading lands third.
 
-## Open decisions for the owner
+## Decisions (accepted 2026-12-06)
+
+The owner accepted every recommendation below as written and kept Phase 2b (`AssetType::ColourLut`) in v1.
 
 - **O1. Where grading happens.** Recommend **analytic, in the tone map pass, on the exposed HDR colour before the tone curve** (`light * exposure -> grade -> ToneMap`). *Rejected: a baked 3D LUT combining grading and the tone curve (Unreal / HDRP style).* It needs a log-encoded 32³ input domain, a compute bake per change on three backends, and it would put `Soft` (identity to the knee, exact to 1/255 today: `ToneMapping.glsl` `ToneMapSoft`) behind trilinear interpolation of a nonlinear curve, so the neutral-grade identity test could not be exact. The parametric grade is a dozen ALU ops, which a bake saves nothing on. Revisit only if a later feature (many grades blended per pixel) needs the bake.
 - **O2. Where the artist LUT is sampled.** Recommend **after the tone curve, on the display-referred 0..1 value, no extra encode** (the engine is display-referred: `PostProcess.h:17-19`, so a `.cube` made in Resolve or Photoshop for sRGB footage means what the artist saw). `LutStrength` 0..1 fades it. *Rejected for v1: a log-encoded scene-referred LUT before the curve* (artist LUTs for that domain are rare and 32³ is coarse there); it can be added as `LutDomain` later without breaking this API.
@@ -98,12 +100,30 @@ struct PostProcessSettings { ...; ColourGradeSettings Grade; };
 - Tests: doctests `ColourGradeTests.cpp` (white balance, packing); new case `ColourGradingTest` checks 1-8 below (parametric only).
 - Docs: `docs/post-processing.md` "Colour grading" section, order of operations, Limits; `.claude/reference/rendering.md` "Post chain".
 
+**As built (2026-12-06).**
+- White balance: `raw = (2^(0.4t + 0.15g), 2^(-0.3g), 2^(-0.4t + 0.15g))`, divided by its Rec.709 luma, exactly (1, 1, 1) at (0, 0). Lift/gamma/gain: `max(c * gain + lift * (1 - min(c, 1)), 0)`, then `pow(c, 1 / gamma)`; `1 / Gamma` is packed on the CPU (`InverseGamma`). Contrast: `0.46 * pow(c / 0.46, contrast)`. Saturation: `max(mix(luma, c, s), 0)`.
+- `ColourGradeUniform` is five vec4s appended to `ToneMapData`; shader members `GradeWb`, `GradeLift`, `GradeInverseGamma`, `GradeGain`, `GradeParams` (x contrast, y saturation, w the step flags stored as a float). Flags 0 returns the input untouched, so off and neutral are bit-identical (checked byte for byte).
+- No `k_ShaderCacheFormatVersion` bump: `ExpandShaderIncludes` pastes includes before the cache hash.
+- Scene serialisation now exists (`SceneSerializer.cpp`, unlike "Current code" above): `Fields<ColourGradeSettings>` and `"Grade"` under the post-process `Settings`; the size asserts moved to 56 / 184 / 188. Phase 2a adds the LUT field there through `SceneResources`.
+- F4 shows one row, scenes graded or "off or neutral"; the "LUT bound" row and `LutBytes` move to 2a.
+- Test: `ColourGrading Test` (`--test=ColourGrading`, live view `--grade=off|neutral|warm|cool|desat|contrast|lgg|faded`), 12 readback checks; PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Debug). Doctests in `test/UnitTests/src/ColourGradeTests.cpp`.
+
 #### Phase 2a: artist LUT
 
 - `ParseCubeLut` / `SplitLutStrip`; `Texture::CreateColourLutFromFile` through the VFS; tone map LUT slot (material slot 2, bindings 5/6), placeholder, `GetId()`-keyed switch; refusal of a non-3D `Lut` (one warning).
 - Ship `test/assets/lut/` fixtures: a generated 17³ identity `.cube`, an inverted one, a 32-strip PNG identity (made by a script in `scripts/`, not hand-written).
 - Tests: doctests for the parsers; `ColourGradingTest` checks 9-14.
 - Docs: `docs/textures.md` (LUT loading), `docs/post-processing.md` LUT section.
+
+**As built (2026-12-06).**
+- The shader gets N from `GradeLift.w` (packed by `PackColourGrade(settings, lutSize)`), not `textureSize`, so the tone map needs no samplerless-texture extension; strength is `GradeParams.z`, flag `ColourGradeLut` = 16. `DE_ApplyGrade` returns early unless a before-curve flag (1..8) is set, so a LUT alone leaves the grade step untouched.
+- The placeholder is the existing shared 1x1x1 RGBA16F `ClearVolume` (AO's), via `EnsureClearVolume()`; no new texture.
+- Added `Statistics::LutSize` beside `LutBytes`; the F4 row reads "LUT: N^3 bound, X KB" or "none bound". Scene debug shows only "set, strength X" (never dereferences the pointer).
+- Check 14's "never accumulates pipelines" is behavioural (swap away and back gives the same bytes): there is no public pipeline count. Strips load as RGBA16F (review M1) and `UsableLut` takes only RGBA16F, the placeholder's format, so `Material::BindTexture` only re-bakes binding sets on any swap. The lookup is `textureLod(.., 0)` (review M2).
+- Review (engine-reviewer, Opus): no High; M1/M2 above fixed; Lows fixed: doc wording, UTF-8 BOM accepted, `LUT_3D_SIZE` overflow message, `LutBytes` sums mips, `LutSize`/`LutBytes` reset every scene.
+- Strip orientation: green rises top to bottom (rows read unflipped), matching common exported strips.
+- Size asserts: `ColourGradeSettings` 72, `PostProcessSettings` 200, `PostProcessComponent` 208.
+- `ColourGradingTest` adds strips LutIdentityCube..LutCleared (20 checks in all; `--grade=lut-identity|lut-invert|lut-half`); PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Debug). 423 doctests pass.
 
 #### Phase 2b: LUT as an asset (cuttable from v1)
 
@@ -112,11 +132,27 @@ struct PostProcessSettings { ...; ColourGradeSettings Grade; };
 - Docs: `docs/assets.md` (new type row), `docs/versioning.md` note if it lists additions per release; `.claude/reference/engine-patterns.md` assets section.
 - If cut, the API section's `AssetType::ColourLut` / `GetColourLut` lines, check 15 and the Pack Test and hot-reload GPU items move to a follow-up; 2a stands alone (a game loads a LUT with `CreateColourLutFromFile`).
 
+**As built (2026-12-07).**
+- `.cube` maps to `AssetType::ColourLut` (only `.cube`: a strip `.png` stays a `Texture2D` asset; strips load with `CreateColourLutFromFile`). Packaging needed no code: `Unpackage` imports entries by `AssetTypeFromExtension`.
+- A synchronous policy row (no Decode/Publish, so `LoadAsync` goes through the main-thread queue), `NeedsGraphicsDevice`, `HotReloadWatched`. The file read and params moved out of `Texture::CreateColourLutFromFile` into `Internal::ReadColourLutFile` and `MakeColourLutParams` (`ColourGrade.h`, now listed in `check-layers.py` for the Asset layer), so the reload is `Texture::Reinitialize` on the same object: same `GetId()`, new generation, and the tone map's `ToneMapLutId` keeps the slot while `NvrhiRenderPass` re-bakes the binding set on the generation change. No PostProcess change. A failed reload keeps the loaded LUT (`KeptPrevious`).
+- `GetColourLut(handle)` returns `Texture*`; `Get<Texture>`/`GetTexture` stay Texture2D-only. `FindHandle<Texture>` tries Texture2D, then ColourLut, so a scene file writes `asset:` for a LUT, and `SceneSerializer` accepts a ColourLut asset for a `Texture*` field (loaded through `GetColourLut`).
+- Check 15 is five rows in `ColourGradingTest` (25 checks in all): load + `FindHandle` + `GetTexture` null; scene `asset:` round trip; the fixture copied into a temp dir, rewritten with the inverted LUT and `Reload`ed keeps pointer/id and bumps the generation; the next frame's `AssetLut` strip equals `LutInvert`'s bytes; a LUT in a sprite's texture saves as null. Pack Test adds one row (a packed `.cube` registers as ColourLut and loads through the AssetManager like the loose one). One doctest for the extension and name (424 in all).
+- Review (engine-reviewer, Opus): no High. M1 fixed: only the `Lut` field (`k_ColourLutField` in `SceneSerializer.cpp`) takes a ColourLut `asset:` on read, and any other `Texture*` field holding a 3D texture saves as null with a warning, so a sprite never gets a Texture3D. Lows fixed: `Reload` docs list colour LUTs, the post-processing page says `Unload`/`Remove`/closing the package frees the LUT (clear `Grade.Lut` first), and the Pack Test row loads through `AssetManager`.
+- PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Debug): ColourGrading 25/25, Pack Test 58/58 per backend, one backend at a time.
+
 #### Phase 3: showcase, review, perf
 
 - Dustlight `ControlPanel.cpp`: a "Grade" header (sliders for the controls; a combo of presets: Neutral, Warm, Cool, Faded, plus an optional LUT preset from `examples/Dustlight/assets/`, not persisted, like the AA combo) and a `--grade=` launch option in `LaunchOptions.cpp` so `--check` can cover it. Add one small `.cube` look (generated, CC0 by construction).
 - Perf A/B on Release: grade off vs on vs on+LUT, before/after screenshots of the same Dustlight view per the owner's standing rule; milestone review (`.claude/reviews/2026-12-..-colour-grading-review.md` if the owner treats it as a milestone), `fresh-reviewer` once before the final push.
 - Docs sweep: Doxygen warnings empty (`mkdir -p build/docs && doxygen docs/Doxyfile`), `docs/README.md`, the "Limits" list.
+
+**As built (2026-12-07).**
+- Dustlight: `GradePresets.h/.cpp` (Off, Neutral, Warm, Cool, Faded, Ember LUT; `MakeLaunchGrade` builds the start-up grade, `SameGrade` compares field-wise), a *Grade* section in the panel (a *Look* combo that reads *Custom* when no preset matches, the switch, every slider, an *Ember LUT* checkbox and strength, the `ToneMap` timer), `--grade=off|neutral|warm|cool|faded|ember` and `--grade-lut` (turns the grade on with `off`). The LUT is `assets/lut/ember.cube` (17 points, teal shadows, warm highlights), written by `scripts/generate-dustlight-lut.py` and loaded with `AssetManager::GetColourLut`; the layer never deletes it.
+- `--check` adds 7 grade stages (92 in all) on the room view with auto exposure off: neutral within 0.01 of off (frame noise between stages is up to 0.004 on D3D), warm and cool move R-B by over 0.02 (measured 0.14 and 0.10), faded under 0.9x off's chroma (measured 0.56x), Ember binds a 17-point LUT and moves the mean over 0.02 (measured 0.05); the last stage restores auto exposure and the launch grade.
+- Engine: a `ToneMap` GPU timer around the tone map draw (inside `Post`). Milestone review fix L4: a `res:` name that resolves to a 3D texture loads as null in any field but `Lut` (`SceneSerializer.cpp`), with a ColourGrading row (26 checks).
+- Perf (7900 XTX, Vulkan, Release, 1600 x 900, Dustlight frozen room view): `ToneMap` 0.021 ms off, 0.024 warm, 0.023 Ember LUT, 0.027 warm + LUT; frame 1.38-1.39 ms in all four. `Post` with the grade off against master: 0.172 vs 0.168 ms in one back-to-back pair, 0.188 vs 0.190 ms in another with the timer removed, so within run-to-run noise (about 0.02 ms between launches).
+- Review: `.claude/reviews/2026-12-07-colour-grading-review.md` (High 0, Medium 1, Low 12); all fixed or documented except L5, `.cube` parsing on the main thread (#393).
+- PASS on Vulkan, DX11 and DX12 on the 7900 XTX (Release): ColourGrading 26/26, Dustlight `--check` 92/92 and 92/92 with `--grade=warm --grade-lut`. `gpu-test.ps1` now accepts Dustlight check jobs with extra flags in their names. Doxygen was not run locally (not installed); CI's `API reference` covers it.
 
 ### Tests
 

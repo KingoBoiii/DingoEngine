@@ -173,6 +173,7 @@ Sections (Grep `## <name>`):
 - A shader compile error during reload keeps the old program (no assert).
 - `AssetManager::Reload` uses the same in-place path for textures/shaders/models (fonts and audio are recreated, invalidating pointers); `Unload` always frees the object, so it invalidates pointers games cache — that's why the debug panel offers Reload but no Unload.
 - The manager OWNS what it loads — never `Destroy()`/`delete` a managed asset; raw factories remain for unmanaged resources.
+- `.cube` is `AssetType::ColourLut` (colour grading P2b): a policy row in `s_Policies` loading through `Texture::CreateColourLutFromFile`, reloaded in place with `Internal::ReadColourLutFile` + `MakeColourLutParams` + `Texture::Reinitialize` (same id, new generation: the tone map re-bakes its binding set, no pipeline rebuild). `GetColourLut` serves it; `Get<Texture>`/`GetTexture` stay Texture2D-only, while `FindHandle<Texture>` tries Texture2D then ColourLut, and `SceneSerializer` accepts a ColourLut `asset:` for a `Texture*` field. Strip PNG LUTs are Texture2D assets.
 - The F6 tab is built from `Internal::AssetSummarySection`/`AssetRegistrySection` (`src/DingoEngine/Runtime/DebugPanels.h`; every debug section and window is engine-internal since v1.0 P9, A113).
 - See docs/asset-pipeline.md.
 

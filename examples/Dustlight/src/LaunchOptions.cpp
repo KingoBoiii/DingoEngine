@@ -83,6 +83,10 @@ namespace
 			options.DitherStrength = 1.0f;
 		else
 			ParseNumber(args, "dither", 0.0f, 2.0f, options.DitherStrength);
+		static constexpr std::string_view k_Grades[] = { "off", "neutral", "warm", "cool", "faded", "ember" };
+		static_assert(sizeof(k_Grades) / sizeof(k_Grades[0]) == k_GradePresetCount);
+		ParseChoice(args, "grade", k_Grades, "off, neutral, warm, cool, faded or ember", options.Grade);
+		ParseFlag(args, "grade-lut", options.GradeLut);
 		return options;
 	}
 }

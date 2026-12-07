@@ -62,6 +62,45 @@ namespace Dingo
 		float Radius = 1.0f;
 	};
 
+	/// A look applied to the exposed HDR colour just before the tone curve: white balance, then
+	/// lift/gamma/gain, contrast and saturation, in that order; an optional 3D LUT then applies
+	/// after the curve. The scene target holds display-referred (sRGB-encoded) values, so these are
+	/// artistic controls on those values, not physical ones: Temperature is not a Kelvin shift. Needs
+	/// PostProcessSettings::Enabled; ignored without it. Every value is clamped to its range when the
+	/// frame is drawn (the stored value is untouched), and a non-finite one falls back to its neutral
+	/// value. Off, or on with every field neutral and no Lut, the output is exactly what it was without
+	/// this setting. To fade between two looks, lerp the fields.
+	/// PostProcessStack::Statistics::ColourGradedScenes counts the scenes it changed.
+	struct ColourGradeSettings
+	{
+		bool Enabled = false; ///< Off by default; the output is then exactly what it was without this setting.
+		/// -1 cool (blue) to +1 warm (orange); 0 is neutral. The gains keep a grey's Rec.709 luma.
+		float Temperature = 0.0f;
+		/// -1 green to +1 magenta; 0 is neutral. The gains keep a grey's Rec.709 luma.
+		float Tint = 0.0f;
+		/// 0.5 to 2, 1 neutral: values move away from (above 1) or toward (below 1) mid grey, the
+		/// encoded 0.46 that is linear 0.18, which stays where it is.
+		float Contrast = 1.0f;
+		/// 0 (grey) to 2, 1 neutral: the distance of each channel from the Rec.709 luma.
+		float Saturation = 1.0f;
+		/// -0.5 to 0.5 a channel, 0 neutral: added to the darks, fading to nothing at 1.
+		glm::vec3 Lift = glm::vec3(0.0f);
+		/// 0.2 to 5 a channel, 1 neutral: above 1 brightens the mid-tones, below 1 darkens them;
+		/// 0 and 1 stay where they are. Values past 1 are raised to 1/Gamma too, so below 1 it also
+		/// pushes highlights up.
+		glm::vec3 Gamma = glm::vec3(1.0f);
+		/// 0 to 4 a channel, 1 neutral: multiplies the colour before the tone curve, so light it
+		/// pushes past 1 rolls off along the curve rather than clipping.
+		glm::vec3 Gain = glm::vec3(1.0f);
+		/// An artist 3D LUT (Texture::CreateColourLutFromFile), sampled after the tone curve on the
+		/// display-referred 0..1 colour; nullptr for none. Not owned: it must stay alive until End of
+		/// every frame whose Begin had it set. A texture that isn't a cubic RGBA16F Texture3D of 2 to 64
+		/// texels a side is ignored, with one warning. Only mip 0 is sampled.
+		Texture* Lut = nullptr;
+		/// 0 to 1: how much of the LUT's result replaces the tone-mapped colour; 0 is no LUT.
+		float LutStrength = 1.0f;
+	};
+
 	/// Noise added just before the tone-mapped image is rounded to 8 bits, so smooth gradients (sky,
 	/// fog, vignettes) show fine grain instead of bands. A static pattern keyed on the output pixel:
 	/// the same settings give the same bytes every frame. Pure black and pure white stay exact.
@@ -207,6 +246,9 @@ namespace Dingo
 		DitherSettings Dither;
 		/// Measured after ambient occlusion and the MSAA resolve, before bloom.
 		AutoExposureSettings AutoExposure;
+		/// Applied by the tone map to the exposed colour, bloom included, just before the tone curve.
+		/// Auto exposure measures the scene before it, so a grade never moves the exposure.
+		ColourGradeSettings Grade;
 	};
 
 	/// The 3D pass's post chain. Begin redirects the draws that follow into a scene target (RGBA16F
@@ -315,6 +357,13 @@ namespace Dingo
 			uint32_t DitheredScenes = 0;
 			/// Of Scenes, the ones whose exposure was measured and adapted (AutoExposureSettings).
 			uint32_t AutoExposureScenes = 0;
+			/// Of Scenes, the ones whose tone map applied a colour grade or a LUT: not those with it
+			/// off, nor those whose every field was neutral with no LUT.
+			uint32_t ColourGradedScenes = 0;
+			/// The texels a side of the LUT the last scene sampled (ColourGradeSettings::Lut), 0 for none.
+			uint32_t LutSize = 0;
+			/// GPU memory of that LUT, every mip, 0 for none. The caller owns it, so TargetBytes leaves it out.
+			uint64_t LutBytes = 0;
 			/// The last scene's anti-aliasing mode, None before any ran.
 			AntiAliasingMode AntiAliasing = AntiAliasingMode::None;
 			/// The samples a pixel the last scene used: 1 unless it was multisampled, and then the count

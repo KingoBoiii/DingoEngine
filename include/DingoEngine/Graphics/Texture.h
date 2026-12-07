@@ -161,6 +161,13 @@ namespace Dingo
 		/// other format, a file that isn't a .hdr, or a load failure logs an error and returns
 		/// nullptr. RGBA16F clamps to the half range (65504), so a sun brighter than that is cut off.
 		[[nodiscard]] static Texture* CreateFromHdrFile(const std::filesystem::path& filepath, TextureFormat format = TextureFormat::RGBA16F, const std::string& debugName = "Texture (HDR)");
+		/// Loads a colour LUT for ColourGradeSettings::Lut as an N x N x N Texture3D (N from 2 to 64),
+		/// looked up like CreateFromFile and read through the mounted packages. A `.cube` file (3D
+		/// only, `DOMAIN_MIN 0 0 0` and `DOMAIN_MAX 1 1 1`, values clamped to 0..65000) becomes RGBA16F;
+		/// any other extension is read as an 8-bit strip image N*N wide and N tall, tile z holding blue
+		/// z, red rising left to right and green top to bottom, with no sRGB decode, also as RGBA16F.
+		/// A bad file logs an error and returns nullptr. The caller owns the texture.
+		[[nodiscard]] static Texture* CreateColourLutFromFile(const std::filesystem::path& filepath, const std::string& debugName = "Texture (LUT)");
 		/// Creates a width x height texture of format from packed pixels, copied before it returns;
 		/// the texture is sampled-only, not a render target. Returns nullptr (with an error) when there
 		/// is no graphics device, as in a headless app.

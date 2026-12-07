@@ -96,6 +96,12 @@ namespace Dingo
 		Shader* shader = Shader::CreateFromFile("PackTest_asset_test", "shaders/asset_test.glsl");
 		snapshot.ShaderValid = shader && shader->IsValid();
 		DestroyAndDelete(shader);
+
+		if (Texture* lut = Texture::CreateColourLutFromFile("lut/identity17.cube"))
+		{
+			snapshot.LutSize = lut->GetParams().Depth;
+			DestroyAndDelete(lut);
+		}
 		return snapshot;
 	}
 
@@ -312,6 +318,12 @@ namespace Dingo
 		Check(packed.ClipFrames == m_Loose.ClipFrames && m_Loose.ClipFrames > 0, std::format("a packed audio clip decodes to the same {} frames", packed.ClipFrames));
 		Check(packed.FontWidth == m_Loose.FontWidth && m_Loose.FontWidth > 0.0f, "a packed font measures text like the loose one");
 		Check(packed.ShaderValid && m_Loose.ShaderValid, "a packed shader compiles");
+		const AssetHandle lutHandle = assets.Load("lut/identity17.cube");
+		const AssetMetadata* lutMetadata = assets.GetMetadata(lutHandle);
+		const Texture* managedLut = assets.GetColourLut(lutHandle);
+		Check(packed.LutSize == m_Loose.LutSize && m_Loose.LutSize == 17 && lutMetadata && lutMetadata->Type == AssetType::ColourLut
+			&& managedLut && managedLut->GetParams().Depth == 17,
+			"a packed .cube registers as a ColourLut and loads through the AssetManager like the loose one");
 
 		m_PackedTexture = Texture::CreateFromFile("textures/container.jpg");
 		if (m_PackedTexture)

@@ -50,6 +50,7 @@ ENGINE_INTERNAL = {
     "Windowing/WindowAccess.h",
     "Physics/3D/MeshColliderSource.h",
     "Graphics/AnimatorAccess.h",
+    "Graphics/ColourGrade.h",
     "Graphics/EngineShaders.h",
     "Graphics/EnvironmentAccess.h",
     "Graphics/EnvironmentLayout.h",

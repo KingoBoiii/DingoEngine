@@ -725,6 +725,14 @@ namespace Dingo::Internal
 					ImGui::Text("AutoExposure : %u scenes, %u views, EV reading back", post.AutoExposureScenes, views);
 				ImGui::TextDisabled("  EV of a view drawn most recently, read back every 4 frames while this panel is open.");
 			}
+			if (post.ColourGradedScenes == 0)
+				ImGui::TextDisabled("Colour grade : off or neutral");
+			else
+				ImGui::Text("Colour grade : %u scenes graded", post.ColourGradedScenes);
+			if (post.LutSize == 0)
+				ImGui::TextDisabled("LUT          : none bound");
+			else
+				ImGui::Text("LUT          : %u^3 bound, %.1f KB", post.LutSize, static_cast<double>(post.LutBytes) / 1024.0);
 		}
 	}
 
