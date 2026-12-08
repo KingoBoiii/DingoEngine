@@ -1173,7 +1173,8 @@ namespace Dingo
 
 		// The shadow pass draws depth alone, in any order, so every caster the camera doesn't see
 		// joins one batch per caster mask, whatever its material.
-		std::vector<std::pair<uint32_t, uint32_t>> shadowSlots;
+		std::vector<std::pair<uint32_t, uint32_t>>& shadowSlots = m_ShadowSlotScratch;
+		shadowSlots.clear();
 		auto shadowSlot = [this, &shadowSlots](uint32_t groups)
 		{
 			for (const auto& [slotGroups, slot] : shadowSlots)
@@ -1607,6 +1608,17 @@ namespace Dingo
 		// A translucent mesh is kept on its own, indexed from its first vertex, until the pass sorts it.
 		m_TranslucentVertices.clear();
 		m_TranslucentIndices.clear();
+		size_t translucentVertexTotal = 0;
+		size_t translucentIndexTotal = 0;
+		for (const TranslucentSubmission& translucent : m_TranslucentSubmissions)
+		{
+			if (translucent.Static < 0 || translucent.Culled)
+				continue;
+			translucentVertexTotal += m_StaticSubmissions[translucent.Static].Mesh->GetVertexCount();
+			translucentIndexTotal += m_StaticSubmissions[translucent.Static].Mesh->GetIndexCount();
+		}
+		m_TranslucentVertices.reserve(translucentVertexTotal);
+		m_TranslucentIndices.reserve(translucentIndexTotal);
 		for (TranslucentSubmission& translucent : m_TranslucentSubmissions)
 		{
 			if (translucent.Static < 0 || translucent.Culled)
@@ -1929,16 +1941,12 @@ namespace Dingo
 
 		// Depth-only, so the casters need no order: chunks apart from the lit ones, one run of chunks
 		// per caster mask, since each mask draws with its own shadow material.
-		struct CasterRun
-		{
-			uint32_t ShadowGroups = 1;
-			uint32_t FirstChunk = 0;
-			uint32_t ChunkEnd = 0;
-		};
-		std::vector<CasterRun> casterRuns;
+		std::vector<TranslucentCasterRun>& casterRuns = m_TranslucentCasterRuns;
+		casterRuns.clear();
 		if (shadows)
 		{
-			std::vector<uint32_t> groups;
+			std::vector<uint32_t>& groups = m_TranslucentCasterGroups;
+			groups.clear();
 			for (const TranslucentSubmission& submission : m_TranslucentSubmissions)
 			{
 				if (submission.Skinned < 0 && submission.Shadows == ShadowCasting::On && submission.IndexCount > 0 &&
@@ -1947,7 +1955,7 @@ namespace Dingo
 			}
 			for (const uint32_t group : groups)
 			{
-				CasterRun run;
+				TranslucentCasterRun run;
 				run.ShadowGroups = group;
 				for (const TranslucentSubmission& submission : m_TranslucentSubmissions)
 				{
@@ -2002,13 +2010,14 @@ namespace Dingo
 			m_TranslucentDraws.push_back({ submission.Material, -1, chunk, firstIndex, submission.IndexCount, 1 });
 		}
 
-		std::vector<uint32_t> chunkStarts(chunksInUse, 0);
+		std::vector<uint32_t>& chunkStarts = m_TranslucentChunkStarts;
+		chunkStarts.assign(chunksInUse, 0);
 		for (uint32_t chunk = 0; chunk < chunksInUse; ++chunk)
 		{
 			if (!m_TranslucentChunks[chunk].Indices.empty())
 				chunkStarts[chunk] = AppendToScene(m_TranslucentChunks[chunk]);
 		}
-		for (const CasterRun& run : casterRuns)
+		for (const TranslucentCasterRun& run : casterRuns)
 		{
 			for (uint32_t chunk = run.FirstChunk; chunk < run.ChunkEnd; ++chunk)
 			{

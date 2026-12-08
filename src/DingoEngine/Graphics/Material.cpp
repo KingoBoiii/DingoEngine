@@ -6,8 +6,10 @@
 #include "PushConstants.h"
 #include "SampleCount.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 
 namespace Dingo
 {
@@ -20,50 +22,60 @@ namespace Dingo
 			seed ^= value + 0x9e3779b9ull + (seed << 6) + (seed >> 2);
 		}
 
-		// Produce a cache key from a vertex layout, a framebuffer, a cull mode and the shared buffers.
-		size_t MakeCacheKey(const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, const Texture* shadowLayer, bool objectBuffer,
+		// Lays out the pipeline-cache key's inputs; absent resources stay 0 so every value keeps its position.
+		// False when the layout's attributes don't fit: only the fixed values are laid out then.
+		bool CollectCacheKeyInputs(size_t* values, uint32_t& count, uint32_t capacity, const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, const Texture* shadowLayer, bool objectBuffer,
 			bool instanceBuffer, const GraphicsBuffer* instanceDrawBuffer, bool skinPalette, const GraphicsBuffer* environmentSh, const Texture* environmentSpecular,
 			const Texture* environmentBrdf, const Sampler* environmentSampler,
 			const Texture* volumetricFog, const Sampler* volumetricSampler, size_t globalIllumination)
 		{
-			size_t seed = 0;
-			if (globalIllumination)
-				HashCombine(seed, globalIllumination);
-			if (volumetricFog)
-			{
-				HashCombine(seed, static_cast<size_t>(volumetricFog->GetId()));
-				HashCombine(seed, static_cast<size_t>(volumetricSampler ? volumetricSampler->GetId() : 0));
-			}
-			if (environmentSh)
-			{
-				HashCombine(seed, static_cast<size_t>(environmentSh->GetId()));
-				HashCombine(seed, static_cast<size_t>(environmentSpecular ? environmentSpecular->GetId() : 0));
-				HashCombine(seed, static_cast<size_t>(environmentBrdf ? environmentBrdf->GetId() : 0));
-				HashCombine(seed, static_cast<size_t>(environmentSampler ? environmentSampler->GetId() : 0));
-			}
-			if (skinPalette)
-				HashCombine(seed, 3);
-			if (objectBuffer)
-				HashCombine(seed, 1);
-			if (instanceBuffer)
-				HashCombine(seed, 2);
-			if (instanceDrawBuffer)
-				HashCombine(seed, static_cast<size_t>(instanceDrawBuffer->GetId()));
-			HashCombine(seed, static_cast<size_t>(cullMode));
-			HashCombine(seed, static_cast<size_t>(framebuffer ? framebuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(sceneBuffer ? sceneBuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(skinBuffer ? skinBuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(shadowBuffer ? shadowBuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(shadowAtlas ? shadowAtlas->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(shadowSampler ? shadowSampler->GetId() : 0));
-			if (shadowLayer)
-				HashCombine(seed, static_cast<size_t>(shadowLayer->GetId()));
-			HashCombine(seed, static_cast<size_t>(layout.Stride));
-			HashCombine(seed, layout.Attributes.size());
+			auto id = [](const auto* object) { return object ? static_cast<size_t>(object->GetId()) : size_t(0); };
+			uint32_t n = 0;
+			values[n++] = globalIllumination;
+			values[n++] = id(volumetricFog);
+			values[n++] = volumetricFog ? id(volumetricSampler) : 0;
+			values[n++] = id(environmentSh);
+			values[n++] = environmentSh ? id(environmentSpecular) : 0;
+			values[n++] = environmentSh ? id(environmentBrdf) : 0;
+			values[n++] = environmentSh ? id(environmentSampler) : 0;
+			values[n++] = skinPalette ? 1 : 0;
+			values[n++] = objectBuffer ? 1 : 0;
+			values[n++] = instanceBuffer ? 1 : 0;
+			values[n++] = id(instanceDrawBuffer);
+			values[n++] = static_cast<size_t>(cullMode);
+			values[n++] = id(framebuffer);
+			values[n++] = id(sceneBuffer);
+			values[n++] = id(skinBuffer);
+			values[n++] = id(shadowBuffer);
+			values[n++] = id(shadowAtlas);
+			values[n++] = id(shadowSampler);
+			values[n++] = id(shadowLayer);
+			values[n++] = static_cast<size_t>(layout.Stride);
+			values[n++] = layout.Attributes.size();
+			count = n;
+			if (n + 2 * layout.Attributes.size() > capacity)
+				return false;
 			for (const auto& attr : layout.Attributes)
 			{
-				HashCombine(seed, static_cast<size_t>(attr.Format));
-				HashCombine(seed, static_cast<size_t>(attr.Offset));
+				values[n++] = static_cast<size_t>(attr.Format);
+				values[n++] = static_cast<size_t>(attr.Offset);
+			}
+			count = n;
+			return true;
+		}
+
+		size_t HashCacheKeyInputs(const size_t* values, uint32_t count, bool complete, const VertexLayout& layout)
+		{
+			size_t seed = 0;
+			for (uint32_t i = 0; i < count; ++i)
+				HashCombine(seed, values[i]);
+			if (!complete)
+			{
+				for (const auto& attr : layout.Attributes)
+				{
+					HashCombine(seed, static_cast<size_t>(attr.Format));
+					HashCombine(seed, static_cast<size_t>(attr.Offset));
+				}
 			}
 			return seed;
 		}
@@ -475,17 +487,28 @@ namespace Dingo
 		}
 		const size_t giKey = giBound ? 5 : 0;
 
-		const size_t key = MakeCacheKey(layout, framebuffer, cullMode, m_SceneUniformBuffer, m_SkinUniformBuffer,
+		CacheKeyInputs inputs;
+		const bool complete = CollectCacheKeyInputs(inputs.Values, inputs.Count, static_cast<uint32_t>(std::size(inputs.Values)), layout, framebuffer, cullMode, m_SceneUniformBuffer, m_SkinUniformBuffer,
 			shadowDataBinding >= 0 ? m_ShadowDataBuffer : nullptr, shadowAtlasBinding >= 0 ? m_ShadowAtlas : nullptr, shadowSamplerBinding >= 0 ? m_ShadowSampler : nullptr,
 			shadowLayerBinding >= 0 ? m_ShadowLayer : nullptr,
 			objectBinding >= 0, instanceBinding >= 0, instanceDrawBinding >= 0 ? m_InstanceDrawBuffer : nullptr,
 			skinPaletteBinding >= 0, environmentBound ? m_EnvironmentSh : nullptr, environmentBound ? m_EnvironmentSpecular : nullptr,
 			environmentBound ? m_EnvironmentBrdf : nullptr, environmentBound ? m_EnvironmentSampler : nullptr,
 			volumetricBinding >= 0 ? m_VolumetricFog : nullptr, volumetricSamplerBinding >= 0 ? m_VolumetricSampler : nullptr, giKey);
+		DE_CORE_ASSERT(inputs.Count == CacheKeyInputs::k_FixedValues + (complete ? 2 * layout.Attributes.size() : 0), "CollectCacheKeyInputs: k_FixedValues no longer counts the fixed inputs.");
+		if (complete && m_LastKeyPass && inputs == m_LastKeyInputs)
+			return m_LastKeyPass;
+		if (!complete)
+			inputs.Count = 0;
 
+		const size_t key = HashCacheKeyInputs(inputs.Values, complete ? inputs.Count : CacheKeyInputs::k_FixedValues, complete, layout);
 		auto it = m_PipelineCache.find(key);
 		if (it != m_PipelineCache.end())
+		{
+			m_LastKeyInputs = inputs;
+			m_LastKeyPass = inputs.Count ? it->second.RenderPass : nullptr;
 			return it->second.RenderPass;
+		}
 
 		Pipeline* pipeline = Pipeline::Create(PipelineParams()
 			.SetDebugName(m_Params.DebugName)
@@ -576,6 +599,8 @@ namespace Dingo
 		renderPass->Bake();
 
 		m_PipelineCache[key] = { pipeline, renderPass };
+		m_LastKeyInputs = inputs;
+		m_LastKeyPass = inputs.Count ? renderPass : nullptr;
 		return renderPass;
 	}
 
@@ -619,6 +644,12 @@ namespace Dingo
 			DestroyAndDelete(entry.Pipeline);
 		}
 		m_PipelineCache.clear();
+		m_LastKeyPass = nullptr;
+	}
+
+	bool Material::CacheKeyInputs::operator==(const CacheKeyInputs& other) const
+	{
+		return Count == other.Count && std::equal(Values, Values + Count, other.Values);
 	}
 
 }

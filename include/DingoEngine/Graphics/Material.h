@@ -458,6 +458,19 @@ namespace Dingo
 			Dingo::RenderPass* RenderPass = nullptr;
 		};
 		std::unordered_map<size_t, PipelineCacheEntry> m_PipelineCache;
+
+		// Everything the pipeline-cache key hashes, at fixed positions, so the last draw's key is
+		// matched by comparison and an unchanged draw skips the hash and the lookup.
+		struct CacheKeyInputs
+		{
+			static constexpr uint32_t k_FixedValues = 21;
+			static constexpr uint32_t k_MaxLayoutAttributes = 16;
+			size_t Values[k_FixedValues + 2 * k_MaxLayoutAttributes] = {};
+			uint32_t Count = 0; // 0 when the layout has more attributes than fit: never matched
+			bool operator==(const CacheKeyInputs& other) const;
+		};
+		CacheKeyInputs m_LastKeyInputs;
+		Dingo::RenderPass* m_LastKeyPass = nullptr;
 		bool m_MissingPipelineInputWarned = false;
 
 		// Shader generation the cached passes laid out their bindings for; a hot-reload can
