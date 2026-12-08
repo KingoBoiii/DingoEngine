@@ -1318,6 +1318,7 @@ namespace Dingo
 			uint32_t Group = ~0u;     // an instanced draw: its m_InstanceGroups entry
 			GraphicsBuffer* VertexBuffer = nullptr; // a static batch cell's; null = the arena
 			GraphicsBuffer* IndexBuffer = nullptr;
+			Dingo::Material* Bound = nullptr; // what the lit pass binds: the material or its instanced twin (UploadMaterialUniforms)
 		};
 		std::vector<ChunkDraw> m_ChunkDraws;
 
@@ -1690,6 +1691,7 @@ namespace Dingo
 			bool PastDistance = false;
 			bool CameraCulled = false;
 			bool ShadowDrawn = false;
+			Dingo::Material* Bound = nullptr; // what its lit draw binds, null if it draws none (UploadMaterialUniforms)
 		};
 
 		// A lit material's copy on the skinned or instanced shader, synced from it before every draw.
@@ -1754,6 +1756,7 @@ namespace Dingo
 		bool m_SkinDataWarned = false;
 
 		void UploadSkinPalette();
+		void UploadMaterialUniforms();
 		void UploadSkinData(const SkinnedInstance& instance);
 		void EnsureSkinBuffers(const Mesh* mesh);
 

@@ -786,6 +786,7 @@ namespace Dingo
 		UploadInstanceRecords();
 		ResolveSkinnedBudget();
 		UploadSkinPalette();
+		UploadMaterialUniforms();
 		if (shadows)
 		{
 			DrawShadowPass();
@@ -810,7 +811,9 @@ namespace Dingo
 				// Bind the shared camera/light UBO at binding 0 for this material, then draw. A custom
 				// material also drawn skinned would otherwise keep a skin buffer this renderer may free.
 				const bool instanced = draw.Group != ~0u;
-				Material* material = instanced ? ResolveInstancedMaterial(draw.Key.Material) : draw.Key.Material;
+				Material* material = draw.Bound;
+				if (!material)
+					continue;
 				Internal::MaterialAccess::SetSceneUniformBuffer(material, m_SceneUniformBuffer);
 				Internal::MaterialAccess::SetSkinUniformBuffer(material, nullptr);
 				Internal::MaterialAccess::SetSkinPaletteBuffer(material, nullptr);
@@ -2536,6 +2539,35 @@ namespace Dingo
 		Renderer::Upload(mesh->m_SkinIndexBuffer, indices.data(), indices.size() * sizeof(uint32_t));
 	}
 
+	void Renderer3D::UploadMaterialUniforms()
+	{
+		for (ChunkDraw& draw : m_ChunkDraws)
+		{
+			if (draw.Translucent || draw.Key.Shadows == ShadowCasting::ShadowsOnly)
+				continue;
+			draw.Bound = draw.Group != ~0u ? ResolveInstancedMaterial(draw.Key.Material) : draw.Key.Material;
+			Internal::MaterialAccess::UploadUniforms(draw.Bound);
+		}
+
+		for (const TranslucentDraw& draw : m_TranslucentDraws)
+		{
+			if (draw.Skinned < 0)
+				Internal::MaterialAccess::UploadUniforms(draw.Material);
+		}
+
+		for (SkinnedSubmission& submission : m_SkinnedSubmissions)
+		{
+			if (submission.CameraCulled || m_SkinnedInstanceDropped[submission.Instance] || submission.Shadows == ShadowCasting::ShadowsOnly)
+				continue;
+			const Material* requested = submission.Material ? submission.Material : m_Material;
+			if (IsLitShader(requested->GetShader()) && BindsPastItsSlots(*requested))
+				continue;
+			EnsureSkinningResources();
+			submission.Bound = ResolveSkinnedMaterial(submission.Material);
+			Internal::MaterialAccess::UploadUniforms(submission.Bound);
+		}
+	}
+
 	void Renderer3D::DrawSkinnedSubmissions()
 	{
 		if (m_SkinnedSubmissions.empty())
@@ -2575,8 +2607,9 @@ namespace Dingo
 			return 0;
 		}
 
-		EnsureSkinningResources();
-		Material* material = ResolveSkinnedMaterial(submission.Material);
+		Material* material = submission.Bound;
+		if (!material)
+			return 0;
 		BindSkinInstance(material, submission.Instance, uploads);
 		const Mesh* mesh = submission.Mesh;
 		EnsureSkinBuffers(mesh);

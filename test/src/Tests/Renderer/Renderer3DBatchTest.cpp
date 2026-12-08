@@ -1,5 +1,7 @@
 #include "Renderer3DBatchTest.h"
 
+#include "DingoEngine/Graphics/RendererBackend.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 
@@ -462,12 +464,16 @@ namespace Dingo
 			Framebuffer* materials = CreateCheckTarget(k_SurfaceTargetSize);
 			Framebuffer* overrides = CreateCheckTarget(k_SurfaceTargetSize);
 			Framebuffer* plain = CreateCheckTarget(k_SurfaceTargetSize);
+			const Internal::CommandList* list = Internal::RendererBackend::TryGetRecordingCommandList();
+			const uint64_t breaksBefore = list ? list->GetUploadPassBreaks() : 0;
 			RenderCheck(materials, CheckViewProjection(), [&](Renderer3D& renderer)
 			{
 				lights(renderer);
 				for (uint32_t i = 0; i < k_SurfaceCount; ++i)
 					renderer.SubmitMesh(renderer.GetBoxMesh(), SurfaceBoxAt(i), color, m_SurfaceMaterials[i]);
 			});
+			const uint64_t breaks = list ? list->GetUploadPassBreaks() - breaksBefore : 0;
+			Check(list && breaks == 0, std::format("{} lit materials write their uniform blocks before the lit pass, not between its draws ({} buffer writes between draws of one pass)", k_SurfaceCount, breaks));
 			const Renderer3D::Statistics stats = RenderCheck(overrides, CheckViewProjection(), [&](Renderer3D& renderer)
 			{
 				lights(renderer);
