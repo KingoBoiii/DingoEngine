@@ -336,19 +336,22 @@ Useful members (access the singleton anywhere with `Application::Get()`):
 
 Once running, each frame the `Application`:
 
-1. `Input::Update()` — snapshots current vs. previous key/mouse state.
-2. Polls window events (which fan out through `OnEvent`).
-3. Begins the frame: waits for the render thread to finish the last one and opens the frame's
-   command list (engine-internal; `Renderer::IsFrameSkipped()` says when there is nothing to draw into).
-4. Calls `OnUpdate(deltaTime)` on every layer, bottom to top, between the start and the end of
+1. Waits for the render thread to present the last frame and acquire the next image, so the input
+   read next is as fresh as the frame allows (skipped while paused or minimized).
+2. `Input::Update()` — snapshots current vs. previous key/mouse state.
+3. Polls window events (which fan out through `OnEvent`).
+4. Begins the frame: opens the frame's command list (engine-internal;
+   `Renderer::IsFrameSkipped()` says when there is nothing to draw into). It waits for the render
+   thread only when step 1 didn't, as in the first frame after a pause or a restore.
+5. Calls `OnUpdate(deltaTime)` on every layer, bottom to top, between the start and the end of
    the game UI's frame (DingoUI, not with `GraphicsAPI::Headless`). Events posted with
    `PostEvent` are delivered just before and just after this step
    ([Your own event types](#your-own-event-types-v14)). Then calls `OnLateUpdate(deltaTime)` on
    every layer in the same order (v1.6), for work that needs the whole frame's updates done, such
    as sending network state. An event posted from `OnLateUpdate` arrives at the next frame's
    first delivery.
-5. If ImGui is enabled, calls `OnImGuiRender()` on every layer.
-6. Ends the frame: hands the command list to the render thread, which submits and presents it.
+6. If ImGui is enabled, calls `OnImGuiRender()` on every layer.
+7. Ends the frame: hands the command list to the render thread, which submits and presents it.
 
 `deltaTime` is seconds since the previous frame.
 

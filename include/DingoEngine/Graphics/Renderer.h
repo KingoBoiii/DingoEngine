@@ -237,6 +237,9 @@ namespace Dingo
 		// has been detached.
 		static void Destroy();
 
+		// Blocks until the render thread has finished the frame in flight (its present and the next
+		// image's acquire) and changes nothing, so the BeginFrame or SkipFrame after it doesn't wait.
+		static void WaitForFrame();
 		static void BeginFrame();
 		static void EndFrame();
 

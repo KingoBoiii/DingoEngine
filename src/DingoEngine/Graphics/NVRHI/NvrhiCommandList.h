@@ -54,7 +54,7 @@ namespace Dingo
 		virtual bool Dispatch(ComputePass* pass, uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1) override;
 
 	public:
-		nvrhi::ICommandList* GetNvrhiHandle() { FlushBufferBarriers(); return m_CommandListHandle; }
+		nvrhi::ICommandList* GetNvrhiHandle() { FlushBufferBarriers(); m_RequiredStorageSerial = 0; return m_CommandListHandle; }
 
 		// Records the write and queues the buffer's way back to its initial state (#145) without
 		// committing it; see FlushBufferBarriers.
@@ -80,7 +80,9 @@ namespace Dingo
 		// NVRHI places a binding set's barriers only when the bound sets change, so a pass bound twice in
 		// a row, or a storage buffer copied between two uses, would get none. Requiring the states again
 		// places them (a UAV barrier where the state already is UAV).
-		void RequireStorageStates(const std::vector<nvrhi::BindingSetItem>& items);
+		bool RequireStorageStates(const std::vector<nvrhi::BindingSetItem>& items);
+		// Clears what SetPipeline sets in place: a fresh GraphicsState zero-fills every fixed-capacity array.
+		void ResetGraphicsState();
 		// Pushes the constants after setGraphicsState, which invalidates them, and counts a pass break.
 		void BeginDraw();
 
@@ -88,6 +90,10 @@ namespace Dingo
 		bool m_HasBegun = false; // Track if the command list has begun
 		nvrhi::GraphicsState m_GraphicsState;
 		const std::vector<nvrhi::BindingSetItem>* m_RenderPassStorageItems = nullptr;
+		uint64_t m_RenderPassStorageSerial = 0;
+		// The bake serial of the storage items last required; 0 once anything recorded since could change a state.
+		uint64_t m_RequiredStorageSerial = 0;
+		bool m_RequiredStorageHasUav = false;
 		nvrhi::CommandListHandle m_CommandListHandle;
 
 		std::array<uint8_t, nvrhi::c_MaxPushConstantSize> m_PushConstants{};
@@ -97,6 +103,7 @@ namespace Dingo
 		bool m_UploadedSinceDraw = false;
 
 		std::vector<uint8_t> m_WriteScratch;
+		std::vector<nvrhi::ResourceStates> m_CopyStateScratch;
 		std::vector<nvrhi::IBuffer*> m_PendingBufferBarriers;
 	};
 

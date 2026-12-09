@@ -1320,6 +1320,7 @@ namespace Dingo
 			uint32_t Group = ~0u;     // an instanced draw: its m_InstanceGroups entry
 			GraphicsBuffer* VertexBuffer = nullptr; // a static batch cell's; null = the arena
 			GraphicsBuffer* IndexBuffer = nullptr;
+			Dingo::Material* Bound = nullptr; // what the lit pass binds: the material or its instanced twin (UploadMaterialUniforms)
 			AABB Bounds;          // every caster it draws, for the shadow views it reaches
 			bool Bounded = false;
 		};
@@ -1559,6 +1560,7 @@ namespace Dingo
 		std::shared_ptr<Internal::StaticBatchShared> m_StaticShared;
 		std::vector<std::shared_ptr<StaticBatch>> m_SceneStaticBatches;
 		std::vector<ChunkDraw> m_StaticShadowDraws;
+		std::vector<std::pair<uint32_t, uint32_t>> m_ShadowSlotScratch; // caster mask -> draw slot, rebuilt each scene
 		uint64_t m_StaticRecordsUploaded = ~0ull; // the shared records' revision in m_ObjectBuffer
 		bool m_StaticOwnerWarned = false;
 
@@ -1640,6 +1642,18 @@ namespace Dingo
 		std::vector<TranslucentDraw> m_TranslucentDraws;
 		std::vector<std::pair<Dingo::Material*, bool>> m_TranslucentMaterials; // checked this scene: drawable or not
 		std::vector<uint32_t> m_TranslucentNearIndices; // PrepareTranslucentPass' scratch: a mesh's triangles facing the camera
+		// PrepareTranslucentPass' scratch: one run of caster chunks per shadow mask, and each chunk's first arena index.
+		struct TranslucentCasterRun
+		{
+			uint32_t ShadowGroups = 1;
+			uint32_t FirstChunk = 0;
+			uint32_t ChunkEnd = 0;
+			AABB Bounds;
+			bool Bounded = true;
+		};
+		std::vector<TranslucentCasterRun> m_TranslucentCasterRuns;
+		std::vector<uint32_t> m_TranslucentCasterGroups;
+		std::vector<uint32_t> m_TranslucentChunkStarts;
 
 		Mesh* m_BoxMesh = nullptr;
 		Mesh* m_SphereMesh = nullptr;
@@ -1696,6 +1710,7 @@ namespace Dingo
 			bool PastDistance = false;
 			bool CameraCulled = false;
 			bool ShadowDrawn = false;
+			Dingo::Material* Bound = nullptr; // what its lit draw binds, null if it draws none (UploadMaterialUniforms)
 		};
 
 		// A lit material's copy on the skinned or instanced shader, synced from it before every draw.
@@ -1760,6 +1775,7 @@ namespace Dingo
 		bool m_SkinDataWarned = false;
 
 		void UploadSkinPalette();
+		void UploadMaterialUniforms();
 		void UploadSkinData(const SkinnedInstance& instance);
 		void EnsureSkinBuffers(const Mesh* mesh);
 

@@ -43,6 +43,11 @@ namespace Dingo
 		{
 			PhysicsBodyId3D Body = k_InvalidBody3D;
 			BodyType3D Type = BodyType3D::Static;
+			// The last step's write-back, so a body asleep for two steps running is neither read
+			// from Jolt nor left with a script's edit to its Transform3D.
+			bool WasAwake = true;
+			glm::vec3 WrittenPosition{ 0.0f };
+			glm::quat WrittenRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
 		};
 
 		// The Constraint3DComponent's built joint; Other is the entity it joins to, null for the world.

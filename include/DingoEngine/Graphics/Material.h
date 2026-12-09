@@ -458,6 +458,19 @@ namespace Dingo
 			Dingo::RenderPass* RenderPass = nullptr;
 		};
 		std::unordered_map<size_t, PipelineCacheEntry> m_PipelineCache;
+
+		// Everything the pipeline-cache key hashes, at fixed positions, so the last draw's key is
+		// matched by comparison and an unchanged draw skips the hash and the lookup.
+		struct CacheKeyInputs
+		{
+			static constexpr uint32_t k_FixedValues = 21;
+			static constexpr uint32_t k_MaxLayoutAttributes = 16;
+			size_t Values[k_FixedValues + 2 * k_MaxLayoutAttributes] = {};
+			uint32_t Count = 0; // 0 when the layout has more attributes than fit: never matched
+			bool operator==(const CacheKeyInputs& other) const;
+		};
+		CacheKeyInputs m_LastKeyInputs;
+		Dingo::RenderPass* m_LastKeyPass = nullptr;
 		bool m_MissingPipelineInputWarned = false;
 
 		// Shader generation the cached passes laid out their bindings for; a hot-reload can
@@ -466,6 +479,21 @@ namespace Dingo
 		// framebuffers those keys name.
 		uint32_t m_BuiltShaderGeneration = 0;
 		uint64_t m_BuiltResizeGeneration = 0;
+
+		// The shader's binding for each engine resource GetOrCreateRenderPass looks for, found by
+		// name once per shader generation instead of on every draw; -1 where it declares none.
+		struct EngineBindings
+		{
+			int32_t ShadowData = -1, ShadowAtlas = -1, ShadowSampler = -1, ShadowLayer = -1;
+			int32_t Object = -1, Instance = -1, InstanceDraw = -1, SkinPalette = -1;
+			int32_t EnvironmentSh = -1, EnvironmentSpecular = -1, EnvironmentBrdf = -1, EnvironmentSampler = -1;
+			int32_t Volumetric = -1, VolumetricSampler = -1;
+			int32_t GI[6] = { -1, -1, -1, -1, -1, -1 };
+		};
+		const EngineBindings& GetEngineBindings();
+		EngineBindings m_EngineBindings;
+		uint32_t m_EngineBindingsGeneration = 0;
+		bool m_EngineBindingsFound = false;
 	};
 
 }

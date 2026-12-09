@@ -291,3 +291,63 @@ TEST_CASE("Jobs: the caller's MXCSR reaches the chunks and is put back after the
 	Internal::Jobs::SetWorkerCount(HardwareWorkers());
 }
 #endif
+
+TEST_CASE("Jobs: a shared pool is null without workers and outlives SetWorkerCount while held")
+{
+	Internal::Jobs::SetWorkerCount(0);
+	CHECK(Internal::Jobs::SharePool() == nullptr);
+
+	Internal::Jobs::SetWorkerCount(2);
+	std::shared_ptr<JPH::JobSystem> held = Internal::Jobs::SharePool();
+	REQUIRE(held != nullptr);
+	CHECK(Internal::Jobs::SharePool() == held);
+
+	Internal::Jobs::SetWorkerCount(1);
+	std::shared_ptr<JPH::JobSystem> fresh = Internal::Jobs::SharePool();
+	REQUIRE(fresh != nullptr);
+	CHECK(fresh != held);
+	CHECK(held.use_count() == 1);
+
+	Visits visits(300);
+	Internal::Jobs::ParallelFor(300, 4, &Visit, &visits);
+	int wrong = 0;
+	for (uint32_t i = 0; i < visits.Count; ++i)
+		wrong += visits.Hits[i] != 1;
+	CHECK(wrong == 0);
+
+	held.reset();
+	fresh.reset();
+	Internal::Jobs::Shutdown();
+	Internal::Jobs::SetWorkerCount(HardwareWorkers());
+}
+
+TEST_CASE("Jobs: inside an InlineScope a call runs in one call on the calling thread, and the scope nests")
+{
+	Internal::Jobs::SetWorkerCount((std::max)(1u, HardwareWorkers()));
+
+	const std::thread::id caller = std::this_thread::get_id();
+	std::atomic<int> calls{ 0 };
+	std::atomic<int> elsewhere{ 0 };
+	const auto body = [&](uint32_t, uint32_t)
+	{
+		calls++;
+		if (std::this_thread::get_id() != caller)
+			elsewhere++;
+	};
+
+	{
+		Internal::Jobs::InlineScope outer;
+		{
+			Internal::Jobs::InlineScope inner;
+		}
+		Internal::Jobs::ParallelFor(1000, 1, body);
+	}
+	CHECK(calls == 1);
+	CHECK(elsewhere == 0);
+
+	const uint64_t before = Internal::Jobs::DispatchCount();
+	Internal::Jobs::ParallelFor(1000, 1, body);
+	CHECK(Internal::Jobs::DispatchCount() == before + 1);
+
+	Internal::Jobs::SetWorkerCount(HardwareWorkers());
+}

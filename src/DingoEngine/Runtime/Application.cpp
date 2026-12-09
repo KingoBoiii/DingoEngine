@@ -550,6 +550,17 @@ namespace Dingo
 
 			const bool resuming = !snapshotInput;
 
+			// On the update path the wait for the render thread comes before the poll, not in BeginFrame
+			// after it, so a frame's input isn't stale by the length of that wait.
+			float earlyWait = 0.0f;
+			if (shouldUpdate() && !m_Minimized)
+			{
+				DE_PROFILE_SCOPE("Renderer::WaitForFrame");
+				const float earlyWaitStart = timer.Elapsed();
+				Internal::RendererBackend::WaitForFrame();
+				earlyWait = timer.Elapsed() - earlyWaitStart;
+			}
+
 			// Snapshotted once after each round of OnUpdate, before the next poll, so every edge
 			// reaches exactly one OnUpdate: the first one after a pause sees what changed during it.
 			if (snapshotInput)
@@ -666,7 +677,7 @@ namespace Dingo
 
 			const float frameEnd = timer.Elapsed();
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
-			m_FrameTimings.WaitMs = (updateStart - waitStart) * 1000.0f;
+			m_FrameTimings.WaitMs = (earlyWait + updateStart - waitStart) * 1000.0f;
 			m_FrameTimings.DingoUIMs = dingoUIBeginMs + (uiStart - dingoUIStart) * 1000.0f;
 			m_FrameTimings.UpdateMs = (dingoUIStart - updateStart) * 1000.0f - dingoUIBeginMs;
 			m_FrameTimings.UIMs = (frameEnd - uiStart) * 1000.0f;

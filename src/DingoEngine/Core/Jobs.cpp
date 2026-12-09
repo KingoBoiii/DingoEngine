@@ -14,6 +14,7 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Physics/PhysicsSettings.h>
 
 #include <algorithm>
 #include <atomic>
@@ -36,19 +37,23 @@ namespace Dingo::Internal::Jobs
 	{
 		constexpr uint32_t k_ChunksPerThread = 4;
 		constexpr uint32_t k_DefaultWorkers = ~0u;
-		constexpr uint32_t k_MaxJobs = 1024;
+		constexpr uint32_t k_MaxParallelForJobs = 512;
+		constexpr uint32_t k_MaxJobs = 4096;
+		static_assert(k_MaxJobs >= 2 * k_MaxParallelForJobs + JPH::cMaxPhysicsJobs && (k_MaxJobs & (k_MaxJobs - 1)) == 0,
+			"Jolt's job free list needs a power of two, and room for a physics step's jobs beside two ParallelFor calls");
 		constexpr uint32_t k_MaxWorkers = 256;
 		constexpr uint32_t k_MinChunk = 8;
-		constexpr uint32_t k_MaxBarriers = 16;
+		constexpr uint32_t k_MaxBarriers = 16 + JPH::cMaxPhysicsBarriers;
 
 		thread_local bool t_InRegion = false;
+		thread_local bool t_Inline = false;
 
 		std::atomic<uint32_t> s_Workers{ k_DefaultWorkers };
 		std::atomic<uint64_t> s_Dispatches{ 0 };
 		bool s_PoolFailed = false;
 		std::atomic<JPH::JobSystemThreadPool*> s_PoolPtr{ nullptr };
 		std::mutex s_Mutex;
-		std::unique_ptr<JPH::JobSystemThreadPool> s_Pool;
+		std::shared_ptr<JPH::JobSystemThreadPool> s_Pool;
 
 		struct RegionScope
 		{
@@ -117,14 +122,10 @@ namespace Dingo::Internal::Jobs
 #endif
 		}
 
-		JPH::JobSystemThreadPool* AcquirePool()
+		std::shared_ptr<JPH::JobSystemThreadPool> AcquirePoolLocked()
 		{
-			if (JPH::JobSystemThreadPool* pool = s_PoolPtr.load(std::memory_order_acquire))
-				return pool;
-
-			std::lock_guard lock(s_Mutex);
 			if (s_Pool)
-				return s_Pool.get();
+				return s_Pool;
 
 			const uint32_t workers = GetWorkerCount();
 			if (workers == 0 || s_PoolFailed)
@@ -134,6 +135,7 @@ namespace Dingo::Internal::Jobs
 			auto pool = std::make_unique<JPH::JobSystemThreadPool>();
 			pool->SetThreadInitFunction([](int)
 			{
+				t_Inline = true;
 				CrashHandler::PrepareThread();
 				Profiler::SetThreadName("Dingo Job");
 			});
@@ -150,10 +152,20 @@ namespace Dingo::Internal::Jobs
 
 			s_Pool = std::move(pool);
 			s_PoolPtr.store(s_Pool.get(), std::memory_order_release);
-			return s_Pool.get();
+			return s_Pool;
 		}
 
-		// Joins the workers while holding the lock, so no new pool is built meanwhile.
+		JPH::JobSystemThreadPool* AcquirePool()
+		{
+			if (JPH::JobSystemThreadPool* pool = s_PoolPtr.load(std::memory_order_acquire))
+				return pool;
+
+			std::lock_guard lock(s_Mutex);
+			return AcquirePoolLocked().get();
+		}
+
+		// Joins the workers while holding the lock, so no new pool is built meanwhile. A pool a physics
+		// world still holds is only detached here.
 		void DropPool()
 		{
 			std::lock_guard lock(s_Mutex);
@@ -175,11 +187,11 @@ namespace Dingo::Internal::Jobs
 			return;
 
 		JPH::JobSystemThreadPool* pool = nullptr;
-		if (count >= 2 * k_MinChunk && count >= serialBelow && !t_InRegion)
+		if (count >= 2 * k_MinChunk && count >= serialBelow && !t_InRegion && !t_Inline)
 			pool = AcquirePool();
 
 		const uint32_t threads = pool ? (uint32_t)pool->GetMaxConcurrency() : 0;
-		const uint32_t chunks = (std::min)({ count / k_MinChunk, k_ChunksPerThread * threads, k_MaxJobs / 2 });
+		const uint32_t chunks = (std::min)({ count / k_MinChunk, k_ChunksPerThread * threads, k_MaxParallelForJobs });
 		JPH::JobSystem::Barrier* barrier = pool && chunks >= 2 ? pool->CreateBarrier() : nullptr;
 		if (!barrier)
 		{
@@ -233,6 +245,23 @@ namespace Dingo::Internal::Jobs
 	bool InParallelRegion()
 	{
 		return t_InRegion;
+	}
+
+	std::shared_ptr<JPH::JobSystem> SharePool()
+	{
+		std::lock_guard lock(s_Mutex);
+		return AcquirePoolLocked();
+	}
+
+	InlineScope::InlineScope()
+		: m_Previous(t_Inline)
+	{
+		t_Inline = true;
+	}
+
+	InlineScope::~InlineScope()
+	{
+		t_Inline = m_Previous;
 	}
 
 	void Shutdown()
