@@ -159,6 +159,7 @@ namespace Dingo
 		struct CacheVariant
 		{
 			int BudgetTurned = -1;
+			bool BudgetSplit = false; // each box its own caster group, so its own shadow draw
 			bool PointNudged = false;
 			int SpotCaster = 0; // 0: the lit box; 1: a shadows-only box; 2: a shadows-only sphere
 			float SphereShift = 0.0f; // the sun scene's sphere, moved along x
