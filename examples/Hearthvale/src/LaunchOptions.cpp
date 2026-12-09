@@ -206,6 +206,7 @@ namespace
 		ParseFloat(args, "net-loss", 0.0f, 100.0f, options.NetLossPercent);
 		ParseFloat(args, "seconds", 1.0f, 86400.0f, options.Seconds);
 		ParseFloat(args, "net-close-host-at", 0.0f, 86400.0f, options.NetCloseHostAt);
+		ParseFloat(args, "late-join-at", 0.0f, 86400.0f, options.NetLateJoinAt);
 		ParseHost(args, options);
 		ParseFlag(args, "lan", options.Lan);
 		ParseInt(args, "players", 2, 4, options.Players);

@@ -89,6 +89,7 @@ namespace Dingo
 
 	private:
 		Networking::NetLayer* m_Net = nullptr;
+		std::unique_ptr<CoopNet> m_CoopNet;
 		std::unique_ptr<CoopSession> m_Coop;
 		std::unique_ptr<RemoteFarmers> m_RemoteFarmers;
 		bool m_CoopLeaveRequested = false;

@@ -90,6 +90,8 @@ namespace Dingo
 		BuildValleyScene();
 		m_SceneManager.SetActiveScene(SCENE_VALLEY);
 		SetUpMenus();
+		if (m_Net)
+			m_CoopNet = std::make_unique<CoopNet>(*m_Net);
 		StartCoopFromLaunch();
 	}
 
@@ -217,6 +219,7 @@ namespace Dingo
 			m_Dialogue->SetFarmActions(nullptr);
 		if (m_Net)
 			m_Net->Close();
+		m_CoopNet.reset();
 		m_Net = nullptr;
 	}
 
@@ -850,7 +853,7 @@ namespace Dingo
 		CoopParams params;
 		params.ExpectedPlayers = GetLaunchOptions().Players;
 		params.ResumeOnStart = true;
-		m_Coop = std::make_unique<CoopSession>(CoopRefs{ *m_Director, m_State, *m_Sleep, *m_Villagers, *m_Build, *m_Net, m_AnimalSim.get(), nullptr }, params);
+		m_Coop = std::make_unique<CoopSession>(CoopRefs{ *m_Director, m_State, *m_Sleep, *m_Villagers, *m_Build, *m_Net, *m_CoopNet, m_AnimalSim.get(), nullptr }, params);
 		m_Coop->SetGridDirtyHandler([this](const TileRect& area)
 		{
 			if (m_World)

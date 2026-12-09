@@ -4,6 +4,7 @@
 #include "Save/SaveGame.h"
 #include "Sim/Fnv.h"
 
+#include <DingoEngine/Assertion.h>
 #include <DingoEngine/Core/SaveData.h>
 #include <DingoEngine/Log.h>
 
@@ -103,56 +104,87 @@ namespace Dingo
 
 	TradeResult CoopSession::RemoteFarmActions::BuyItem(ItemId item, int count)
 	{
+		if (Blocked())
+			return TradeResult::NotEnough;
 		Send(FarmOp::BuyItem, item, BuildId::Count, VillagerId::Count, count);
 		return m_Predict.BuyItem(item, count);
 	}
 
 	TradeResult CoopSession::RemoteFarmActions::BuyPlan(BuildId build)
 	{
+		if (Blocked())
+			return TradeResult::NotEnough;
 		Send(FarmOp::BuyPlan, ItemId::Count, build);
 		return m_Predict.BuyPlan(build);
 	}
 
 	TradeResult CoopSession::RemoteFarmActions::SellItem(ItemId item, int count)
 	{
+		if (Blocked())
+			return TradeResult::NotEnough;
 		Send(FarmOp::SellItem, item, BuildId::Count, VillagerId::Count, count);
 		return m_Predict.SellItem(item, count);
 	}
 
 	TradeResult CoopSession::RemoteFarmActions::Ship(ItemId item, int count)
 	{
+		if (Blocked())
+			return TradeResult::NotEnough;
 		Send(FarmOp::Ship, item, BuildId::Count, VillagerId::Count, count);
 		return m_Predict.Ship(item, count);
 	}
 
 	TradeResult CoopSession::RemoteFarmActions::Retrieve(ItemId item, int count)
 	{
+		if (Blocked())
+			return TradeResult::NotEnough;
 		Send(FarmOp::Retrieve, item, BuildId::Count, VillagerId::Count, count);
 		return m_Predict.Retrieve(item, count);
 	}
 
 	TradeResult CoopSession::RemoteFarmActions::BoardGive(VillagerId villager, ItemId item)
 	{
+		if (Blocked())
+			return TradeResult::NotEnough;
 		Send(FarmOp::BoardGive, item, BuildId::Count, villager);
 		return m_Predict.BoardGive(villager, item);
 	}
 
 	GiftOutcome CoopSession::RemoteFarmActions::Gift(VillagerId villager, ItemId item)
 	{
+		if (Blocked())
+			return GiftOutcome::NotGiftable;
 		Send(FarmOp::Gift, item, BuildId::Count, villager);
 		return m_Predict.Gift(villager, item);
 	}
 
 	int CoopSession::RemoteFarmActions::Talk(VillagerId villager)
 	{
+		if (Blocked())
+			return 0;
 		Send(FarmOp::Talk, ItemId::Count, BuildId::Count, villager);
 		return m_Predict.Talk(villager);
 	}
 
 	bool CoopSession::RemoteFarmActions::AcknowledgeFestival()
 	{
+		if (Blocked())
+			return false;
 		Send(FarmOp::FestivalAck);
 		return m_Predict.AcknowledgeFestival();
+	}
+
+	CoopNet::CoopNet(Networking::NetLayer& layer)
+	{
+		Networking::NetSceneParams params;
+		params.Replication.WriteWorldSettings = [this](Net::ByteWriter& writer)
+		{
+			if (m_WriteSettings)
+				m_WriteSettings(writer);
+		};
+		// The NetScene puts the host's 8-byte tick ahead of the game's settings.
+		m_MaxSettingsBytes = params.Replication.MaxWorldSettingsBytes - 8;
+		m_Scene = std::make_unique<Networking::NetScene>(layer, std::move(params));
 	}
 
 	CoopSession::CoopSession(const CoopRefs& refs, CoopParams params)
@@ -168,6 +200,8 @@ namespace Dingo
 			if (m_UserEvents)
 				m_UserEvents(event);
 		});
+		m_Refs.Net.m_WriteSettings = [this](Net::ByteWriter& writer) { WriteWorldSettings(writer); };
+		m_Refs.Net.GetScene().SetEventHandler([this](const Networking::NetSceneEvent& event) { OnSceneEvent(event); });
 		if (m_IsHost)
 			m_Refs.Build.SetSleepHandler([this] { m_LocalInBed = true; });
 	}
@@ -179,6 +213,8 @@ namespace Dingo
 			WorldDeltaMsg::Id, DigestMsg::Id, PackDeltaMsg::Id, SayMsg::Id })
 			router.Remove(id);
 		m_Refs.Layer.SetEventHandler(nullptr);
+		m_Refs.Net.m_WriteSettings = nullptr;
+		m_Refs.Net.GetScene().SetEventHandler(nullptr);
 		if (m_IsHost)
 		{
 			SleepFlow& sleep = m_Refs.Sleep;
@@ -201,8 +237,13 @@ namespace Dingo
 		router.On<StartChunkMsg>([this](int, const StartChunkMsg& msg) { OnStartChunk(msg); });
 		router.On<ReadyMsg>([this](int slot, const ReadyMsg&)
 		{
-			if (GuestSeat* seat = FindSeat(slot))
-				seat->Ready = true;
+			GuestSeat* seat = FindSeat(slot);
+			if (!seat || seat->Ready)
+				return;
+			seat->Ready = true;
+			// A late joiner's snapshot has empty slots: its pack goes now, and a digest right behind it.
+			seat->ForcePack = true;
+			m_DigestNow = true;
 		});
 		router.On<ActionCmdMsg>([this](int slot, const ActionCmdMsg& msg) { OnActionCmd(slot, msg); });
 		router.On<FarmCmdMsg>([this](int slot, const FarmCmdMsg& msg) { OnFarmCmd(slot, msg); });
@@ -247,8 +288,20 @@ namespace Dingo
 			}
 			else if (event.Type == Kind::Joined && m_Started && !FindSeat(event.Slot))
 			{
-				DE_WARN_TAG("Net", "co-op: seat {} joined after the start; turned away", event.Slot);
-				m_Refs.Layer.GetSession().Kick(event.Slot);
+				const size_t bytes = WorldSettingsText().size();
+				if (bytes > m_Refs.Net.m_MaxSettingsBytes)
+				{
+					DE_ERROR_TAG("Net", "co-op: the farm is {} bytes, over the {} a late joiner can be sent; seat {} kicked", bytes, m_Refs.Net.m_MaxSettingsBytes, event.Slot);
+					m_Refs.Layer.GetSession().Kick(event.Slot);
+					return;
+				}
+				// Later deltas are diffs from the shadow, so the joiner's snapshot must be taken while the shadow equals
+				// the world. With seats, the clock delta's ordered send polls the Replicator, which takes it now; with
+				// none, NetScene::Receive takes it later in this NetLayer update, before the valley steps.
+				SendDeltas(false, true);
+				GuestSeat& seat = AddSeat(event.Slot);
+				seat.ReadyDeadlineStep = m_Refs.Director.GetStepCount() + READY_TIMEOUT_STEPS;
+				DE_INFO_TAG("Net", "co-op: seat {} joined the started game", event.Slot);
 			}
 			return;
 		}
@@ -259,6 +312,36 @@ namespace Dingo
 			DE_WARN_TAG("Net", "co-op: {}", m_LeaveReason);
 			StopMirror();
 		}
+	}
+
+	void CoopSession::OnSceneEvent(const Networking::NetSceneEvent& event)
+	{
+		using Kind = Networking::NetSceneEvent::Kind;
+		if (event.Type == Kind::SyncFailed)
+		{
+			if (m_IsHost)
+			{
+				if (event.Owner <= Net::HOST_SLOT)
+					return;
+				DE_WARN_TAG("Net", "co-op: seat {} could not load the farm (sync failure {}); kicked", event.Owner, static_cast<int>(event.Failure));
+				if (const GuestSeat* seat = FindSeat(event.Owner))
+				{
+					StoreGuestPack(*seat);
+					m_Seats.erase(event.Owner);
+				}
+				m_Refs.Layer.GetSession().Kick(event.Owner);
+			}
+			else if (!m_HostLost)
+			{
+				DE_ERROR_TAG("Net", "co-op: the host's world did not arrive (sync failure {})", static_cast<int>(event.Failure));
+				AbandonStart("World sync failed");
+			}
+			return;
+		}
+		if (m_IsHost || event.Type != Kind::Synced || event.Settings.empty() || m_Started || m_HostLost)
+			return;
+		m_AwaitPack = true;
+		ApplyStart(std::string(reinterpret_cast<const char*>(event.Settings.data()), event.Settings.size()));
 	}
 
 	void CoopSession::Update()
@@ -409,20 +492,18 @@ namespace Dingo
 			return;
 		}
 
-		if (m_WaitingReady && !AllReady() && director.GetStepCount() >= m_ReadyDeadlineStep)
+		const uint64_t now = director.GetStepCount();
+		for (auto it = m_Seats.begin(); it != m_Seats.end();)
 		{
-			for (auto it = m_Seats.begin(); it != m_Seats.end();)
+			if (it->second->Ready || now < it->second->ReadyDeadlineStep)
 			{
-				if (it->second->Ready)
-				{
-					++it;
-					continue;
-				}
-				DE_WARN_TAG("Net", "co-op: seat {} never became ready; kicked", it->first);
-				StoreGuestPack(*it->second);
-				m_Refs.Layer.GetSession().Kick(it->first);
-				it = m_Seats.erase(it);
+				++it;
+				continue;
 			}
+			DE_WARN_TAG("Net", "co-op: seat {} never became ready; kicked", it->first);
+			StoreGuestPack(*it->second);
+			m_Refs.Layer.GetSession().Kick(it->first);
+			it = m_Seats.erase(it);
 		}
 		if (m_WaitingReady && AllReady())
 		{
@@ -432,29 +513,16 @@ namespace Dingo
 		}
 
 		const uint64_t step = director.GetStepCount();
-		const bool digestDue = dayRolled || step >= m_NextDigestStep;
+		const bool digestDue = dayRolled || m_DigestNow || step >= m_NextDigestStep;
 		const bool pausedChanged = director.IsTimePaused() != m_LastSentPaused;
 		const bool sendClock = digestDue || pausedChanged || step - m_LastClockStep >= CLOCK_STEPS;
-		Net::Session& session = m_Refs.Layer.GetSession();
+		SendDeltas(dayRolled, sendClock);
 
-		const std::vector<WorldDeltaMsg> deltas = BuildDeltas(dayRolled, sendClock);
-		if (!deltas.empty())
-		{
-			m_LastClockStep = step;
-			m_LastSentPaused = director.IsTimePaused();
-		}
-		for (auto& [slot, seat] : m_Seats)
-			for (const WorldDeltaMsg& delta : deltas)
-			{
-				if (!session.Send(slot, delta))
-				{
-					m_ForceParts = ALL_PARTS;
-					seat->ForcePack = true;
-				}
-			}
-
+		Networking::NetScene& scene = m_Refs.Net.GetScene();
 		for (auto& [slot, seat] : m_Seats)
 		{
+			if (!seat->Ready)
+				continue;
 			const uint64_t hash = seat->Pack.HashSlots();
 			if (hash == seat->SentPackHash && !seat->ForcePack)
 				continue;
@@ -462,7 +530,7 @@ namespace Dingo
 			msg.Json = EncodeStatePart(StatePart::Slots, m_Refs.State, seat->Pack).ToJson(false);
 			if (hash != seat->SentPackHash)
 				StoreGuestPack(*seat);
-			if (session.Send(slot, msg))
+			if (scene.SendOrdered(slot, msg))
 			{
 				seat->SentPackHash = hash;
 				seat->ForcePack = false;
@@ -472,6 +540,7 @@ namespace Dingo
 		if (digestDue)
 		{
 			SendDigests();
+			m_DigestNow = false;
 			m_NextDigestStep = step + DIGEST_STEPS;
 		}
 
@@ -486,51 +555,19 @@ namespace Dingo
 	{
 		m_Started = true;
 		Net::Session& session = m_Refs.Layer.GetSession();
-		session.SetAccepting(false);
+		const uint64_t step = m_Refs.Director.GetStepCount();
 		SaveData save = WriteSave(m_Refs.Director, m_Refs.State, SaveMeta{});
 		save["guests"] = SaveData::MakeObject();
 		for (int slot = 1; slot < session.MaxSlots(); ++slot)
 		{
 			if (!session.SlotTaken(slot))
 				continue;
-			auto seat = std::make_unique<GuestSeat>();
-			seat->Slot = slot;
-			seat->Name = session.NameOf(slot);
-			const bool nameTaken = std::any_of(m_Seats.begin(), m_Seats.end(), [&](const auto& entry) { return entry.second->Name == seat->Name; });
-			const auto saved = m_Refs.State.Guests.find(seat->Name);
-			const bool full = saved == m_Refs.State.Guests.end() && m_Refs.State.Guests.size() >= SAVE_GUEST_LIMIT;
-			if (nameTaken || seat->Name.empty() || full)
-			{
-				DE_WARN_TAG("Net", "co-op: seat {} ('{}') plays unsaved: {}", slot, seat->Name, full ? "the save holds no more guests" : "another seat has that name");
-				seat->Name.clear();
-				seat->Pack.GiveStarterLoadout();
-			}
-			else if (saved != m_Refs.State.Guests.end())
-				seat->Pack = saved->second;
-			else
-				seat->Pack.GiveStarterLoadout();
-			StoreGuestPack(*seat);
-			GuestSeat* raw = seat.get();
-			seat->Build = std::make_unique<BuildController>(m_Refs.Director.GetGrid(), m_Refs.State.Pack, [this](const TileRect& rect)
-			{
-				m_Refs.Villagers.InvalidatePlans();
-				if (m_OnGridDirty)
-					m_OnGridDirty(rect);
-			});
-			seat->Build->SetCalendar(&m_Refs.Director.GetCalendar());
-			seat->Build->SetSleepHandler([raw] { raw->InBed = true; });
-			seat->Build->SetInteractHandler([](Landmark) { return true; });
-			seat->Build->SetTileInteractHandler([this, raw](int x, int y)
-			{
-				const PlaceInteraction interaction = InteractWithPlace(m_Refs.Director.GetGrid(), m_Refs.State, x, y);
-				if (interaction.Handled)
-					SendSay(raw->Slot, interaction.Message);
-				return interaction.Handled;
-			});
+			GuestSeat& seat = AddSeat(slot);
+			seat.ReadyDeadlineStep = step + READY_TIMEOUT_STEPS;
 
 			SaveData doc = SaveData::MakeObject();
 			doc["save"] = save;
-			doc["pack"] = EncodeStatePart(StatePart::Slots, m_Refs.State, seat->Pack);
+			doc["pack"] = EncodeStatePart(StatePart::Slots, m_Refs.State, seat.Pack);
 			const std::string text = doc.ToJson(false);
 			const size_t count = (text.size() + COOP_CHUNK_BYTES - 1) / COOP_CHUNK_BYTES;
 			bool sent = count <= COOP_MAX_START_CHUNKS;
@@ -540,27 +577,23 @@ namespace Dingo
 				chunk.Index = static_cast<uint16_t>(i);
 				chunk.Count = static_cast<uint16_t>(count);
 				chunk.Blob = text.substr(i * COOP_CHUNK_BYTES, COOP_CHUNK_BYTES);
-				sent = m_Refs.Layer.GetSession().Send(slot, chunk);
+				sent = session.Send(slot, chunk);
 			}
 			if (!sent)
 			{
 				DE_WARN_TAG("Net", "co-op: the start could not be sent to seat {}; kicked", slot);
-				m_Refs.Layer.GetSession().Kick(slot);
-				continue;
+				session.Kick(slot);
+				m_Seats.erase(slot);
 			}
-			seat->SentPackHash = seat->Pack.HashSlots();
-			m_Seats.emplace(slot, std::move(seat));
 		}
 
 		SnapshotShadow();
-		const uint64_t step = m_Refs.Director.GetStepCount();
 		m_NextDigestStep = step + DIGEST_STEPS;
 		m_LastClockStep = step;
 		m_LastPoseStep = step;
 		if (!m_Seats.empty())
 		{
 			m_WaitingReady = true;
-			m_ReadyDeadlineStep = step + READY_TIMEOUT_STEPS;
 			m_PausedBeforeStart = m_Refs.Director.IsTimePaused();
 			m_Refs.Director.SetTimePaused(true);
 		}
@@ -569,6 +602,91 @@ namespace Dingo
 		DE_INFO_TAG("Net", "co-op: started with {} guest(s)", m_Seats.size());
 		if (m_OnStarted)
 			m_OnStarted();
+	}
+
+	CoopSession::GuestSeat& CoopSession::AddSeat(int slot)
+	{
+		auto seat = std::make_unique<GuestSeat>();
+		seat->Slot = slot;
+		seat->Name = m_Refs.Layer.GetSession().NameOf(slot);
+		const bool nameTaken = std::any_of(m_Seats.begin(), m_Seats.end(), [&](const auto& entry) { return entry.second->Name == seat->Name; });
+		const auto saved = m_Refs.State.Guests.find(seat->Name);
+		const bool full = saved == m_Refs.State.Guests.end() && m_Refs.State.Guests.size() >= SAVE_GUEST_LIMIT;
+		if (nameTaken || seat->Name.empty() || full)
+		{
+			DE_WARN_TAG("Net", "co-op: seat {} ('{}') plays unsaved: {}", slot, seat->Name, full ? "the save holds no more guests" : "another seat has that name");
+			seat->Name.clear();
+			seat->Pack.GiveStarterLoadout();
+		}
+		else if (saved != m_Refs.State.Guests.end())
+			seat->Pack = saved->second;
+		else
+			seat->Pack.GiveStarterLoadout();
+		StoreGuestPack(*seat);
+		GuestSeat* raw = seat.get();
+		seat->Build = std::make_unique<BuildController>(m_Refs.Director.GetGrid(), m_Refs.State.Pack, [this](const TileRect& rect)
+		{
+			m_Refs.Villagers.InvalidatePlans();
+			if (m_OnGridDirty)
+				m_OnGridDirty(rect);
+		});
+		seat->Build->SetCalendar(&m_Refs.Director.GetCalendar());
+		seat->Build->SetSleepHandler([raw] { raw->InBed = true; });
+		seat->Build->SetInteractHandler([](Landmark) { return true; });
+		seat->Build->SetTileInteractHandler([this, raw](int x, int y)
+		{
+			const PlaceInteraction interaction = InteractWithPlace(m_Refs.Director.GetGrid(), m_Refs.State, x, y);
+			if (interaction.Handled)
+				SendSay(raw->Slot, interaction.Message);
+			return interaction.Handled;
+		});
+		seat->SentPackHash = seat->Pack.HashSlots();
+		return *m_Seats.insert_or_assign(slot, std::move(seat)).first->second;
+	}
+
+	std::string CoopSession::WorldSettingsText() const
+	{
+		SaveData save = WriteSave(m_Refs.Director, m_Refs.State, SaveMeta{});
+		save["guests"] = SaveData::MakeObject();
+		// The slots are the host's own; the joiner's pack goes once it is ready.
+		save["pack"]["slots"] = SaveData::MakeArray();
+		save["pack"]["selected"] = 0;
+		SaveData doc = SaveData::MakeObject();
+		doc["save"] = save;
+		return doc.ToJson(false);
+	}
+
+	void CoopSession::WriteWorldSettings(Net::ByteWriter& writer)
+	{
+		// Only a started host has a world to hand over; a lobby guest gets its start in StartChunks.
+		if (!m_IsHost || !m_Started)
+			return;
+		const std::string text = WorldSettingsText();
+		if (text.size() > m_Refs.Net.m_MaxSettingsBytes)
+			return;
+		DE_ASSERT(ShadowMatchesWorld(), "co-op: a late joiner's snapshot is not what the deltas build on");
+		for (const char c : text)
+			writer.U8(static_cast<uint8_t>(c));
+	}
+
+	void CoopSession::SendDeltas(bool dayRolled, bool sendClock)
+	{
+		const std::vector<WorldDeltaMsg> deltas = BuildDeltas(dayRolled, sendClock);
+		if (deltas.empty())
+			return;
+		m_LastClockStep = m_Refs.Director.GetStepCount();
+		m_LastSentPaused = m_Refs.Director.IsTimePaused();
+		// Per seat rather than BroadcastOrdered: a joiner whose Joined event is not handled yet must not get them.
+		Networking::NetScene& scene = m_Refs.Net.GetScene();
+		for (auto& [slot, seat] : m_Seats)
+			for (const WorldDeltaMsg& delta : deltas)
+			{
+				if (!scene.SendOrdered(slot, delta))
+				{
+					m_ForceParts = ALL_PARTS;
+					seat->ForcePack = true;
+				}
+			}
 	}
 
 	void CoopSession::StoreGuestPack(const GuestSeat& seat)
@@ -589,6 +707,27 @@ namespace Dingo
 			m_PartHashes[static_cast<size_t>(part)] = PartHash(part);
 		m_ForceParts = 0;
 		m_LastSentPaused = m_Refs.Director.IsTimePaused();
+	}
+
+	bool CoopSession::ShadowMatchesWorld() const
+	{
+		const TileGrid& grid = m_Refs.Director.GetGrid();
+		const std::vector<Occupant>& occupants = grid.GetOccupants();
+		if (grid.GetNextOccupantId() != m_ShadowNextId || occupants.size() != m_ShadowOccupants.size())
+			return false;
+		for (size_t i = 0; i < occupants.size(); ++i)
+		{
+			if (occupants[i].Id != m_ShadowOccupants[i].Id)
+				return false;
+		}
+		const int width = grid.GetWidth();
+		for (int y = 0; y < grid.GetHeight(); ++y)
+			for (int x = 0; x < width; ++x)
+			{
+				if (!SameTile(m_ShadowTiles[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)], grid.At(x, y)))
+					return false;
+			}
+		return std::all_of(std::begin(k_WorldParts), std::end(k_WorldParts), [this](StatePart part) { return PartHash(part) == m_PartHashes[static_cast<size_t>(part)]; });
 	}
 
 	std::vector<WorldDeltaMsg> CoopSession::BuildDeltas(bool dayRolled, bool sendClock)
@@ -701,9 +840,11 @@ namespace Dingo
 		msg.Hashes[static_cast<size_t>(DigestPart::Time)] = HashClock(calendar.GetAbsoluteDay(), calendar.GetTickOfDay(), calendar.GetWeather());
 		for (const auto& [slot, seat] : m_Seats)
 		{
+			if (!seat->Ready)
+				continue;
 			msg.FarmCmdsApplied = seat->FarmCmdsApplied;
 			msg.Hashes[static_cast<size_t>(DigestPart::Pack)] = seat->Pack.HashSlots();
-			m_Refs.Layer.GetSession().Send(slot, msg);
+			m_Refs.Net.GetScene().SendOrdered(slot, msg);
 		}
 	}
 
@@ -857,7 +998,9 @@ namespace Dingo
 		}
 
 		ApplyLoadedGame(std::move(game), m_Refs.Director, m_Refs.State);
-		if (!DecodeStatePart(StatePart::Slots, (*doc)["pack"], m_Refs.State, m_Refs.State.Pack, error))
+		// Only a lobby start carries the guest's pack; a late joiner's comes after Ready.
+		const SaveData* pack = doc->Find("pack");
+		if (pack && !DecodeStatePart(StatePart::Slots, *pack, m_Refs.State, m_Refs.State.Pack, error))
 		{
 			DE_ERROR_TAG("Net", "co-op: the starting pack did not load: {}", error);
 			AbandonStart("The host's game did not load");
@@ -901,7 +1044,7 @@ namespace Dingo
 
 	void CoopSession::SendAction(const PlayerIntent& intent, const AimInput& aim)
 	{
-		if (!IsRunning())
+		if (!IsRunning() || m_AwaitPack)
 			return;
 		const BuildController& build = m_Refs.Build;
 		ActionCmdMsg msg;
@@ -984,6 +1127,8 @@ namespace Dingo
 		const std::optional<SaveData> data = SaveData::FromJson(msg.Json, &error);
 		if (!data || !DecodeStatePart(StatePart::Slots, *data, m_Refs.State, m_Refs.State.Pack, error))
 			DE_WARN_TAG("Net", "co-op: pack delta did not apply: {}", error);
+		else
+			m_AwaitPack = false;
 	}
 
 	void CoopSession::OnDigest(const DigestMsg& msg)

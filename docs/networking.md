@@ -7,8 +7,9 @@ builds, links and ships exactly as before.
 **Status:** net-v0.1.0, unreleased; it needs engine 1.6.0. In place: fetching DingoNet, opting a
 game in, a `NetLayer` that hosts or joins a session (UDP, loopback, Steam, or any DingoNet transport such as TCP), finds LAN games,
 pumps the session each frame and routes DingoNet's log into the engine log, and a `NetScene` that
-replicates a Scene's entities over it. Hearthvale's LAN co-op is the showcase. Joining a game that
-has already started waits for a DingoNet release that sends a snapshot to late joiners.
+replicates a Scene's entities over it, with late join: a client joining a running game gets the world
+as a snapshot, then the object states and ordered messages behind it. Hearthvale's LAN co-op is the
+showcase, late join included (`--late-join-at=<s>` tries it headless).
 
 ## Versions
 
@@ -252,8 +253,37 @@ NetId id = replication.Replicate(crateEntity, Kinds::Crate, payloadBytes);
   it there. The host's `Unbind` despawns every replicated entity on the clients.
 - **Events** (`SetEventHandler`, raised in `NetLayer::OnUpdate`): `Synced` (client: the host's world
   arrived, the Scene's tick is the host's, `Settings` holds the game's `WriteWorldSettings` bytes;
-  host: a seat finished joining), `OwnerChanged`, `OwnershipDenied`, `Reclaimed` (host: a leaving
-  seat's object came back) and `Despawning`. The handler may `Close()` the layer.
+  host: a seat finished joining), `SyncFailed` (`Failure` says why; client: the world did not arrive
+  whole, so leave the session; host: seat `Owner` never finished joining, so kick it),
+  `OwnerChanged`, `OwnershipDenied`, `Reclaimed` (host: a leaving seat's object came back) and
+  `Despawning`. The handler may `Close()` the layer, but must not destroy the NetScene.
+- **Late join and object state.** A client that joins a running game gets the world as DingoNet's
+  snapshot: `Synced`, then a Spawn per object. `SetState(entity, bytes)` (the owner only: the host,
+  or a client that `Owns` it) replaces an object's state, the bytes a later joiner's Spawn gets as
+  `NetSpawn::Payload` in place of `Replicate`'s. A client's change goes to the host, whose
+  `NetKind::OnState` gets it; clients get it through their `OnState` with
+  `NetSceneParams::Replication.BroadcastState` on, and without it only for a change made while
+  they were still joining (it follows their snapshot), until the host has seen them ready. The peer that set it gets no call. `SetState`
+  returns false, with an error in the log, for an entity that is not replicated or not owned here.
+  `Replication.MaxWorldSettingsBytes` (1 MB) caps the world settings; the NetScene puts the host's
+  tick (8 bytes) ahead of the game's `WriteWorldSettings` bytes, so the game gets 8 bytes less.
+  Over the cap the joiner gets `SyncFailed`.
+- **Ordered messages.** The host's `SendOrdered(slot, message)` and `BroadcastOrdered(message,
+  exceptSlot)` send a reliable game message (its id byte first, or a typed `NetMessage` that is
+  `Reliable` and not `ToHost`) behind a joiner's snapshot and the NetScene's own messages. The
+  client hands it to the layer's router while it walks the NetScene's events, so a handler for a
+  message naming a `NetId` runs after that object's Spawn; a message sent with `Session::Send`
+  has no such order and can reach a joiner before the object exists, or before or after an ordered
+  message sent around it. On a client, or with no open session, they return false or 0 with an
+  error in the log; `SendOrdered` returns false with no log for slot 0 or less, out of range, or
+  an empty seat.
+
+  ```cpp
+  replication.BroadcastOrdered(OpenGate{ .Gate = gateId });   // host
+  net->GetRouter().On<OpenGate>([&](int, const OpenGate& m) {   // client
+      replication.GetEntity(m.Gate).GetComponent<GateComponent>().Open = true;
+  });
+  ```
 - **Session end.** The replicated entities stay in the Scene; the NetScene forgets them and gives
   switched bodies their authored type back.
 - **Counters.** `GetReplicator()` exposes DingoNet's sync state and drop counters
@@ -262,14 +292,17 @@ NetId id = replication.Replicate(crateEntity, Kinds::Crate, payloadBytes);
 ## Example: Hearthvale co-op
 
 Hearthvale (`examples/Hearthvale/src/Net/`) is the module's showcase: LAN co-op for two to four farmers, with
-the host as the only authority. It does not use NetScene, because its valley steps its own 60 Hz clock
-rather than the Scene's fixed tick:
+the host as the only authority. Its valley steps its own 60 Hz clock rather than the Scene's fixed tick,
+so it binds no Scene and replicates no entities; it uses a NetScene for late join and ordered sends:
 
 - `main.cpp` pushes a `NetLayer` before the game layer, with `NetParams::Protocol` set to the game's message
   version, so a peer on another version is turned away.
 - `CoopSession` takes the layer's event handler and router ids 0x40–0x4A. The host runs the whole sim and
   sends the world as deltas; a client mirrors it, sends its actions and trades as commands, and checks a
-  state digest the host sends every 600 ticks.
+  state digest the host sends every 600 ticks. Deltas, digests and packs go out with `SendOrdered`.
+- A farmer may join a started game: its start save is the NetScene's world settings (`WriteWorldSettings`
+  on the host, `Synced` on the client), with an empty pack; its own pack follows once it is ready, and
+  it sends no farm or item commands until then. A `SyncFailed` ends the join on both sides.
 - The menus browse with `StartBrowse`/`GetLanHosts` and list a host as joinable only while it is accepting,
   runs the same protocol and has a free seat. The lobby reads seats from `GetSession()` (`SlotTaken`,
   `NameOf`).
@@ -291,7 +324,11 @@ way, a host that closes, a silent host that times its client out within 6 s, bad
 the log routing. The NetScene cases run two headless Scenes with 100 ms lag and 5% loss each way: a
 spawn with its payload, a despawn, a proxy at a steady lag behind a moving entity, stale tracks
 dropped after an ownership change, an inactive entity, a prefab's UUIDs, track bytes on entities without a `Transform3DComponent` whose `ReadTrack`
-destroys them, and a Dynamic body handed from host to client. The transport cases use real UDP
+destroys them, a Dynamic body handed from host to client, ordered messages that reach a joining
+client after the entities they name, and `SetState` reaching a joined client's `OnState`, a late
+joiner's Spawn payload, and the host from a client owner; without `BroadcastState`, a joining client's
+`OnState` for a change made while it synced and none after; and a world too large for the client
+raising `SyncFailed` on it and, at the sync timeout, on the host. The transport cases use real UDP
 sockets on `127.0.0.1` in real time: a host and client exchanging messages, the LAN browser finding
 a host (on port 37961, not the default) and joining it, a host with advertising off, and the
 transport overloads. Built with a Steamworks SDK, one more case checks that `HostOnline` /

@@ -46,6 +46,7 @@ namespace Dingo
 		float NetLossPercent = 0.0f;
 		float Seconds = 0.0f;       // simulated length of a net check run; 0 = its default
 		float NetCloseHostAt = -1.0f; // simulated second the loopback host closes; negative = never
+		float NetLateJoinAt = -1.0f;  // simulated second the last loopback peer joins the started game; negative = with the rest
 		bool Host = false;
 		uint16_t HostPort = 0;      // 0 = the engine's default port
 		std::string Join;           // "ip" or "ip:port"

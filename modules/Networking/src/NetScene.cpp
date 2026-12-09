@@ -68,6 +68,22 @@ namespace Dingo::Networking
 			return entity.HasComponent<RigidBody3DComponent>() ? entity.GetComponent<RigidBody3DComponent>().Type : BodyType3D::Static;
 		}
 
+		// A Spawn's initial bytes and a SetState carry the same envelope, so a joiner's snapshot (which
+		// replaces the first with the second) decodes in Spawned unchanged.
+		std::vector<uint8_t> Envelope(uint64_t uuid, std::span<const uint8_t> bytes)
+		{
+			Net::ByteWriter writer;
+			writer.U64(uuid);
+			for (uint8_t byte : bytes)
+				writer.U8(byte);
+			return writer.Data();
+		}
+
+		bool HostsOpenSession(NetLayer* layer)
+		{
+			return layer && layer->GetSession().Active() && layer->GetSession().IsHost();
+		}
+
 	}
 
 	struct NetScene::Object
@@ -214,11 +230,7 @@ namespace Dingo::Networking
 			return NO_NET_ID;
 		}
 
-		Net::ByteWriter initial;
-		initial.U64(uuid);
-		for (uint8_t byte : payload)
-			initial.U8(byte);
-		const NetId id = m_Replicator->Spawn(kind, owner, initial.Data());
+		const NetId id = m_Replicator->Spawn(kind, owner, Envelope(uuid, payload));
 		if (id == NO_NET_ID)
 			return NO_NET_ID;
 
@@ -254,6 +266,42 @@ namespace Dingo::Networking
 	{
 		const NetId id = GetNetId(entity);
 		return id != NO_NET_ID ? m_Replicator->OwnerOf(id) : -1;
+	}
+
+	bool NetScene::SetState(Dingo::Entity entity, std::span<const uint8_t> state)
+	{
+		const NetId id = GetNetId(entity);
+		if (id == NO_NET_ID)
+		{
+			DE_ERROR_TAG("Net", "NetScene::SetState: the entity is not replicated");
+			return false;
+		}
+		if (!m_Replicator->Owns(id))
+		{
+			DE_ERROR_TAG("Net", "NetScene::SetState: this peer does not own object {}", id);
+			return false;
+		}
+		return m_Replicator->SetState(id, Envelope(m_State->Objects.at(id).Uuid, state));
+	}
+
+	bool NetScene::SendOrdered(int slot, std::span<const uint8_t> message)
+	{
+		if (!m_Replicator || !HostsOpenSession(m_Layer))
+		{
+			DE_ERROR_TAG("Net", "NetScene::SendOrdered is for the host of an open session");
+			return false;
+		}
+		return m_Replicator->SendOrdered(slot, message);
+	}
+
+	int NetScene::BroadcastOrdered(std::span<const uint8_t> message, int exceptSlot)
+	{
+		if (!m_Replicator || !HostsOpenSession(m_Layer))
+		{
+			DE_ERROR_TAG("Net", "NetScene::BroadcastOrdered is for the host of an open session");
+			return 0;
+		}
+		return m_Replicator->BroadcastOrdered(message, exceptSlot);
 	}
 
 	NetId NetScene::GetNetId(Dingo::Entity entity) const
@@ -452,7 +500,10 @@ namespace Dingo::Networking
 				const uint64_t tick = reader.U64();
 				if (!reader.Ok())
 				{
-					DE_ERROR_TAG("Net", "The host's world settings are malformed");
+					DE_ERROR_TAG("Net", "The host's world settings are malformed (over the host's MaxWorldSettingsBytes?)");
+					NetSceneEvent failed{ NetSceneEvent::Kind::SyncFailed, {}, NO_NET_ID, e.Owner, {} };
+					failed.Failure = Net::SyncFailure::Malformed;
+					Raise(failed);
 					break;
 				}
 				if (m_Bound)
@@ -462,7 +513,33 @@ namespace Dingo::Networking
 				break;
 			}
 			case Kind::SyncFailed:
+			{
 				DE_WARN_TAG("Net", "Replication sync failed (reason {}, seat {})", static_cast<int>(e.Failure), e.Owner);
+				NetSceneEvent failed{ NetSceneEvent::Kind::SyncFailed, {}, NO_NET_ID, e.Owner, {} };
+				failed.Failure = e.Failure;
+				Raise(failed);
+				break;
+			}
+			case Kind::StateChanged:
+			{
+				if (!object || !entity.IsValid())
+					break;
+				const auto kind = state.Kinds.find(object->Kind);
+				if (kind == state.Kinds.end() || !kind->second.OnState)
+					break;
+				Net::ByteReader reader(e.Initial);
+				const uint64_t uuid = reader.U64();
+				if (!reader.Ok() || uuid != object->Uuid)
+				{
+					DE_ERROR_TAG("Net", "Replicated object {} got a malformed state", e.Id);
+					break;
+				}
+				kind->second.OnState(entity, std::span<const uint8_t>(e.Initial).subspan(8));
+				break;
+			}
+			case Kind::Ordered:
+				if (!m_Layer->GetSession().IsHost())
+					m_Layer->GetRouter().Dispatch(Net::HOST_SLOT, e.Initial, false);
 				break;
 		}
 	}
@@ -730,8 +807,9 @@ namespace Dingo::Networking
 
 	void NetScene::Raise(const NetSceneEvent& e)
 	{
-		if (m_EventHandler)
-			m_EventHandler(e);
+		const std::function<void(const NetSceneEvent&)> handler = m_EventHandler;
+		if (handler)
+			handler(e);
 	}
 
 }

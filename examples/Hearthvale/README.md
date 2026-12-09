@@ -43,7 +43,8 @@ Two to four farmers share one farm over the local network. The title menu has th
 
 - **Host game** picks a slot (an empty one starts a new farm), then opens the lobby. The game starts when
   `--players` seats are taken (4 by default), or at once with **Start now** when at least one guest is in.
-- **Join LAN game** lists the hosts that answer on the network; a full, started or other-version game is greyed out.
+- **Join LAN game** lists the hosts that answer on the network; a full or other-version game is greyed out.
+  A started game takes guests while a seat is free: a late guest gets the farm as it is now.
 - **Join by address** takes `host` or `host:port` (the default port is 27960).
 
 The host runs the farm and saves it, guests included: a guest who rejoins a hosted save under the same
@@ -83,7 +84,7 @@ Co-op is LAN only: allow the game through the firewall on UDP 27960 (and 27961 f
 | `--join=<host[:port]>` | Joins a LAN co-op game |
 | `--lan` | Opens the list of LAN games |
 | `--name=<player>`, `--players=N` | The name others see (and the key of a guest's saved pack); the seats a host waits for, 2 to 4 |
-| `--net-loopback=N` | With `--check`: N co-op peers in one process instead of the check suites; with `--seconds=S`, `--net-lag=<ms>`, `--net-jitter=<ms>`, `--net-loss=<percent>`, `--net-close-host-at=<s>` |
+| `--net-loopback=N` | With `--check`: N co-op peers in one process instead of the check suites; with `--seconds=S`, `--net-lag=<ms>`, `--net-jitter=<ms>`, `--net-loss=<percent>`, `--net-close-host-at=<s>`, `--late-join-at=<s>` (the last peer joins the started game then) |
 
 The engine's own flags apply too: `--graphics=vulkan|dx11|dx12|headless`, `--window=WxH`, `--save-dir=<path>`,
 `--log-dir=<path>`, `--vulkan-validation`.
@@ -97,6 +98,7 @@ Hearthvale --check                        # all nine suites, with a window; clos
 Hearthvale --days=28 --seed=1 --graphics=headless
 Hearthvale --layout=demo --freeze --autoplay --perf
 Hearthvale --check --graphics=headless --net-loopback=4 --seconds=120   # four co-op peers in one process
+Hearthvale --check --graphics=headless --net-loopback=4 --late-join-at=120   # the fourth joins the started game
 Hearthvale --check --graphics=headless --net-loopback=4 --net-loss=5 --net-lag=100 --net-jitter=30 --seconds=600
 ```
 

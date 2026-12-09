@@ -12,6 +12,7 @@
 #include "World/ValleyLayout.h"
 
 #include <DingoEngine/Networking/NetLayer.h>
+#include <DingoEngine/Networking/NetScene.h>
 
 #include <array>
 #include <cstdint>
@@ -24,6 +25,26 @@
 namespace Dingo
 {
 
+	// A co-op peer's NetScene. It replicates no entities: it carries a late joiner's start save as the world settings and
+	// keeps the host's world deltas behind that snapshot. Make it before Host or Join (its ids go into the session's
+	// content hash) and keep it while the NetLayer lives; the CoopSession using it writes the settings.
+	class CoopNet
+	{
+	public:
+		explicit CoopNet(Networking::NetLayer& layer);
+		CoopNet(const CoopNet&) = delete;
+		CoopNet& operator=(const CoopNet&) = delete;
+
+		Networking::NetScene& GetScene() { return *m_Scene; }
+
+	private:
+		friend class CoopSession;
+
+		std::function<void(Net::ByteWriter&)> m_WriteSettings;
+		size_t m_MaxSettingsBytes = 0;
+		std::unique_ptr<Networking::NetScene> m_Scene;
+	};
+
 	struct CoopRefs
 	{
 		ValleyDirector& Director;
@@ -33,13 +54,15 @@ namespace Dingo
 		// The local player's controller (or the bot's).
 		BuildController& Build;
 		Networking::NetLayer& Layer;
+		CoopNet& Net;
 		AnimalSim* Animals = nullptr;
 		AutoplayFarmer* Bot = nullptr;
 	};
 
 	struct CoopParams
 	{
-		// Seats, the host's included, the host waits for before it starts the game.
+		// Seats, the host's included, the host waits for before it starts the game. After the start the host takes late
+		// joiners until the session's seats (NetParams::MaxPlayers) are full.
 		int ExpectedPlayers = 2;
 		// Time runs once every guest is ready, even if it was paused before the start (a lobby that held it).
 		bool ResumeOnStart = false;
@@ -53,8 +76,9 @@ namespace Dingo
 
 	// Hearthvale's co-op over a NetLayer that already hosts or joins: construct it after Host or Join. The host runs
 	// the whole sim and sends the world as deltas; a client mirrors it (ValleyDirector::SetMirror), sends its
-	// actions and farm trades as commands and runs its villagers on the mirrored clock. Headless-safe: the caller
-	// pumps the NetLayer and calls Update once per frame, after its director steps.
+	// actions and farm trades as commands and runs its villagers on the mirrored clock. Lobby guests get the start
+	// save in StartChunks; a guest who joins after the start gets it as the NetScene's snapshot. Headless-safe: the
+	// caller pumps the NetLayer and calls Update once per frame, after its director steps.
 	class CoopSession
 	{
 	public:
@@ -115,6 +139,7 @@ namespace Dingo
 			bool ForcePack = false;
 			uint64_t SentPackHash = 0;
 			uint32_t FarmCmdsApplied = 0;
+			uint64_t ReadyDeadlineStep = 0;
 		};
 
 		// A client's trades: predicted on the mirror, then sent to the host, whose deltas settle them.
@@ -134,6 +159,7 @@ namespace Dingo
 			bool AcknowledgeFestival() override;
 
 		private:
+			bool Blocked() const { return m_Session.m_AwaitPack; }
 			void Send(FarmOp op, ItemId item = ItemId::Count, BuildId build = BuildId::Count, VillagerId villager = VillagerId::Count, int count = 0);
 
 		private:
@@ -146,12 +172,18 @@ namespace Dingo
 
 		void HostUpdate();
 		void StartHost();
+		GuestSeat& AddSeat(int slot);
+		std::string WorldSettingsText() const;
+		void WriteWorldSettings(Net::ByteWriter& writer);
+		bool ShadowMatchesWorld() const;
+		void OnSceneEvent(const Networking::NetSceneEvent& event);
 		void StoreGuestPack(const GuestSeat& seat);
 		GuestSeat* FindSeat(int slot);
 		bool AllReady() const;
 		bool AllInBed() const;
 		void SnapshotShadow();
 		std::vector<WorldDeltaMsg> BuildDeltas(bool dayRolled, bool sendClock);
+		void SendDeltas(bool dayRolled, bool sendClock);
 		void SendDigests();
 		void SendPoses();
 		void SendSay(int slot, const std::string& text);
@@ -203,7 +235,7 @@ namespace Dingo
 		std::map<int, std::unique_ptr<GuestSeat>> m_Seats;
 		bool m_StartRequested = false;
 		bool m_WaitingReady = false;
-		uint64_t m_ReadyDeadlineStep = 0;
+		bool m_DigestNow = false;
 		bool m_PausedBeforeStart = false;
 		uint32_t m_ForceParts = 0;
 		bool m_LastSentPaused = false;
@@ -219,6 +251,8 @@ namespace Dingo
 		std::vector<std::string> m_StartChunks;
 		size_t m_StartChunksHeld = 0;
 		uint32_t m_FarmCmdsSent = 0;
+		// A late joiner starts with empty slots; it sends no commands until its own pack arrives.
+		bool m_AwaitPack = false;
 		int m_SyncedDay = 0;
 		int m_SyncedTick = 0;
 		Weather m_SyncedWeather = Weather::Clear;

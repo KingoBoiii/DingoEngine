@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -31,8 +32,9 @@ namespace Dingo::Networking
 		/// How far behind the host's clock proxies are drawn, in seconds; 0 is two send intervals.
 		float RenderDelay = 0.0f;
 		/// Passed to DingoNet's Replicator: AllowTransfer, ReuseDelay, MinHold and the rest.
-		/// WriteWorldSettings is the game's part of a joiner's world settings (the NetScene puts the
-		/// host's tick ahead of it); WriteCurrentTrack is replaced by the NetScene's own.
+		/// WriteWorldSettings is the game's part of a joiner's world settings: the NetScene puts the
+		/// host's tick (8 bytes) ahead of it, so the game has MaxWorldSettingsBytes - 8. Over that the
+		/// joiner gets a SyncFailed event. WriteCurrentTrack is replaced by the NetScene's own.
 		Dingo::Net::ReplicationParams Replication;
 	};
 
@@ -45,7 +47,8 @@ namespace Dingo::Networking
 		/// The host entity's UUID: the new entity's CreateEntityWithUUID id, or a prefab's
 		/// PrefabPlacement::RootId.
 		UUID EntityId;
-		/// The game's bytes from Replicate; valid during the call only.
+		/// The game's bytes from Replicate, or the owner's latest NetScene::SetState bytes when the
+		/// object came in this client's joining snapshot; valid during the call only.
 		std::span<const uint8_t> Payload;
 	};
 
@@ -68,6 +71,12 @@ namespace Dingo::Networking
 		/// the newest sample that has reached the render time, when it is newer than the last one read;
 		/// samples passed over in between are skipped.
 		std::function<void(Dingo::Entity, Dingo::Net::ByteReader&)> ReadTrack;
+		/// Called during NetLayer::OnUpdate with an object's new state (the owner's NetScene::SetState
+		/// bytes) when another peer's change reaches this one: on the host for a client owner's
+		/// change; on a client with NetSceneParams::Replication.BroadcastState on, or without it for
+		/// a change made while that client was still joining (until the host has seen it ready).
+		/// Never on the peer that set it. The span is valid during the call only.
+		std::function<void(Dingo::Entity, std::span<const uint8_t>)> OnState;
 	};
 
 	/// Something that happened to a NetScene's objects, raised during NetLayer::OnUpdate.
@@ -87,7 +96,11 @@ namespace Dingo::Networking
 			/// Host: a leaving seat's object came back to us.
 			Reclaimed,
 			/// Client: the host despawned the object; the entity is destroyed right after the handler.
-			Despawning
+			Despawning,
+			/// Joining failed; Failure says why. Client: the host's world did not arrive whole, and
+			/// spawns, tracks and ordered messages may no longer reach this peer: leave the session.
+			/// Host: the seat Owner never finished joining; it stays half joined until kicked.
+			SyncFailed
 		};
 
 		Kind Type = Kind::Synced;	///< What happened.
@@ -95,6 +108,7 @@ namespace Dingo::Networking
 		NetId Id = NO_NET_ID;		///< The object; NO_NET_ID for Synced.
 		int Owner = Dingo::Net::HOST_SLOT; ///< The owner after the event, or the seat it is about.
 		std::span<const uint8_t> Settings; ///< Synced on a client: the game's world settings; valid during the call only.
+		Dingo::Net::SyncFailure Failure = Dingo::Net::SyncFailure::None; ///< SyncFailed: why.
 	};
 
 	/// Replicates entities of one Scene over a NetLayer's session, with DingoNet's Replicator. The
@@ -155,13 +169,54 @@ namespace Dingo::Networking
 		/// The seat that owns entity, or -1 if it is not replicated.
 		int OwnerOf(Dingo::Entity entity) const;
 
+		/// The owner of entity (the host, or a client that Owns it) replaces its state: the bytes a
+		/// client that joins later gets as NetSpawn::Payload in place of Replicate's. A client's change
+		/// goes to the host; who else hears of it is NetKind::OnState. False, with an error in the
+		/// log, if entity is not replicated, this peer does not own it, or DingoNet refuses it (state
+		/// over the Spawn size limit, a failed send).
+		bool SetState(Dingo::Entity entity, std::span<const uint8_t> state);
+
+		/// Host: sends seat slot a reliable game message (its id byte first) behind that seat's world
+		/// snapshot and the NetScene's own messages. The client dispatches it to the layer's router
+		/// during NetLayer::OnUpdate, in order with the NetScene's events, so a message naming a NetId
+		/// is handled after that object's Spawn. False, with an error in the log, on a client or with
+		/// no open session, or for a message DingoNet refuses (empty, an id of the session's or the
+		/// NetScene's, over the transport's reliable limit); false with no log for slot 0 or less, out
+		/// of range, or an empty seat. Ordered only among the NetScene's own sends: a message sent
+		/// straight through the Session may arrive before or after it.
+		bool SendOrdered(int slot, std::span<const uint8_t> message);
+		/// Host: SendOrdered to every seated client but exceptSlot; how many it reached. 0, with an
+		/// error in the log, on a client or with no open session.
+		int BroadcastOrdered(std::span<const uint8_t> message, int exceptSlot = -1);
+
+		/// SendOrdered of a typed message, which must be Reliable and not ToHost.
+		template<Dingo::Net::NetMessage T>
+		bool SendOrdered(int slot, const T& message)
+		{
+			static_assert(static_cast<Dingo::Net::Delivery>(T::Send) == Dingo::Net::Delivery::Reliable && static_cast<Dingo::Net::Direction>(T::Dir) != Dingo::Net::Direction::ToHost,
+				"SendOrdered takes a reliable message the host may send");
+			const std::optional<std::vector<uint8_t>> bytes = Dingo::Net::Encode(message);
+			return bytes && SendOrdered(slot, std::span<const uint8_t>(*bytes));
+		}
+
+		/// BroadcastOrdered of a typed message, which must be Reliable and not ToHost.
+		template<Dingo::Net::NetMessage T>
+		int BroadcastOrdered(const T& message, int exceptSlot = -1)
+		{
+			static_assert(static_cast<Dingo::Net::Delivery>(T::Send) == Dingo::Net::Delivery::Reliable && static_cast<Dingo::Net::Direction>(T::Dir) != Dingo::Net::Direction::ToHost,
+				"BroadcastOrdered takes a reliable message the host may send");
+			const std::optional<std::vector<uint8_t>> bytes = Dingo::Net::Encode(message);
+			return bytes ? BroadcastOrdered(std::span<const uint8_t>(*bytes), exceptSlot) : 0;
+		}
+
 		/// entity's NetId, or NO_NET_ID if it is not replicated.
 		NetId GetNetId(Dingo::Entity entity) const;
 		/// The entity replicated as id in the bound Scene, or an invalid one.
 		Dingo::Entity GetEntity(NetId id) const;
 
-		/// Called for each NetSceneEvent, during NetLayer::OnUpdate. The handler may Close the layer;
-		/// the frame's remaining events are then dropped.
+		/// Called for each NetSceneEvent, during NetLayer::OnUpdate. The handler may Close the layer
+		/// (the frame's remaining events are then dropped) or replace itself, but must not destroy
+		/// this NetScene.
 		void SetEventHandler(std::function<void(const NetSceneEvent&)> handler) { m_EventHandler = std::move(handler); }
 		/// The DingoNet Replicator, for its sync state and counters. Spawn, despawn and ownership go
 		/// through this NetScene. Not after the NetLayer is destroyed.

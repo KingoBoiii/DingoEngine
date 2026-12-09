@@ -13,6 +13,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,8 +51,8 @@ namespace
 
 	struct Peer
 	{
-		Peer(SceneClock& clock, const char* name)
-			: Layer(Conditioned(clock, name)), World(name, SceneParams{ .FixedTick = true, .InterpolatePhysics = false }), Net(Layer)
+		Peer(SceneClock& clock, const char* name, NetSceneParams params = {})
+			: Layer(Conditioned(clock, name)), World(name, SceneParams{ .FixedTick = true, .InterpolatePhysics = false }), Net(Layer, std::move(params))
 		{
 			Layer.OnAttach();
 			Net.RegisterKind(k_BoxKind, NetKind{ .Spawn = SpawnBox });
@@ -71,21 +72,45 @@ namespace
 
 	struct Pair
 	{
+		explicit Pair(const NetSceneParams& params = {}, const NetSceneParams* clientParams = nullptr)
+			: Host(Clock, "Host", params), Client(Clock, "Guest", clientParams ? *clientParams : params), Params(params)
+		{
+		}
+
 		SceneClock Clock;
-		Peer Host{ Clock, "Host" };
-		Peer Client{ Clock, "Guest" };
+		Peer Host;
+		Peer Client;
+		NetSceneParams Params;
+		std::unique_ptr<Peer> Late;
+
+		Peer& AddLate()
+		{
+			Late = std::make_unique<Peer>(Clock, "Late", Params);
+			Late->World.OnStart();
+			return *Late;
+		}
 
 		void Frame(int frames = 1)
 		{
 			for (int i = 0; i < frames; i++)
 			{
 				Clock.Now += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(k_Frame));
-				Host.Layer.OnUpdate(k_Frame);
-				Client.Layer.OnUpdate(k_Frame);
-				Host.World.OnUpdate(k_Frame);
-				Client.World.OnUpdate(k_Frame);
-				Host.Layer.OnLateUpdate(k_Frame);
-				Client.Layer.OnLateUpdate(k_Frame);
+				Peer* peers[] = { &Host, &Client, Late.get() };
+				for (Peer* peer : peers)
+				{
+					if (peer)
+						peer->Layer.OnUpdate(k_Frame);
+				}
+				for (Peer* peer : peers)
+				{
+					if (peer)
+						peer->World.OnUpdate(k_Frame);
+				}
+				for (Peer* peer : peers)
+				{
+					if (peer)
+						peer->Layer.OnLateUpdate(k_Frame);
+				}
 			}
 		}
 
@@ -149,6 +174,22 @@ namespace
 		std::sort(result.begin(), result.end());
 		return result;
 	}
+
+	struct NamedBox
+	{
+		static constexpr uint8_t Id = 0x30;
+		static constexpr Net::Direction Dir = Net::Direction::ToClients;
+		static constexpr Net::Delivery Send = Net::Delivery::Reliable;
+
+		NetId Object = NO_NET_ID;
+
+		void Write(Net::ByteWriter& writer) const { writer.U16(Object); }
+		bool Read(Net::ByteReader& reader)
+		{
+			Object = reader.U16();
+			return reader.Ok();
+		}
+	};
 
 	void AddBoxBody(Entity entity, BodyType3D type, const glm::vec3& halfExtents)
 	{
@@ -392,4 +433,197 @@ TEST_CASE("NetScene: a Dynamic body is Kinematic as a proxy and Dynamic again on
 	CHECK(PositionOf(proxy).y < -1.0f);
 	CHECK(PositionOf(box).y < -0.5f);
 	CHECK(pair.Host.Net.OwnerOf(box) == 1);
+}
+
+TEST_CASE("NetScene: an ordered message naming a NetId runs after a joining client has built that entity")
+{
+	Pair pair;
+	struct Seen
+	{
+		NetId Object = NO_NET_ID;
+		bool Exists = false;
+		int Slot = -1;
+	};
+	std::vector<Seen> seen;
+	pair.Client.Layer.GetRouter().On<NamedBox>([&](int slot, const NamedBox& message)
+	{
+		seen.push_back({ message.Object, pair.Client.Net.GetEntity(message.Object).IsValid(), slot });
+	});
+
+	pair.Host.World.OnStart();
+	pair.Client.World.OnStart();
+	REQUIRE(pair.Host.Layer.HostLoopback());
+	const NetId early = pair.Host.Net.Replicate(MakeHostBox(pair.Host.World, { 0.0f, 0.0f, 0.0f }), k_BoxKind);
+	REQUIRE(early != NO_NET_ID);
+	REQUIRE(pair.Client.Layer.JoinLoopback(pair.Host.Layer));
+	REQUIRE(pair.FramesUntil([&] { return pair.Host.Net.GetReplicator().SlotSyncState(1) == Net::SyncState::Syncing; }, 120) > 0);
+	REQUIRE(pair.Client.Net.GetReplicator().GetSyncState() != Net::SyncState::Ready);
+
+	const NetId late = pair.Host.Net.Replicate(MakeHostBox(pair.Host.World, { 1.0f, 0.0f, 0.0f }), k_BoxKind);
+	REQUIRE(late != NO_NET_ID);
+	CHECK(pair.Host.Net.BroadcastOrdered(NamedBox{ early }) == 1);
+	CHECK(pair.Host.Net.SendOrdered(1, NamedBox{ late }));
+
+	REQUIRE(pair.FramesUntil([&] { return seen.size() >= 2; }, 300) > 0);
+	REQUIRE(seen.size() == 2);
+	CHECK(seen[0].Object == early);
+	CHECK(seen[1].Object == late);
+	for (const Seen& message : seen)
+	{
+		CHECK(message.Exists);
+		CHECK(message.Slot == Net::HOST_SLOT);
+	}
+
+	CHECK_FALSE(pair.Client.Net.SendOrdered(Net::HOST_SLOT, NamedBox{ early }));
+	CHECK(pair.Client.Net.BroadcastOrdered(NamedBox{ early }) == 0);
+	pair.Frame(10);
+	CHECK(seen.size() == 2);
+}
+
+TEST_CASE("NetScene: SetState reaches joined peers through OnState and a late joiner as its Spawn payload")
+{
+	NetSceneParams params;
+	params.Replication.BroadcastState = true;
+	Pair pair(params);
+
+	struct StateLog
+	{
+		std::vector<std::vector<uint8_t>> States;
+		Entity Last;
+	};
+	const auto logState = [](StateLog& log)
+	{
+		return [&log](Entity entity, std::span<const uint8_t> state)
+		{
+			log.States.emplace_back(state.begin(), state.end());
+			log.Last = entity;
+		};
+	};
+	StateLog hostLog;
+	StateLog clientLog;
+	StateLog lateLog;
+	pair.Host.Net.RegisterKind(k_BoxKind, NetKind{ .Spawn = SpawnBox, .OnState = logState(hostLog) });
+	pair.Client.Net.RegisterKind(k_BoxKind, NetKind{ .Spawn = SpawnBox, .OnState = logState(clientLog) });
+	REQUIRE(pair.Connect());
+
+	Entity box = MakeHostBox(pair.Host.World, { 0.0f, 0.0f, 0.0f });
+	const uint8_t first[] = { 1, 2 };
+	const NetId id = pair.Host.Net.Replicate(box, k_BoxKind, first);
+	REQUIRE(pair.FramesUntil([&] { return pair.Client.Net.GetEntity(id).IsValid(); }, 60) > 0);
+	Entity proxy = pair.Client.Net.GetEntity(id);
+
+	const uint8_t second[] = { 3, 4, 5 };
+	CHECK(pair.Host.Net.SetState(box, second));
+	REQUIRE(pair.FramesUntil([&] { return !clientLog.States.empty(); }, 60) > 0);
+	CHECK(clientLog.States.back() == std::vector<uint8_t>{ 3, 4, 5 });
+	CHECK(clientLog.Last == proxy);
+	CHECK(hostLog.States.empty());
+
+	CHECK_FALSE(pair.Client.Net.SetState(proxy, second));
+	CHECK_FALSE(pair.Host.Net.SetState(pair.Host.World.CreateEntity("Plain"), second));
+
+	Peer& late = pair.AddLate();
+	std::vector<uint8_t> latePayload;
+	late.Net.RegisterKind(k_BoxKind, NetKind{
+		.Spawn = [&](Scene& scene, const NetSpawn& spawn)
+		{
+			latePayload.assign(spawn.Payload.begin(), spawn.Payload.end());
+			return SpawnBox(scene, spawn);
+		},
+		.OnState = logState(lateLog) });
+	REQUIRE(late.Layer.JoinLoopback(pair.Host.Layer));
+	REQUIRE(pair.FramesUntil([&] { return late.Net.GetEntity(id).IsValid(); }, 300) > 0);
+	CHECK(latePayload == std::vector<uint8_t>{ 3, 4, 5 });
+	CHECK(lateLog.States.empty());
+	CHECK(clientLog.States.size() == 1);
+
+	pair.Client.Net.RequestOwnership(proxy);
+	REQUIRE(pair.FramesUntil([&] { return pair.Client.Net.Owns(proxy) && pair.Host.Net.OwnerOf(box) == 1; }, 60) > 0);
+	const uint8_t third[] = { 6 };
+	CHECK(pair.Client.Net.SetState(proxy, third));
+	REQUIRE(pair.FramesUntil([&] { return !hostLog.States.empty() && !lateLog.States.empty(); }, 60) > 0);
+	CHECK(hostLog.States.back() == std::vector<uint8_t>{ 6 });
+	CHECK(hostLog.Last == box);
+	CHECK(lateLog.States.back() == std::vector<uint8_t>{ 6 });
+	CHECK(lateLog.Last == late.Net.GetEntity(id));
+	CHECK(clientLog.States.size() == 1);
+}
+
+TEST_CASE("NetScene: without BroadcastState a client gets OnState for a change made while it was joining, and none after")
+{
+	Pair pair;
+	std::vector<std::vector<uint8_t>> states;
+	pair.Client.Net.RegisterKind(k_BoxKind, NetKind{ .Spawn = SpawnBox, .OnState = [&](Entity, std::span<const uint8_t> state)
+	{
+		states.emplace_back(state.begin(), state.end());
+	} });
+
+	pair.Host.World.OnStart();
+	pair.Client.World.OnStart();
+	REQUIRE(pair.Host.Layer.HostLoopback());
+	Entity box = MakeHostBox(pair.Host.World, { 0.0f, 0.0f, 0.0f });
+	const uint8_t first[] = { 1 };
+	const NetId id = pair.Host.Net.Replicate(box, k_BoxKind, first);
+	REQUIRE(id != NO_NET_ID);
+	REQUIRE(pair.Client.Layer.JoinLoopback(pair.Host.Layer));
+	REQUIRE(pair.FramesUntil([&] { return pair.Host.Net.GetReplicator().SlotSyncState(1) == Net::SyncState::Syncing; }, 120) > 0);
+	REQUIRE(pair.Client.Net.GetReplicator().GetSyncState() != Net::SyncState::Ready);
+
+	const uint8_t second[] = { 2 };
+	CHECK(pair.Host.Net.SetState(box, second));
+	REQUIRE(pair.FramesUntil([&] { return !states.empty(); }, 300) > 0);
+	CHECK(states.front() == std::vector<uint8_t>{ 2 });
+	CHECK(pair.Client.Net.GetEntity(id).IsValid());
+
+	REQUIRE(pair.FramesUntil([&] { return pair.Host.Net.GetReplicator().SlotSyncState(1) == Net::SyncState::Ready; }, 300) >= 0);
+	const uint8_t third[] = { 3 };
+	CHECK(pair.Host.Net.SetState(box, third));
+	pair.Frame(60);
+	CHECK(states.size() == 1);
+}
+
+TEST_CASE("NetScene: a world that does not arrive whole raises SyncFailed on the client and, after its timeout, on the host")
+{
+	NetSceneParams hostParams;
+	hostParams.Replication.SyncTimeout = 1.0;
+	hostParams.Replication.WriteWorldSettings = [](Net::ByteWriter& writer)
+	{
+		for (int i = 0; i < 64; i++)
+			writer.U8(static_cast<uint8_t>(i));
+	};
+	NetSceneParams clientParams;
+	clientParams.Replication.MaxWorldSettingsBytes = 16;
+	Pair pair(hostParams, &clientParams);
+
+	struct Failure
+	{
+		int Owner = -1;
+		Net::SyncFailure Why = Net::SyncFailure::None;
+	};
+	std::vector<Failure> hostFailures;
+	std::vector<Failure> clientFailures;
+	bool clientSynced = false;
+	pair.Host.Net.SetEventHandler([&](const NetSceneEvent& e)
+	{
+		if (e.Type == NetSceneEvent::Kind::SyncFailed)
+			hostFailures.push_back({ e.Owner, e.Failure });
+	});
+	pair.Client.Net.SetEventHandler([&](const NetSceneEvent& e)
+	{
+		if (e.Type == NetSceneEvent::Kind::SyncFailed)
+			clientFailures.push_back({ e.Owner, e.Failure });
+		clientSynced = clientSynced || e.Type == NetSceneEvent::Kind::Synced;
+	});
+
+	pair.Host.World.OnStart();
+	pair.Client.World.OnStart();
+	REQUIRE(pair.Host.Layer.HostLoopback());
+	REQUIRE(pair.Client.Layer.JoinLoopback(pair.Host.Layer));
+	REQUIRE(pair.FramesUntil([&] { return !clientFailures.empty() && !hostFailures.empty(); }, 300) > 0);
+	CHECK(clientFailures.size() == 1);
+	CHECK(clientFailures.front().Why == Net::SyncFailure::Malformed);
+	CHECK(hostFailures.size() == 1);
+	CHECK(hostFailures.front().Why == Net::SyncFailure::Timeout);
+	CHECK(hostFailures.front().Owner == 1);
+	CHECK_FALSE(clientSynced);
 }

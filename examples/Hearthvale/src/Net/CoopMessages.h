@@ -22,9 +22,10 @@ namespace Dingo
 {
 
 	// Hearthvale's co-op wire, ids 0x40-0x4A (the Replicator owns 0xE0-0xE7). Reliable messages stay under
-	// COOP_CHUNK_BYTES; the start save is split to fit.
-	// Bump when a message's layout changes: a peer on another one is turned away.
-	inline constexpr uint16_t COOP_PROTOCOL = 1;
+	// COOP_CHUNK_BYTES; the start save is split to fit. Deltas, digests and packs go through the NetScene's ordered
+	// sends, so a late joiner gets them only after its snapshot.
+	// Bump when a message's layout or ordering changes: a peer on another one is turned away.
+	inline constexpr uint16_t COOP_PROTOCOL = 2;
 	inline constexpr size_t COOP_CHUNK_BYTES = 60000;
 	inline constexpr uint16_t COOP_MAX_START_CHUNKS = 16;
 
