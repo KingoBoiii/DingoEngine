@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); next: P0
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0–P7 done 2026-12-09 (P7 before P6, owner's call; P6 on DingoNet v0.6.0); next: the owner's H5 two-PC LAN run (late join included), PR #408 merge, then the `net-v0.1.0` tag after engine v1.6.0
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -242,10 +242,9 @@ Not decided yet: the DingoNet issue drafts G1–G5 stay drafts; the owner files 
 - The host calls `Replicate(entity, kind, payload)` (N3 = A), and `NetScene` calls `Replicator::Spawn(kind, owner, initial)` (`Replication.h:125`).
 - `initial` is 8 bytes of the root's UUID followed by the game payload.
 - The client, on the spawn event:
-  1. calls `CreateEntityWithUUID(uuid)` (`Scene.h:147`);
-  2. runs the game's per-kind handler, which may `Instantiate` a prefab (`Scene.h:183`) with the root as parent;
-  3. stores `NetId ↔ UUID` in both maps.
-- **Same UUIDs for children.** The handler passes the root UUID as `PrefabPlacement::RootId` (seam (b)), so every descendant gets the same UUID on every peer. A replicated child entity is then addressed by its own UUID; no name paths.
+  1. runs the game's per-kind handler, which either `Instantiate`s a prefab (`Scene.h:183`) with `PrefabPlacement::RootId = uuid`, so the prefab's root is the network root, or calls `CreateEntityWithUUID(uuid)` (`Scene.h:147`) for a kind with no prefab;
+  2. stores `NetId ↔ UUID` in both maps.
+- **Same UUIDs for children.** The host spawns a prefab kind with a `RootId` too (any non-zero UUID it picks), so every descendant gets the same UUID on every peer (seam (b)). A replicated child entity is then addressed by its own UUID; no name paths. (Changed in P1: the prefab root takes `RootId` itself, so a client can't create the root first and instantiate under it.)
 
 **Despawn**
 - Host side: `NetScene` registers a destroy callback (seam (a)) at `Bind`. When a mapped root is destroyed it calls `Despawn` (`Replication.h:126`) and drops both map entries. No per-frame polling, and a destroy and recreate under one UUID in one frame is seen.
@@ -386,6 +385,17 @@ Rules for every phase:
   - Changing the DingoNet pin and rebuilding re-merges the new lib (no stale DingoNet inside the module lib).
   - Windows: the v143 lib links under v145 in all four configs (proves R2).
 
+**As built (P0, 2026-12-09):**
+- **Windows merges in the Lib step, not a post-build `lib.exe`.** `links { DingoNet.lib }` in the StaticLib project goes into `<Lib><AdditionalDependencies>`, so lib.exe writes a fresh `DingoEngine-Networking.lib` with DingoNet inside, and MSBuild re-runs it when DingoNet.lib changes. Games `links { "DingoEngine-Networking" }` by project name: `dependson` is solution-only, so a standalone `.vcxproj` build needs the ProjectReference that `links` makes.
+- **Linux** keeps the design: `DingoEngine-NetworkingCore` in `build/bin-int/<cfg>/DingoEngine-Networking/core/`, merged post-build by `scripts/merge-static-libs.sh`. Games link it with `libdirs` and `-l:libDingoEngine-Networking.a`: premake turns a path in `links` into `-l<file name>`.
+- **Re-merge on a new pin**: the fetch scripts stamp every unpacked file with the fetch time, so the module recompiles, re-archives and re-merges on both OSes. Tested 0.5.0 → 0.4.0 → 0.5.0 on both.
+- **The pin** lives in `modules/Networking/DingoNet.pin` (`version`, `build`, `sha256.<Config>-<os>-x86_64`), read by both scripts and premake. premake compares major.minor.patch with `vendor/DingoNet/VERSION.txt`; `src/DingoNetPin.cpp` static-asserts the same against `DingoNet/BuildInfo.h`.
+- **I1 was wrong about `.gitignore`**: `vendor/` was not ignored (`!Vendor/**` re-includes it), so `/vendor/DingoNet/` and `/vendor/cache/` are added after that line.
+- **Known limit (review M2)**: on Linux a game depends on the module only for build order, so a change to the merged `.a` alone (a module `.cpp` edit, once P2 adds sources) re-merges but does not relink the game. premake gmake has no way to add a file to a project's link dependencies; P2 should revisit it (e.g. a game-side relink stamp) once the module has real sources.
+- **Deferred**: the module premake's "engine ≥ 1.6.0" check waits for P1, since `VERSION` is still 1.5.0.
+- **CI**: `build-linux.yml`, `build-windows.yml` and both `lint.yml` jobs cache `vendor/cache` keyed on the pin and fetch before premake. No workflow builds a module consumer yet; Hearthvale's jobs pick it up in P5.
+- **R2 checked**: the v143-built DingoNet 0.5.0 libs link under VS 2026 (v145) in Debug, Debug-ASan, Release and Distribution.
+
 ### P1: Engine seams for v1.6.0 (Opus: engine core; reviewer: engine-reviewer, effort high)
 - Starts by showing the owner the four signatures and `///` lines from §3. No code before their yes.
 - Adds seams (a)–(d) to the engine. Nothing here includes DingoNet: the seams are plain engine API any game can use.
@@ -397,6 +407,15 @@ Rules for every phase:
 - Docs: the scene, physics and layer pages in `docs/` with the new calls; Doxygen warnings file empty.
 - Does not bump `VERSION`; the `release` skill does that for v1.6.0.
 
+**As built (P1, 2026-12-09):**
+- **(a)** Destroy callbacks run in `DestroyEntityNow` after the children are gone and the script `OnDestroy` ran, before the UUID map erase. `Clear` and `~Scene` don't call them (the module tears its replicas down itself). A callback removed during a destroy is skipped for the rest of it.
+- **(b)** Descendants get `DerivePrefabEntityId(RootId, fileId)` (splitmix64's finaliser, `SceneSerializer.cpp`): fixed forever, since peers and saves rely on it. A collision with a UUID already in the scene refuses the instantiation; nothing is remapped silently.
+- **(c)** `SetBodyType` is Dynamic ↔ Kinematic only. The scene's cached runtime type is not updated, so the `///` says to switch only bodies whose motion you drive yourself (enough for proxies; an authored-Kinematic parented child made Dynamic would misbehave).
+- **(d)** Both loops call `Internal::UpdateLayers` (`EventQueue.cpp`): every `OnUpdate`, the posted events, every `OnLateUpdate`. The pause rule holds because it replaces the old update call in place; the unit test covers the order, not the pause (no `Application` in unit tests).
+- **Review fixes**: callbacks are off for the whole of `Clear` (a script `OnDestroy` destroying another entity there used to reach them); with a `RootId`, a file entity with no or a duplicate UUID refuses the instantiation instead of getting a random one; §3's client spawn flow now instantiates the prefab as the root (see above).
+- **Not fixed (review lows)**: a callback that destroys its own entity recurses (the `///` forbids it); each callback is copied once per destroyed entity (cheap at expected sizes); the `OnLateUpdate` pause rule has no unit test.
+- **Deferred**: the module's "engine ≥ 1.6.0" check goes in with the v1.6.0 `VERSION` bump.
+
 ### P2: Module skeleton, NetLayer, logging, loopback session (Opus: threading, lifetime; reviewer: engine-reviewer, effort high)
 - `NetLayer`: `Host`, `Join`, `HostLoopback`, `Close`, state and seat queries, and the pump order from §2.
 - Log routing, the background-update guard, and the `GetVersion` check.
@@ -406,6 +425,15 @@ Rules for every phase:
   - the log handler reaches the engine log.
 - `docs/networking.md` covers the API, with a `///` line on every public declaration and an empty Doxygen warnings file.
 - Needs N1, N2, N4, N6 and N7.
+
+**As built (P2, 2026-12-09):**
+- **API** (owner-approved before coding): `NetLayer(NetParams)` with `Host`/`Join` (UDP, port 27960), `HostLoopback`/`JoinLoopback(NetLayer&)`, `Close`; `GetState` (`Offline`/`Hosting`/`Joining`/`Joined`), `GetLocalSeat`, `GetSeatedCount`, `GetLastError`; `GetSession`, `GetRouter`; one `SetEventHandler` callback. Failures return false with the reason in `GetLastError`. `NetParams` carries name, seats, protocol/content hash, timeout (at least 0.5 s), lag/jitter/loss (a DingoNet Conditioner) and a clock for tests.
+- **Pump order**: `OnUpdate` pumps, raises events, then dispatches messages; `OnLateUpdate` flushes. `OnLateUpdate` runs in push order, so games send from `OnUpdate` (documented on `NetLayer` and `Layer::OnLateUpdate`). A session serial drops the rest of a frame once a handler closes or reopens.
+- **Process-wide state** is ref-counted across NetLayers: DingoNet's log handler (tag `Net`) and the background-update hold, which restores the pre-session setting when the last session closes. The version check logs an error on a mismatch with the pin.
+- **M2 resolved**: on Linux the module project's target is the merged `.a` itself (prelink `rm -f`, in-place merge, archive removed if the merge fails); games link the project by name with `linkgroups "On"`, so a module change relinks them.
+- **Tests**: `Dingo-NetTests`, 5 doctest cases on loopback with a fake clock (connect + message both ways, host close, silent host lost in 4-6 s, bad loopback joins, log routing with two layers).
+- **Review (engine-reviewer)**: no High; the Medium (frame-order docs) and all six Lows fixed (loopback join checks the host is live, handler invoked through a copy, timeout clamp, merge cleanup, background restore only undoes its own change, `NetLayer` is `final`).
+- **Docs**: `docs/networking.md`; the module headers are in `docs/Doxyfile` and trigger the API reference workflow.
 
 ### P3: Scene replication (Opus; reviewer: engine-reviewer)
 - `NetScene`: `Bind`/`Unbind`, `Replicate`, the per-kind handlers, UUID↔NetId maps, despawn through the destroy callback, the fixed-system sampler, and the Mirror proxy writer.
@@ -420,6 +448,13 @@ Rules for every phase:
   - transferring a dynamic body's ownership flips it Kinematic on the old owner and back to Dynamic on the new one.
 - Needs P1's seams.
 
+**As built (P3, 2026-12-09):**
+- **API** (owner-approved before coding): `NetScene(NetLayer&, NetSceneParams)` with `Bind`/`Unbind`, `RegisterKind(kind, NetKind{Spawn, SendPose, WriteTrack, ReadTrack})`, `Replicate(entity, kind, payload, owner)`, `RequestOwnership`/`ReleaseOwnership`/`Owns`/`OwnerOf`, `GetNetId`/`GetEntity`, one `SetEventHandler` (`Synced`, `OwnerChanged`, `OwnershipDenied`, `Reclaimed`, `Despawning`) and `GetReplicator()` for counters. Private state is a pimpl so `NetScene.h` pulls in no Mirror types.
+- **Pump**: the NetLayer drives it. `OnUpdate` dispatches, then `NetScene::Receive` (events, tracks into a `RenderClock` + `Tracks<NetId, NetPose>`, proxies posed); `OnLateUpdate` runs `Flush` (`SendTracks` + `Replicator::Update`) before `Session::Update`. Sampling is a fixed system at `SendRate`; Kinematic proxies are moved by a second fixed system with `MoveKinematic`. The NetScene's `ReplicationParams` go into the content hash with `WithReplication`.
+- **Track**: 13-byte pose (Coord24 ×3 + Quat32) then up to 242 game bytes; world settings carry the host tick (U64) before the game's bytes, and the client takes the tick on `Synced`. A client whose Scene already has the UUID adopts that entity instead of calling `Spawn`.
+- **Tests** (7 + 1 regression, `NetSceneTests.cpp`): plan's list, with the despawn check at ≤12 frames (100 ms lag, so "2 flushes" was not measurable) and the steady-speed check as lag in (0.1, 0.5) s with ≤0.1 m spread rather than a raw pose error (the proxy is a constant render delay behind by design).
+- **Review (engine-reviewer)**: H1 (game callbacks could change the object map mid-loop) fixed by iterating a snapshot of ids and re-finding each; M2 (the layer stack deletes the NetLayer first at exit) — the NetScene now detaches silently and the docs say so; M3 (proxies simulated until their first pose) — bodies switch to Kinematic on spawn, `Replicate` and `OwnerChanged`; M4 host `Unbind` now despawns; M5 pose is always 13 bytes when `SendPose` (identity without a Transform3D). Lows: DriveBodies skips owned objects and only moves the body it switched (L6); ownership gain carries the track's velocity (L7); doc fixes plus a `Bind` warning without `FixedTick` (L8); `Register` failure logged (L9); roots-only documented (L10); regression test for ReadTrack destroying its own proxy on entities without a Transform3D (L11). Not covered by a test: a `WriteTrack` that destroys entities (same snapshot path as ReadTrack).
+
 ### P4: Transports, LAN discovery, Steam option (Sonnet; reviewer: fresh-reviewer)
 - UDP Host/Join, LAN browse, the Conditioner params, and Steam premake detection with `OnlineTransport` wiring.
 - Tests:
@@ -428,16 +463,77 @@ Rules for every phase:
   - a no-SDK build succeeds on both OSes.
 - Steam with a real SDK is owner-only (see Risks).
 
+**As built (P4, 2026-12-09):**
+- **API** (owner-approved before coding): UDP `Host`/`Join` and the Conditioner params already existed from P2. Added to `NetParams`: `LanPort` (27961; 0 = no advertising), `LanQueryAddress` (broadcast; tests use 127.0.0.1), `BeforePoll` (runs before the session pump, for `SteamAPI_RunCallbacks`). Added to `NetLayer`: `GetPort` (the bound UDP port, so tests host on 0), `SetLanGameData`, `StartBrowse`/`StopBrowse`/`IsBrowsing`/`GetLanHosts`, and `Host(unique_ptr<Transport>)`/`Join(unique_ptr<Transport>)` so the game hands in `HostOnline`/`JoinOnline`'s transport. The module stays Steam-free.
+- **LAN**: a UDP `Host` opens a `LanHost` and refreshes its status (seats, accepting, game data) every `OnUpdate`; a LAN port that won't open only warns and leaves the reason in `GetLastError`. The browser is polled in `OnUpdate` even offline and is stopped by every Host/Join. The browser's hash is fixed at `StartBrowse` (make the NetScene first).
+- **Steam premake**: `useDingoNetworking{ steam = true }` with `--steam-sdk=` / `--no-steam`; SDK found = `vendor/DingoNet/steam/*.cpp` compiled into the game, `DE_NET_STEAM=1`, `steam_api64`/`libsteam_api.so` linked and copied beside the exe (Linux rpath `$ORIGIN`); otherwise `DE_NET_STEAM=0` and "Steam: off (...)". An explicit `--steam-sdk=` that isn't an SDK errors. `/vendor/steam/` is gitignored. `Dingo-NetTests` uses `steam = true`, so with an SDK it also runs a HostOnline/JoinOnline-falls-back-to-UDP case (owner-only, not run).
+- **Tests** (4 new, `NetTransportTests.cpp`, real sockets and time): UDP host/join + messages on 127.0.0.1, LAN browse finds and joins the host (LAN port 37961, not the default), advertising off + null-transport overloads, `DE_NET_STEAM == 0` without an SDK. 17/17 on Windows and Linux; full Linux `make config=debug` builds.
+- **Review (fresh-reviewer)**: no High. M1 (a mistyped `--steam-sdk` silently built without Steam) now errors; M2 (a taken LAN test port failed as a 5 s timeout) now fails at once with the reason. Lows: `LanPort = 0` browsing the default and the NetScene-before-browse rule documented (L3, L4); `filter {}` at the top of `useDingoNetworking` (L5); limited broadcast leaving through one adapter documented (L6); the Steam test case is unverified without an SDK (L7, owner-only).
+- **Not verified**: Doxygen (none on Windows; WSL's dpkg is mid-interrupted, left alone) — the PR's API reference workflow checks it; the `DE_NET_STEAM=1` build.
+
 ### P5: Hearthvale co-op, no late join (Opus for the authority split, then Sonnet; reviewer: engine-reviewer)
 - Players join before day 1 starts.
 - Commands, deltas, farmer and villager tracks, the digest compare, host leave, title-menu entries, the CLI flags, and the shared and per-player inventory split (I6). Guests are saved in the host save.
 - **Test:** H1, H2, H4, H6 and H7 in `--check --net-loopback=4` on both OSes, one backend at a time.
 - This phase is large. If it runs past one session, split it into P5a (commands, deltas and digest) and P5b (tracks, UI, save).
 
-### P6: Hearthvale late join (waits for DingoNet G1–G3)
+**P5 design (proposed 2026-12-09, awaiting the owner's approve):**
+- **Where state changes today.** Every player action goes through `BuildController::Step` (`Placing/BuildController.cpp:97`, called at `HearthvaleLayer.cpp:302`), the tile handler (`PlaceInteract.cpp`, `TendPen` `:54`), talk/gift (`VillagerDialogue.cpp:15-58`) and the screens (`ScreenHostMenus.cpp`: board refresh `:56`, shop `:402/:407/:424`, bin `:466/:478`, board give `:508`, festival `:523`). The sim is `ValleyDirector::Step` (`ValleyDirector.cpp:100-137`) plus the day roll (`:146-156`). Weather is a pure hash of seed and day; animal wander is per-animal seeded and cosmetic (never hashed, `Animals.h:28`).
+- **One authority.** The host runs the whole sim as today. A client runs no calendar advance, no day roll, no villager plans and no mutator: it is a mirror. Its own farmer moves locally (owner track); everything else it shows comes from the host.
+- **Commands (client → host, reliable).** `ActionCmd` per sim step that has a pulse: the pulses (Use, Interact, rotate, cycle seed), `UseHeld`, mode, selected slot, buildable, rotation, seed, and the aimed tile. `ScreenCmd` for shop buy/sell, bin ship/retrieve, board give, gift, talk, festival ack. The host keeps one `BuildController` per seat over the shared grid and that seat's pack, rebuilds its aim from the aimed tile, and refuses a target more than reach + 1.5 tiles from the seat's farmer track. The client's own BuildController runs aim and preview only (a new `SetApplyActions(false)` gate), so the ghost and outline still draw at once.
+- **Deltas (host → all, reliable, one `WorldDelta` per host frame with changes).** Found by diff, not by instrumenting every mutator: the host keeps a shadow copy of what it last sent and compares after the frame's sim steps — the grid tile by tile (96×96, about 10 µs), the occupant list by id, and the shared structs (bin, board, bonds, herd facts, wallet, plans) by their `Hash()`; a changed struct goes whole, through the existing `SaveCodec` encoders. Each seat's pack goes only to that seat, the same way. The clock rides every delta (day, tick of day, weather) and a `DayRolled` flag drives the client's fade. So any mutation path, present or future, replicates, and the digest proves it.
+- **Tracks (NetScene).** Farmer kind: player-owned, 20 Hz, pose plus anim state, held item and facing (about 6 game bytes). Villager kind: host-owned, the 4 kinematic villagers posed from the track on clients. Animals stay a local cosmetic sim on clients (their facts come by delta).
+- **Digest.** The host sends `HashGameState` (grid, bin, board, bonds, herd, wallet, time, and that seat's pack) every 600 ticks and after each day roll, on the same ordered channel as the deltas, so the client compares after applying everything before it. A mismatch logs `DE_ERROR_TAG("Net", "desync …")` with the part names; `--check` fails on it.
+- **Shared and per-player (I6).** Coins move out of `Inventory` into a shared `Wallet` in `GameState`; `Inventory` keeps a pointer to it so `SpendCoins`/`AddCoins`/`GetCoins` and every mutator stay as they are. Packs: `GameState::Pack` stays the host's, plus `Guests` (seat → name + pack). Plans: see O1.
+- **Sleep and time.** In co-op, screens never pause time (`ScreenHost.cpp:193`). Interact on the bed marks that seat in bed; the host rolls the day when every seated player is in bed (O2). Pass-out at 2:00 rolls for everyone.
+- **Peers in one process (`--net-loopback=N`).** N `HearthvaleLayer`s, each after its own `NetLayer`, each with its own Scene and sims. Only peer 0 (the host) draws, plays audio and shows UI; peers 1..N−1 run "sim-only" (no ValleyWorld meshes, sky, lights, UI or audio; farmer controller, NetScene and mirror only), driven by their own autoplay bots under `--autoplay`, or by the net check script under `--check`. Clients never save. The two function-local statics in `ArtRegistry.cpp:29,:40` are read-only caches and are safe to share.
+- **Host leave.** On `Disconnected`/timeout a client drops to the title with "Host left" or "Connection lost (timeout)"; in loopback the client peer logs it and the check counts it (H4).
+- **Flags.** `--host[=port]`, `--join=<ip[:port]>`, `--lan`, `--name=<player>`, `--players=N` (2–4, default 4), `--net-loopback=N`, `--net-lag=`, `--net-jitter=`, `--net-loss=`, `--seconds=N` (scripted run length, for H2), `--net-close-host-at=<s>` (H4). No Steam flags (O3).
+- **Save (H7).** Schema 2: `Wallet` (moved from the pack) and `Guests` (cleaned name → pack). `MigrateSave` 1 → 2 moves the coins and adds no guests. A guest who joins under a saved name gets their pack back; a new name gets the starter loadout.
+- **Split.** P5a: wallet/pack split, commands, deltas, digest, farmer and villager tracks, loopback peers, CLI flags, host leave, the Net check suite (H1, H2, H4, H6). P5b: title-menu Host / Join LAN / Join IP, sleep-all, no-pause screens, guest saves (H7), README and `docs/networking.md`.
+
+**Owner choices (2026-12-09):**
+- O1 = A: learned building plans are shared (bought with the shared wallet).
+- O2 = A: a player in bed sees "Waiting for N players"; Move gets them up.
+- O3: **Hearthvale has no Steam co-op, only LAN** (UDP host, LAN browse, direct IP). No `--steam-*` flags and no `steam = true` in Hearthvale's premake; this overrides §5 "Sessions". The module's Steam option stays for other games.
+- O4 = A: the daily talk bonus is once per villager per day for the whole farm.
+
+**As built (P5a, 2026-12-09):**
+- **Code.** `examples/Hearthvale/src/Net/` (`CoopMessages.h`, `CoopSession.h/.cpp`), `Farm/FarmActions.h/.cpp`, `Checks/NetChecks.h/.cpp`; edits to `ValleyDirector` (`SetMirror`, `SyncClock`), `BuildController` (`SetActionSink`), `Inventory` (`SwapContents`, `HashSlots`, `HashWallet`), `SaveGame` (`StatePart` encoders, wallet = coins + plans), `Autoplay` and `VillagerDialogue` (through `FarmActions`), `LaunchOptions`, `HearthvaleLayer`, `premake5.lua` (`useDingoNetworking()`, no Steam).
+- **Wallet split.** Not a `Wallet` struct: the host's `State.Pack` is the host's pack and the farm wallet (coins, shared plans). A guest's slots and selection are swapped in (`Inventory::SwapContents`, RAII guard) for the length of that guest's action, so every existing mutator runs unchanged. A client's `State.Pack` is its own pack, with coins and plans from the host. Save schema 2 is P5b (H7).
+- **Messages** (ids 0x40–0x4A): StartChunk, Ready, ActionCmd, FarmCmd, BedCmd, Pose and Poses (UnreliableSequenced, one stream per peer), WorldDelta, Digest, PackDelta, Say. Start is the compact save JSON in 60 KB chunks (a full save is ~110 KB, over UDP's 64 KB reliable cap).
+- **Client mirror.** `ValleyDirector::SetMirror` drops sleep and day rolls and stops the clock at the day's end; the clock comes in every delta (`SyncClock`). No stage handler needed gating: FarmSim, EconomySim and AnimalSim write hashed state only in day-roll handlers. Client trades (`RemoteFarmActions`) predict locally and send a FarmCmd; the host resends that seat's pack and the parts the op touches, and the client compares digests only when its FarmCmd count matches the host's.
+- **Tracks: not NetScene.** The Valley scene has no `FixedTick` (the director steps its own 60 Hz), so farmer poses are Hearthvale's own Pose/Poses messages at 20 Hz. Villagers are a local deterministic sim on the mirrored clock (not hashed), not host tracks.
+- **Sleep-all** moved into P5a (autoplay bots sleep nightly): BedCmd; the host rolls the day when every seated player is in bed.
+- **Net check suite** (`--check --net-loopback=N`): N headless `AutoplayRig` peers, each with its own NetLayer driven outside the layer stack and a simulated `NetParams::Clock` (1/60 s per frame; the Conditioner honours it), bots on every peer. It replaces the other suites in that mode. H4 runs only with `--net-close-host-at`; the H2 day-roll check only for runs ≥ 120 s; the H2 minimum is 80% of steps/600 digests per client; H1's 15-frame limit is enforced only without lag or loss.
+- **Results (Debug).** Windows: `--seconds=120` 8/8 (2 day rolls, 39 compares, 0 mismatches, latency 1 frame); `--net-loss=5 --net-lag=100 --net-jitter=30 --seconds=600` 8/8 (15 day rolls, 203 compares, 0 mismatches, 0 disconnects, max 8 frames); `--net-close-host-at=60 --seconds=90` 8/8 ("Host left" in 0.02 s); plain `--check` 937/0 (H6). Linux (before the review fixes; the fixes were re-run on Windows only): full `make config=debug` clean; the same 120 s and host-close runs 8/8; plain `--check` 937/0 (one earlier run failed "UI: the clock runs again after the last screen closes", a frame-timing flake under Xvfb that did not repeat).
+- **Review (engine-reviewer).** No High. M1 huge finite coordinates from a client (bounded in `Read`); M2 late joiners hung (`SetAccepting(false)` at start, kick a seatless join); M3 a failed start left the host paused (the client closes). Lows fixed: L1 unpause on host lost, L2 FarmCmd count clamped, L3 wallet part was the host's whole pack (coins + plans only; per-op forced parts), L4 failed sends force a resend of parts and pack, L5 DayRolled on the last split delta, L6 RAII pack swap, L7c pause changes send a clock delta at once. Left: tile/occupant shadows are not rolled back on a failed send (a reliable send fails only over the cap or a full queue; the digest flags it); reach is checked against the client's own pose (LAN only); a leaving guest's pack is dropped (H7, P5b).
+- **Deferred to P5b.** Windowed `--host`/`--join`/`--lan` play (flags parsed; it logs "not wired yet (P5b)"): NetLayer pushed in `main.cpp`, CoopSession on the layer's sim, drawing the other farmers. Also ScreenHost trades through `FarmActions`, title menu, no-pause screens, guest saves (H7), README and `docs/networking.md`.
+
+**As built (P5b, 2026-12-09):**
+- **Windowed co-op.** `main.cpp` pushes a NetLayer (`Protocol = COOP_PROTOCOL`, name from `--name`, else the OS user name, else "Farmer") before `HearthvaleLayer` whenever the run is not scripted or a co-op flag is set. The layer owns the `CoopSession` and `Look/RemoteFarmers` (puppets for the other seats, eased poses, walk/idle). `--host`, `--join=host[:port]` and `--lan` start from `OnAttach`; the P5a "not wired yet" warning is gone. Teardown (leave, host lost, offline) is flagged in callbacks and done in `OnUpdate`: CoopSession first, then `Close()`, then back to the title with the reason.
+- **Shutdown.** `LayerStack::Clear` deletes layers in push order, so the NetLayer is gone before `HearthvaleLayer::OnDetach`. The application calls `HearthvaleLayer::ShutdownCoop()` from `Application::OnDestroy()` instead (review H1); `docs/networking.md` says so.
+- **Menus.** Title: Host co-op (picks a slot, `SlotMode::Host`), Join LAN game (browser; a row is joinable while accepting, same protocol and content, a free seat), Join by address (typed `[0-9A-Za-z.:-]`, up to 40 characters, `host[:port]`). Lobby: seat names, "Waiting for players: N of M", Start now from two players (`CoopSession::RequestStart`, cleared when seats drop under two), Leave. Pause gets Leave game; a guest can't save.
+- **Play rules.** Screens don't pause time in co-op (`ScreenHost::SetPausesTime(false)`). Shop, bin and board trades go through `FarmActions` (local on the host, predicted + FarmCmd on a client). In bed: "Waiting for N more players"; Move gets the player up (O2).
+- **Guest saves (H7).** Schema 2 adds `guests` (name → pack, at most `SAVE_GUEST_LIMIT` = 256, names 1–64 bytes); `MigrateSave` 1 → 2 adds an empty object. The host stores each guest's pack on every change; the start save sent to guests has no guests. A guest forgets its active slot at start (no autosave). A duplicate or empty name, or a full guest list, plays unsaved with a warning.
+- **Checks.** Menus: co-op title, browser, address entry, lobby, pause and `FarmActions` routing, plus the layout audit of every new page. Save: guests round-trip, a reload gives a pack back, bad `guests` rejected.
+- **Results (Debug).** Windows: windowed Vulkan `--check` 984/0, no VUID (P5a 937); windowed `--host` reaches the lobby and quits cleanly (exit 0); headless `--check` 910/0; `--net-loopback=4 --seconds=120` 8/8 (2 day rolls, 39 compares, 0 mismatches). Linux (WSL, llvmpipe): build with no warnings in changed files, headless `--check` 910/0, net check 8/8 (39 compares, 0 mismatches). Not run: two machines over a real LAN, and DX11/DX12.
+- **Review (engine-reviewer).** H1 NetLayer use-after-free at quit (fixed: `OnDestroy`). M1 every unnamed peer was "Farmer", so guest packs collided (fixed: OS user name default and a warning). M2 the guest cap was checked on read only (fixed: enforced at seat time). Lows fixed: L1 `--lan` had no title under the browser; L2 a LAN pick re-read a list that may have changed (the pressed label must still match a joinable row); L3 a start with no seats left the host paused; L4 a stale Start now request.
+- **Check fixes found in the run.** `TypedText` held a reference into a temporary `PageSpec`; the LAN layout audit called `back()` on an empty list; the bin routing check shipped item 0, which sells for nothing.
+- **Needs a person.** Two windows or two PCs on a LAN: browse, join, Start now, sleeping together, a guest leaving, the host quitting mid-sleep, remote-farmer animation.
+
+### P6: Hearthvale late join (DingoNet v0.6.0 pinned; API approved 2026-12-09)
 - Joiners get the grid and `GameState` via the Replicator's chunked snapshot, using G1 and G3, with deltas ordered behind it (G2).
 - **Test:** H3.
 - Starts only once a DingoNet release with G1–G3 is pinned. The P0 scripts take the new version and build.
+
+**Pin (2026-12-09).** DingoNet v0.6.0 build 106 (closes #28–#30) pinned in `modules/Networking/DingoNet.pin`. With no other change: Windows and Linux Debug `Dingo-NetTests` 17/17, Hearthvale headless `--check` 913/0, `--net-loopback=4 --seconds=120` 8/8. Protocol 4 broke nothing: only `WithReplication` hashes change, and Hearthvale has no Replicator yet.
+
+**Owner choices (2026-12-09):**
+- P6-1 = A: **NetScene forwards ordered messages.** `bool NetScene::SendOrdered(int slot, std::span<const uint8_t>)`, `int BroadcastOrdered(std::span<const uint8_t>, int exceptSlot = -1)`, plus typed `template<Net::NetMessage T>` overloads with DingoNet's `static_assert` (Reliable, not ToHost). Host only, false/0 with an error otherwise. On a client, NetScene dispatches each `Ordered` event to the layer's router (`Dispatch(HOST_SLOT, e.Initial, false)`) while it walks the replicator events, so a game's `router.On<T>` handlers run in order after `Synced` and `Spawned`.
+- P6-2 = A: **NetScene::SetState.** `bool SetState(Dingo::Entity, std::span<const uint8_t> state)`, owner only (false with an error for an entity that is not replicated or not owned). A late joiner's `NetSpawn::Payload` is the latest state. New optional `NetKind::OnState` (`std::function<void(Dingo::Entity, std::span<const uint8_t>)>`), called on peers that receive `StateChanged` (clients only when `ReplicationParams::BroadcastState` is on; the host for a client owner's change).
+- P6-3 = A: **Hearthvale late join by snapshot.** Lobby players keep the StartChunk start. Hearthvale binds a NetScene (no replicated entities) on every co-op peer; `WriteWorldSettings` writes the compact start save while a game runs (nothing in the lobby). A late joiner loads it on `Synced`, sends Ready, and gets its pack by `SendOrdered`. WorldDelta, Digest and PackDelta move to `BroadcastOrdered`/`SendOrdered`. The host keeps accepting after Start while a seat is free. `COOP_PROTOCOL` 1 → 2.
+- Late-join check H3: `--check --net-loopback=4 --late-join-at=120`: peer 3 joins at 120 s simulated and must match the host digest within 15 s.
 
 ### P7: Soak, docs, roadmap, milestone review (Sonnet; reviewer: engine-reviewer, then the milestone review file)
 - The 10-minute H2 soak runs in CI on Linux as a `smoke-test-linux.yml` job on master only.
@@ -445,19 +541,35 @@ Rules for every phase:
 - Tag `net-v0.1.0` per N6, after engine v1.6.0 is released.
 - The owner runs H5 and the GPU list.
 
-## DingoNet issues (drafts, to file in KingoBoiii/DingoNet)
+**As built (P7, 2026-12-09; done before P6 on the owner's word):**
+- **Soak.** `scripts/ci/linux-smoke-test.sh` runs H2 (`--check --graphics=headless --net-loopback=4 --net-loss=5 --net-lag=100 --net-jitter=30 --seconds=600`) when `SMOKE_NET_SOAK=1`, which `smoke-test-linux.yml` sets for its Release leg (smoke tests run from `build.yml`, so on master only; 900 s budget). Not a separate job: it reuses the leg's downloaded executables. The script also runs `Dingo-NetTests` after the unit tests when it was built (review L7).
+- **Docs.** `docs/networking.md` status (net-v0.1.0, unreleased, needs engine 1.6.0, late join waits for DingoNet), the CI soak, closing from a handler; Hearthvale README co-op check commands; ROADMAP status line and transport wording (§1); `build-details.md`.
+- **Milestone review** `.claude/reviews/2026-12-09-networking-review.md` (engine-reviewer, Opus): High 0, Medium 2, Low 5, all fixed. M1: Hearthvale's opt-in stopped premake for the whole workspace without DingoNet (the root premake now includes it only when the package is there). M2: host world deltas skipped the save loader's range checks (shared `World/GridRules.h`). L3 start chunks capped at 16; L4 failed start send or a silent guest kicked after 30 s; L5–L7 docs and CI.
+- **Results (Debug).** Windows: soak 8/8 (14 day rolls, 201 compares, 0 mismatches, 0 disconnects, 259 s wall time, before the review fixes); after the fixes headless `--check` 913/0 and `--net-loopback=4 --seconds=120` 8/8. Linux (WSL, after the fixes): build clean, `Dingo-NetTests` 17/17, headless `--check` 913/0, `--net-loopback=4 --seconds=120` 8/8 (39 compares, 0 mismatches). The CI soak step itself first runs on master.
+- **Left.** The `net-v0.1.0` tag and the ROADMAP "Released" line wait for engine v1.6.0. H5 (two machines over a real LAN), DX11/DX12 and the Steamworks SDK build are the owner's.
 
-**G1. `Replicator::SetState(NetId, std::span<const uint8_t>)`: mutable per-object state for late join**
+**As built (P6, 2026-12-09):**
+- **Module (P6-1, P6-2).** `NetScene::SendOrdered`/`BroadcastOrdered` (span and typed), `SetState` and `NetKind::OnState` as chosen. A Spawn's initial bytes and a `SetState` share one envelope (UUID + game bytes), so a joiner's `Spawned` decodes either. A client dispatches `Ordered` events to the layer's router inside `Receive`'s event walk, under the existing generation guard. New `NetSceneEvent::Kind::SyncFailed` (with `Failure`) on both sides (review M1). `Raise` copies the handler; a handler may Close the layer but must not destroy the NetScene. Docs: no order between ordered messages and direct `Session` sends; the game's world settings get `MaxWorldSettingsBytes - 8` (NetScene's tick prefix).
+- **DingoNet behaviour vs P6-2's wording.** With `BroadcastState` off, a client still gets `OnState` for changes made while it is joining (until the host sees it ready). Documented and tested.
+- **Hearthvale (P6-3).** `CoopNet` wraps an unbound NetScene per peer (`HearthvaleLayer` creates it before the co-op starts, resets it after `Close`). The host keeps accepting after Start up to `MaxPlayers` (`--players`, default 4); `ExpectedPlayers` only gates the lobby. On a late `Joined` the host sends existing seats a catch-up delta first, so the joiner's snapshot equals the shadow (a Debug `DE_ASSERT(ShadowMatchesWorld())` in `WriteWorldSettings` guards it). The settings are the compact save with no guests and an empty pack (review M3); the joiner refuses actions until its own pack arrives by `SendOrdered` after Ready, then gets a digest at once. WorldDelta, Digest and PackDelta go per seat with `SendOrdered` (a broadcast could reach a joiner whose `Joined` the host hasn't handled). Per-seat ready timeout. A farm over the settings cap kicks the joiner with a logged reason (L7). `COOP_PROTOCOL` 1 → 2. `--late-join-at=<s>` (run length max(seconds, late + 40 s)).
+- **Check H3** (`--check --net-loopback=4 --late-join-at=120`, 13 checks): the late peer loads, matches the host digest within 15 s, starts with empty slots, leaves and rejoins under its name with its saved pack back, and matches again.
+- **Results (Debug).** Windows: `Dingo-NetTests` 21/21 (234 assertions) ×5; H3 13/13 ×3 (load 0.07 s, first compare 0.10 s, 0 mismatches) and 13/13 with `--net-loss=5 --net-lag=100 --net-jitter=30`; `--net-loopback=4 --seconds=120` 8/8; headless `--check` 913/0. Linux (WSL): build with no warnings in changed files, `Dingo-NetTests` 21/21, net check 8/8, H3 13/13 (48 compares, 0 mismatches), headless `--check` 913/0. Not run: Doxygen (CI checks it), two PCs over a real LAN, DX11/DX12 (no rendering change).
+- **Review (engine-reviewer).** No High. M1 silent sync failure (fixed: `SyncFailed` event, client abandons, host kicks). M2 docs said late join was missing (fixed). M3 joiner played with the host's pack (fixed: empty pack, actions blocked until its own). Lows all fixed: L1 snapshot-timing comment + Debug assert; L2 ordering doc; L3 handler copy; L4 dead `GuestSeat::Late`; L5 rejoin step in H3 and a lossy run; L6 test `reader.Ok()` and the joining-`OnState` case; L7 oversized farm kick; L8 cap and `SendOrdered` docs.
+- **DingoNet gaps found** (no workaround): G6 and G7 below.
+
+## DingoNet issues (G1–G3 filed 2026-12-09 as KingoBoiii/DingoNet #28–#30; G4–G7 still drafts)
+
+**G1 (DingoNet #28). `Replicator::SetState(NetId, std::span<const uint8_t>)`: mutable per-object state for late join**
 - **Why:** initial bytes are immutable after `Spawn` (`Replication.h:125`). A joiner gets stale spawn state, and any per-object state that changes (a crop, a building's contents) has no snapshot home. Games end up writing their own snapshot protocol, which is what Headstone's `SnapshotSync.h` does.
 - **API:** `void SetState(NetId, std::span<const uint8_t>)`, owner or host only. It replaces the bytes sent in the late-join snapshot, and a `StateChanged` event tells current peers (optional, flag in `ReplicationParams`).
 - **Target:** v0.5.x if additive with no protocol bump; otherwise v0.6.
 
-**G2. Reliable game messages ordered after a joiner's snapshot**
+**G2 (DingoNet #29). Reliable game messages ordered after a joiner's snapshot**
 - **Why:** deltas sent while a joiner's chunked snapshot is in flight can arrive before it or be lost to it. A host-authoritative game can't tell which deltas the snapshot already includes.
 - **API:** `Replicator::SendOrdered(seat, msg)` and `BroadcastOrdered(msg)`. They queue per joiner until its snapshot completes, then deliver in order. Or `Replicator::SnapshotBarrier(seat)` returns a sequence number that the game tags its deltas with.
 - **Target:** v0.6 (changes the replication protocol, `k_ReplicationProtocol` 3 → 4).
 
-**G3. World settings larger than 64 KB**
+**G3 (DingoNet #30). World settings larger than 64 KB**
 - **Why:** `WriteWorldSettings` output is capped at 65000 B (`docs/replication.md:42`). Hearthvale's 96×96 grid (`GameTuning.h:16`, `TileGrid.h:22-53`) is about 120 KB raw.
 - **API:** the cap lifts to a `ReplicationParams::MaxWorldSettingsBytes` (default 1 MiB), sent through the existing `ChunkBytes` chunking. Or a `WriteWorldSettings` overload taking a `ByteSink` that may stream in parts.
 - **Target:** v0.5.x if chunking already covers settings; otherwise v0.6.
@@ -471,6 +583,16 @@ Rules for every phase:
 - **Why:** `SetLogHandler` takes a bare function pointer (`Log.h`), so an engine can't route per-session or per-layer, and two hosts in one process (loopback tests) can't be told apart.
 - **API:** `SetLogHandler(LogHandler2, void* user)` with `LogHandler2 = void(*)(void*, LogLevel, std::string_view)`. The old overload stays.
 - **Target:** v0.5.x (additive).
+
+**G6. `Session::Kick(slot, reason)`**
+- **Why:** `Kick(slot)` takes no reason, so a guest kicked for a failed sync or an oversized world only sees "Kicked by the host"; the reason is in the host's log only (Hearthvale P6, review M1/L7).
+- **API:** `Session::Kick(int slot, std::string_view reason)` carrying the reason to the kicked client's leave event and text. The old overload stays.
+- **Target:** v0.6.x if the leave message has room; otherwise v0.7.
+
+**G7. Fail the sync when world settings exceed `MaxWorldSettingsBytes`**
+- **Why:** over the cap, the host sends empty settings instead of failing the sync. The engine turns the missing tick into `SyncFailed(Malformed)`, but the real cause is lost.
+- **API:** `SyncFailure::TooLarge`, raised on the host (and the client) when `WriteWorldSettings` output is over the cap.
+- **Target:** v0.6.x (additive enum value) or v0.7.
 
 ## Risks
 

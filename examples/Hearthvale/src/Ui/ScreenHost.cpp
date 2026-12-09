@@ -13,6 +13,12 @@ namespace Dingo
 	{
 		m_Changed = false;
 
+		if (IsTextEntry())
+		{
+			intent.ToggleInventory = false;
+			intent.ToggleBuild = false;
+		}
+
 		if (intent.ToggleInventory)
 		{
 			intent.ToggleInventory = false;
@@ -68,6 +74,8 @@ namespace Dingo
 		m_Changed = true;
 		++m_StackSerial;
 		ResetScreenState();
+		if (id == ScreenId::LanBrowse && m_Services.Coop.StartBrowse)
+			m_Services.Coop.StartBrowse();
 		AfterStackChange();
 		return true;
 	}
@@ -80,6 +88,13 @@ namespace Dingo
 		{
 			m_Picked = -1;
 			m_Changed = true;
+			return;
+		}
+		if (Top() == ScreenId::Lobby)
+		{
+			m_Changed = true;
+			if (m_Services.Coop.Leave)
+				m_Services.Coop.Leave();
 			return;
 		}
 		NoteClosing(false);
@@ -187,17 +202,56 @@ namespace Dingo
 	void ScreenHost::AfterStackChange()
 	{
 		m_Picked = -1;
-		if (IsOpen() && !m_HoldsPause)
+		SyncPause();
+	}
+
+	void ScreenHost::SyncPause()
+	{
+		const bool wanted = IsOpen() && m_PausesTime;
+		if (wanted && !m_HoldsPause)
 		{
 			m_WasPaused = m_Director.IsTimePaused();
 			m_Director.SetTimePaused(true);
 			m_HoldsPause = true;
 		}
-		else if (!IsOpen() && m_HoldsPause)
+		else if (!wanted && m_HoldsPause)
 		{
 			m_Director.SetTimePaused(m_WasPaused);
 			m_HoldsPause = false;
 		}
+	}
+
+	void ScreenHost::SetPausesTime(bool pauses)
+	{
+		m_PausesTime = pauses;
+		SyncPause();
+	}
+
+	void ScreenHost::ReturnToTitle(std::string message)
+	{
+		CloseAll();
+		Open(ScreenId::Title);
+		SetStatus(std::move(message));
+	}
+
+	void ScreenHost::TypeText(uint32_t codepoint)
+	{
+		const bool allowed = (codepoint >= '0' && codepoint <= '9') || (codepoint >= 'A' && codepoint <= 'Z') || (codepoint >= 'a' && codepoint <= 'z')
+			|| codepoint == '.' || codepoint == ':' || codepoint == '-';
+		if (!IsTextEntry() || !allowed || m_Text.size() >= MAX_ADDRESS_CHARS)
+			return;
+		if (m_Text.empty())
+			m_FocusRequest = "Join##address";
+		m_Text.push_back(static_cast<char>(codepoint));
+	}
+
+	void ScreenHost::EraseText()
+	{
+		if (!IsTextEntry() || m_Text.empty())
+			return;
+		m_Text.pop_back();
+		if (m_Text.empty())
+			m_FocusRequest = "Back##address";
 	}
 
 	void ScreenHost::ResetScreenState()
@@ -215,6 +269,9 @@ namespace Dingo
 		const bool closesOptions = all ? m_Stack.Contains(ScreenId::Options) : Top() == ScreenId::Options;
 		if (closesOptions && m_Services.OnOptionsClosed)
 			m_Services.OnOptionsClosed(m_Options);
+		const bool closesBrowse = all ? m_Stack.Contains(ScreenId::LanBrowse) : Top() == ScreenId::LanBrowse;
+		if (closesBrowse && m_Services.Coop.StopBrowse)
+			m_Services.Coop.StopBrowse();
 	}
 
 	void ScreenHost::SyncHeld()

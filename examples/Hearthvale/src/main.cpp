@@ -1,15 +1,37 @@
 #include <DingoEngine/EntryPoint.h>
 #include <DingoPackKey.h>
 #include <DingoEngine/Core/Platform.h>
+#include <DingoEngine/Networking/NetLayer.h>
 
 #include "HearthvaleLayer.h"
 #include "LaunchOptions.h"
+#include "Net/CoopMessages.h"
 
+#include <cstdlib>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace Dingo
 {
+
+	// Guest packs are saved by name, so two players called "Farmer" would share one.
+	static std::string DefaultPlayerName()
+	{
+#if defined(_WIN32)
+		const wchar_t* user = _wgetenv(L"USERNAME");
+#else
+		const char* user = std::getenv("USER");
+#endif
+		std::string name;
+		for (; user && *user && name.size() < 16; ++user)
+		{
+			const auto c = *user;
+			if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_')
+				name.push_back(static_cast<char>(c));
+		}
+		return name.empty() ? std::string("Farmer") : name;
+	}
 
 	class HearthvaleApplication : public Application
 	{
@@ -22,8 +44,32 @@ namespace Dingo
 	protected:
 		virtual void OnInitialize() override
 		{
-			PushLayer(new HearthvaleLayer());
+			const LaunchOptions& options = GetLaunchOptions();
+			Networking::NetLayer* net = nullptr;
+			if (!IsScripted(options) || options.Host || !options.Join.empty() || options.Lan)
+			{
+				Networking::NetParams params;
+				params.MaxPlayers = options.Players;
+				params.PlayerName = options.Name.empty() ? DefaultPlayerName() : options.Name;
+				params.Protocol = COOP_PROTOCOL;
+				params.LagMs = options.NetLagMs;
+				params.JitterMs = options.NetJitterMs;
+				params.LossPercent = options.NetLossPercent;
+				net = new Networking::NetLayer(std::move(params));
+				PushLayer(net);
+			}
+			m_Game = new HearthvaleLayer(net);
+			PushLayer(m_Game);
 		}
+
+		virtual void OnDestroy() override
+		{
+			if (m_Game)
+				m_Game->ShutdownCoop();
+		}
+
+	private:
+		HearthvaleLayer* m_Game = nullptr;
 	};
 
 }

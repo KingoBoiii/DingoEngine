@@ -66,6 +66,14 @@ jobs:
           echo "VERSION_BUILD=$commits" >> $env:GITHUB_OUTPUT
         }
 
+    - uses: actions/cache@v4
+      with:
+        path: vendor/cache
+        key: dingonet-${{ runner.os }}-${{ hashFiles('modules/Networking/DingoNet.pin') }}
+
+    - name: Fetch DingoNet
+      run: ./scripts/fetch-dingonet.ps1
+
     - name: Premake
       working-directory: ${{env.GITHUB_WORKSPACE}}
       env:

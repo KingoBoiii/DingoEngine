@@ -71,6 +71,12 @@ namespace Dingo
 		m_SleepRequested = false;
 	}
 
+	void ValleyDirector::SyncClock(int absoluteDay, int tickOfDay, Weather weather)
+	{
+		m_Calendar.Reset(absoluteDay, tickOfDay);
+		m_Calendar.ForceWeather(weather);
+	}
+
 	void ValleyDirector::OnStage(SimStage stage, StageFn fn)
 	{
 		m_StageHandlers[static_cast<size_t>(stage)].push_back(std::move(fn));
@@ -113,7 +119,13 @@ namespace Dingo
 		run(SimStage::PlayerIntent);
 		run(SimStage::ToolsAndPlacement);
 
-		if (m_SleepRequested)
+		if (m_Mirror)
+		{
+			m_SleepRequested = false;
+			if (!m_TimePaused && m_Calendar.GetTickOfDay() + 1 < DAY_TICKS)
+				m_Calendar.AdvanceTick();
+		}
+		else if (m_SleepRequested)
 		{
 			m_SleepRequested = false;
 			RollDay(DayRollReason::Sleep);

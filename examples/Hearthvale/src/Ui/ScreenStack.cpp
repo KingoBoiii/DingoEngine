@@ -21,6 +21,9 @@ namespace Dingo
 		case ScreenId::ShippingBin: return "ShippingBin";
 		case ScreenId::Board: return "Board";
 		case ScreenId::Dialogue: return "Dialogue";
+		case ScreenId::Lobby: return "Lobby";
+		case ScreenId::LanBrowse: return "LanBrowse";
+		case ScreenId::JoinAddress: return "JoinAddress";
 		}
 		return "?";
 	}

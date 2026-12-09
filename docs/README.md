@@ -45,6 +45,7 @@ engine from source.
 
 | [Performance](performance.md) | The v1.0 throughput work: frustum culling, automatic instancing, static batches, the frame budget, and how to read the F8 counters when a scene is slow. |
 | [Shipping](shipping.md) | The checklist for handing a game to players: the build to ship, what goes in the folder, what the game writes on their machine, and crash reports. |
+| [Networking](networking.md) | The opt-in networking module on DingoNet (in progress): fetching the pinned DingoNet package, opting a game in with `useDingoNetworking()`, and `NetLayer` for hosting, joining and pumping a session. |
 
 ## Reference
 
