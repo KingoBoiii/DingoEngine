@@ -14,8 +14,8 @@ has already started waits for a DingoNet release that sends a snapshot to late j
 
 - The module is versioned on its own, in `modules/Networking/VERSION` (0.1.0 for now), with its own
   `net-vX.Y.Z` tags. It is built from source with the game; the engine release packages don't carry it.
-- It builds against the DingoNet release pinned in `modules/Networking/DingoNet.pin` (DingoNet 0.5.0,
-  build 102 today).
+- It builds against the DingoNet release pinned in `modules/Networking/DingoNet.pin` (DingoNet 0.6.0,
+  build 106 today).
 
 ## Getting DingoNet
 

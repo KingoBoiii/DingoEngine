@@ -1049,7 +1049,7 @@ every game to carry their dependencies.
   complete" rather than "still waiting on a transport layer". Replicated state *does* need seams inside
   the scene, so the v1.0 API pass should leave those hooks intact rather than paper over them. It ships
   with the showcase it always had: **2–4 player online co-op** retrofitted onto an existing example.
-  **Status:** built on DingoNet v0.5.0 ([plan](.claude/plans/2026-12-08-networking-module-plan.md),
+  **Status:** built on DingoNet v0.6.0 ([plan](.claude/plans/2026-12-08-networking-module-plan.md),
   [guide](docs/networking.md)). The module is `modules/Networking/`, versioned on its own (`net-v0.1.0`
   first, tagged after engine v1.6.0), needs engine ≥ 1.6.0, and is opted into per game in premake.
   Showcase: Hearthvale LAN co-op (2–4 players; the module's Steam option is for other games). Joining a
