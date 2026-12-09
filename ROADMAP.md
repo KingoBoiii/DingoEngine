@@ -1027,6 +1027,68 @@ XTX on Vulkan, DX11 and DX12. #387 and #394 ran every phase's test cases on the 
 a real HDR display (HDR10 and scRGB on Vulkan, DX11 and DX12). #395 has no recorded GPU run. Build Windows
 and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
 
+## v1.6.0 — Networking Seams and a Frame-Pacing Pass
+**Status**: released.
+
+A minor release. The engine gains the seams the new networking module needs, and a performance pass from
+the 2026-12-07 optimisation audit cuts CPU work in the shadow pass, the material path and 3D physics, lowers
+input latency and lets the CPU and GPU overlap on Vulkan with VSync on. The networking module itself
+(`modules/Networking/`, built on DingoNet v0.6.0) ships alongside it, versioned on its own, with LAN co-op in
+*Hearthvale* as its showcase.
+
+**Networking** ([#408](https://github.com/KingoBoiii/DingoEngine/pull/408))
+
+- Engine seams, all additive: `Scene` destroy callbacks, deterministic prefab UUIDs through
+  `PrefabPlacement::RootId`, `Physics2D`/`Physics3D::SetBodyType` (Dynamic ↔ Kinematic) and
+  `Layer::OnLateUpdate`. [Scenes and ECS](docs/scenes-and-ecs.md), [Scene files](docs/scene-files.md),
+  [Physics 2D](docs/physics-2d.md), [Physics 3D](docs/physics-3d.md),
+  [Application and layers](docs/application-and-layers.md).
+- The module (`DingoEngine-Networking`, opted into with `useDingoNetworking()`): `NetLayer` hosts or joins
+  over UDP or in-process loopback, `NetScene` replicates entities with interpolated Kinematic proxies and
+  ownership transfer, LAN advertising and browsing, late join, and an optional Steam transport.
+  [Networking](docs/networking.md).
+- **Showcase:** Hearthvale LAN co-op for 2–4 players with the host as the authority (`--host`, `--join`,
+  `--lan`, title-menu lobby), save schema 2 with a 1 → 2 migration, and a co-op soak in CI.
+
+**Performance**
+
+- **Shadows** ([#407](https://github.com/KingoBoiii/DingoEngine/pull/407), [#398](https://github.com/KingoBoiii/DingoEngine/issues/398)): each shadow caster is drawn only into the dirty
+  atlas views its bounds reach, not into every view, with byte-identical atlas output and unchanged tile
+  keys. [Shadows](docs/shadows.md).
+- **Materials** ([#406](https://github.com/KingoBoiii/DingoEngine/pull/406), [#399](https://github.com/KingoBoiii/DingoEngine/issues/399)): engine binding slots are looked up once per shader generation,
+  lit material uniform blocks are written before the shadow pass instead of mid-pass, and draws skip
+  redundant state work.
+- **3D physics** ([#406](https://github.com/KingoBoiii/DingoEngine/pull/406), [#400](https://github.com/KingoBoiii/DingoEngine/issues/400)): Jolt worlds step on the shared engine job pool instead of
+  starting their own threads, and the write-back skips sleeping bodies. New `Physics3D::IsBodyAwake`.
+- **Input latency** ([#406](https://github.com/KingoBoiii/DingoEngine/pull/406), [#402](https://github.com/KingoBoiii/DingoEngine/issues/402)): the frame waits for the render thread before
+  polling input, so a frame's input is no longer stale by the present-and-acquire wait.
+
+**Fixes**
+
+- Frame time is kept in double seconds on `steady_clock`, so deltas stay smooth in long sessions; `Timer`
+  moves to `steady_clock` too ([#404](https://github.com/KingoBoiii/DingoEngine/pull/404), [#401](https://github.com/KingoBoiii/DingoEngine/issues/401)).
+- Vulkan with VSync on no longer waits for the present queue to idle every frame
+  ([#404](https://github.com/KingoBoiii/DingoEngine/pull/404), [#397](https://github.com/KingoBoiii/DingoEngine/issues/397)).
+- Vulkan present semaphores are per swap-chain image, not per frame slot
+  ([#405](https://github.com/KingoBoiii/DingoEngine/pull/405), [#403](https://github.com/KingoBoiii/DingoEngine/issues/403)).
+- A `--mute` launch flag silences the output device for test runs
+  ([#410](https://github.com/KingoBoiii/DingoEngine/pull/410)). [Application and layers](docs/application-and-layers.md).
+
+**For games**
+
+- **Behaviour changes**: on Vulkan with VSync on, the CPU can now run up to 2–3 frames ahead, as it
+  already did with VSync off (#404). A resize, VSync or HDR change queued by the event poll lands one frame
+  later (#406). `--anim-jobs` also sets the thread count of 3D worlds created afterwards (#406).
+- **Source changes**: none breaking for games. `Physics3D::IsBodyAwake` is a new pure virtual, so a class
+  that implements `Physics3D` itself must add it.
+- No `headstone` issues are closed by this release.
+
+**Test**: the owner ran the GPU cases of #404, #405, #406, #407 and #408 on Windows (MSVC, Debug) on the
+RX 7900 XTX on Vulkan (with validation), DX11 and DX12; the results are in the comments on each PR. The
+exclusive-fullscreen display check fails on the test runner's hidden desktop on all three backends
+([#409](https://github.com/KingoBoiii/DingoEngine/issues/409)). #410 ran on Vulkan only. Build Windows and
+Build Linux, with their smoke tests, passed on the release commit.
+
 ---
 
 ## Modules — shipped out of band
@@ -1049,8 +1111,8 @@ every game to carry their dependencies.
   complete" rather than "still waiting on a transport layer". Replicated state *does* need seams inside
   the scene, so the v1.0 API pass should leave those hooks intact rather than paper over them. It ships
   with the showcase it always had: **2–4 player online co-op** retrofitted onto an existing example.
-  **Status:** built on DingoNet v0.6.0 ([plan](.claude/plans/2026-12-08-networking-module-plan.md),
+  **Status:** built on DingoNet v0.6.0 ([plan](.claude/plans/done/2026-12-08-networking-module-plan.md),
   [guide](docs/networking.md)). The module is `modules/Networking/`, versioned on its own (`net-v0.1.0`
   first, tagged after engine v1.6.0), needs engine ≥ 1.6.0, and is opted into per game in premake.
-  Showcase: Hearthvale LAN co-op (2–4 players; the module's Steam option is for other games). Joining a
-  started game waits for a DingoNet release with snapshot transfer.
+  Showcase: Hearthvale LAN co-op (2–4 players, late join included; the module's Steam option is for
+  other games).
