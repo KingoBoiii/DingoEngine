@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2 done 2026-12-09; next: P3
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3 done 2026-12-09; next: P4
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -447,6 +447,13 @@ Rules for every phase:
   - a prefab's children get the same UUIDs on both peers;
   - transferring a dynamic body's ownership flips it Kinematic on the old owner and back to Dynamic on the new one.
 - Needs P1's seams.
+
+**As built (P3, 2026-12-09):**
+- **API** (owner-approved before coding): `NetScene(NetLayer&, NetSceneParams)` with `Bind`/`Unbind`, `RegisterKind(kind, NetKind{Spawn, SendPose, WriteTrack, ReadTrack})`, `Replicate(entity, kind, payload, owner)`, `RequestOwnership`/`ReleaseOwnership`/`Owns`/`OwnerOf`, `GetNetId`/`GetEntity`, one `SetEventHandler` (`Synced`, `OwnerChanged`, `OwnershipDenied`, `Reclaimed`, `Despawning`) and `GetReplicator()` for counters. Private state is a pimpl so `NetScene.h` pulls in no Mirror types.
+- **Pump**: the NetLayer drives it. `OnUpdate` dispatches, then `NetScene::Receive` (events, tracks into a `RenderClock` + `Tracks<NetId, NetPose>`, proxies posed); `OnLateUpdate` runs `Flush` (`SendTracks` + `Replicator::Update`) before `Session::Update`. Sampling is a fixed system at `SendRate`; Kinematic proxies are moved by a second fixed system with `MoveKinematic`. The NetScene's `ReplicationParams` go into the content hash with `WithReplication`.
+- **Track**: 13-byte pose (Coord24 ×3 + Quat32) then up to 242 game bytes; world settings carry the host tick (U64) before the game's bytes, and the client takes the tick on `Synced`. A client whose Scene already has the UUID adopts that entity instead of calling `Spawn`.
+- **Tests** (7 + 1 regression, `NetSceneTests.cpp`): plan's list, with the despawn check at ≤12 frames (100 ms lag, so "2 flushes" was not measurable) and the steady-speed check as lag in (0.1, 0.5) s with ≤0.1 m spread rather than a raw pose error (the proxy is a constant render delay behind by design).
+- **Review (engine-reviewer)**: H1 (game callbacks could change the object map mid-loop) fixed by iterating a snapshot of ids and re-finding each; M2 (the layer stack deletes the NetLayer first at exit) — the NetScene now detaches silently and the docs say so; M3 (proxies simulated until their first pose) — bodies switch to Kinematic on spawn, `Replicate` and `OwnerChanged`; M4 host `Unbind` now despawns; M5 pose is always 13 bytes when `SendPose` (identity without a Transform3D). Lows: DriveBodies skips owned objects and only moves the body it switched (L6); ownership gain carries the track's velocity (L7); doc fixes plus a `Bind` warning without `FixedTick` (L8); `Register` failure logged (L9); roots-only documented (L10); regression test for ReadTrack destroying its own proxy on entities without a Transform3D (L11). Not covered by a test: a `WriteTrack` that destroys entities (same snapshot path as ReadTrack).
 
 ### P4: Transports, LAN discovery, Steam option (Sonnet; reviewer: fresh-reviewer)
 - UDP Host/Join, LAN browse, the Conditioner params, and Steam premake detection with `OnlineTransport` wiring.

@@ -1,4 +1,5 @@
 #include "DingoEngine/Networking/NetLayer.h"
+#include "DingoEngine/Networking/NetScene.h"
 
 #include <DingoEngine/Core/Application.h>
 #include <DingoEngine/Log.h>
@@ -70,6 +71,8 @@ namespace Dingo::Networking
 	NetLayer::~NetLayer()
 	{
 		Close();
+		if (m_NetScene)
+			m_NetScene->LayerDestroyed();
 		if (m_Attached)
 			OnDetach();
 	}
@@ -129,12 +132,23 @@ namespace Dingo::Networking
 				return;
 		}
 
+		if (m_NetScene && m_Session.Active())
+		{
+			m_NetScene->Receive();
+			if (m_SessionSerial != serial)
+				return;
+		}
+
 		if (m_State != NetState::Offline && !m_Session.Active())
 			Ended();
 	}
 
 	void NetLayer::OnLateUpdate(float)
 	{
+		if (!m_Session.Active())
+			return;
+		if (m_NetScene)
+			m_NetScene->Flush();
 		if (m_Session.Active())
 			m_Session.Update();
 	}
@@ -222,7 +236,7 @@ namespace Dingo::Networking
 		Net::SessionParams params;
 		params.MaxSlots = std::clamp(m_Params.MaxPlayers, 1, Net::MAX_SESSION_SLOTS);
 		params.Protocol = m_Params.Protocol;
-		params.ContentHash = m_Params.ContentHash;
+		params.ContentHash = m_NetScene ? Net::WithReplication(m_Params.ContentHash, m_NetScene->GetReplicationParams()) : m_Params.ContentHash;
 		params.Build = m_Params.Build;
 		const double timeout = (std::max)(0.5, m_Params.Timeout);
 		params.Timeout = timeout;
@@ -294,6 +308,8 @@ namespace Dingo::Networking
 	{
 		m_State = NetState::Offline;
 		m_LoopbackHost = nullptr;
+		if (m_NetScene)
+			m_NetScene->SessionEnded();
 		ReleaseBackgroundUpdates();
 	}
 

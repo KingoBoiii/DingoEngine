@@ -51,6 +51,8 @@ namespace Dingo::Networking
 		std::function<std::chrono::steady_clock::time_point()> Clock;
 	};
 
+	class NetScene;
+
 	/// One peer of an online session, as a layer. Push it with Application::PushLayer before the
 	/// game's own layer, so each frame it receives before the game updates:
 	/// - OnUpdate pumps the session, calls the event handler for each session event, then dispatches
@@ -76,16 +78,19 @@ namespace Dingo::Networking
 		/// Closes any open session.
 		~NetLayer() override;
 
+		/// Not copyable.
 		NetLayer(const NetLayer&) = delete;
+		/// Not copyable.
 		NetLayer& operator=(const NetLayer&) = delete;
 
 		/// Routes DingoNet's log to the engine log and checks the linked DingoNet's version.
 		void OnAttach() override;
 		/// Closes any open session, then stops routing DingoNet's log if no other NetLayer is attached.
 		void OnDetach() override;
-		/// Receives: pumps the session, raises its events, dispatches its game messages.
+		/// Receives: pumps the session, raises its events, dispatches its game messages, then applies
+		/// the NetScene's spawns, despawns, ownership changes and proxy poses.
 		void OnUpdate(float deltaTime) override;
-		/// Sends what this frame queued.
+		/// Sends what this frame queued, the NetScene's tracks included.
 		void OnLateUpdate(float deltaTime) override;
 
 		/// Hosts over UDP on every IPv4 address of this machine at port. Closes any open session first.
@@ -131,7 +136,12 @@ namespace Dingo::Networking
 		/// events and messages are then dropped.
 		void SetEventHandler(std::function<void(const Dingo::Net::Session::Event&)> handler) { m_EventHandler = std::move(handler); }
 
+		/// The NetScene made on this layer, or null.
+		NetScene* GetNetScene() const { return m_NetScene; }
+
 	private:
+		friend class NetScene;
+
 		bool Open(std::unique_ptr<Dingo::Net::Transport> transport, bool host);
 		std::unique_ptr<Dingo::Net::Transport> Condition(std::unique_ptr<Dingo::Net::Transport> transport) const;
 		void Fail(std::string error);
@@ -145,6 +155,7 @@ namespace Dingo::Networking
 		Dingo::Net::MessageRouter m_Router;
 		Dingo::Net::Session m_Session;
 		Dingo::Net::Transport* m_LoopbackHost = nullptr;
+		NetScene* m_NetScene = nullptr;
 		std::function<void(const Dingo::Net::Session::Event&)> m_EventHandler;
 		NetState m_State = NetState::Offline;
 		std::string m_LastError;

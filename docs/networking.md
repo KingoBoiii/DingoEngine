@@ -4,9 +4,10 @@ The networking module adds online play to a DingoEngine game on top of
 [DingoNet](https://github.com/KingoBoiii/DingoNet). It is opt-in: a game that does not ask for it
 builds, links and ships exactly as before.
 
-**Status:** in progress. In place: fetching DingoNet, opting a game in, and a `NetLayer` that hosts
-or joins a session, pumps it each frame and routes DingoNet's log into the engine log. Scene
-replication comes in later phases and is documented here when it lands.
+**Status:** in progress. In place: fetching DingoNet, opting a game in, a `NetLayer` that hosts
+or joins a session, pumps it each frame and routes DingoNet's log into the engine log, and a
+`NetScene` that replicates a Scene's entities over it. Player avatars, prediction and the showcase
+come in later phases and are documented here when they land.
 
 ## Versions
 
@@ -134,12 +135,77 @@ While a session is open the application keeps updating when minimised or unfocus
 the last session in the process closes, the setting goes back to what it was before the first one
 opened; a game that wants background updates for good sets them again after that.
 
+## NetScene
+
+`Dingo::Networking::NetScene` (`#include <DingoEngine/Networking/NetScene.h>`) replicates the
+entities of one Scene over a NetLayer's session, with DingoNet's `Replicator`. The host marks an
+entity with `Replicate`; every client builds it under the same UUID; its owner samples it on the
+Scene's fixed ticks and sends its track; every other peer draws it as a proxy, a little behind the
+host's clock.
+
+```cpp
+using namespace Dingo::Networking;
+
+NetScene replication(*net);                    // before Host or Join
+replication.RegisterKind(Kinds::Crate, NetKind{
+    .Spawn = [](Dingo::Scene& scene, const NetSpawn& spawn) {
+        return scene.Instantiate(*crate, { .Position = ReadPosition(spawn.Payload), .RootId = spawn.EntityId });
+    } });
+replication.Bind(scene);                       // a Scene with SceneParams::FixedTick
+
+// host, any time the session is open:
+NetId id = replication.Replicate(crateEntity, Kinds::Crate, payloadBytes);
+```
+
+- **Setup order.** Make the NetScene before `Host` or `Join`: its message ids (`0xE0`-`0xE7` by
+  default, `NetSceneParams::Replication.FirstMessageId`) and protocol go into the session's content
+  hash, so a peer without one is turned away. One NetScene per NetLayer. If the layer goes first
+  (the layer stack deletes layers in push order at exit), the NetScene stops replicating and
+  `GetReplicator` may no longer be called. `Bind` a Scene with `SceneParams::FixedTick` before the
+  session opens and `Unbind` before the Scene is destroyed or `Clear`ed (Clear does not report
+  destroyed entities).
+- **Kinds.** Register the same kinds on every peer. `NetKind::Spawn` runs on clients and must
+  return an entity with the UUID `NetSpawn::EntityId`: `CreateEntityWithUUID`, or a prefab with
+  `PrefabPlacement::RootId`, which gives every child the same UUID on every peer. A client whose
+  Scene already holds that UUID (both peers loaded the same scene file) adopts that entity and
+  skips Spawn. `NetSpawn::Payload` carries the host's bytes from `Replicate`.
+- **Tracks.** By default a track is the root's `Transform3DComponent` local position and rotation
+  (identity without one; 13 bytes: centimetre positions up to about ±83 km and a 32-bit rotation), sampled at
+  `SendRate` (20 per second) on fixed ticks and drawn on proxies between samples, `RenderDelay`
+  behind (default two send intervals). `NetKind::WriteTrack` and `ReadTrack` add up to 242 bytes of
+  the game's own (animation state, health; 255 without the pose); `ReadTrack` gets the newest
+  sample that has reached the render time, when it is newer than the last one read, and samples
+  passed over in between are skipped. Replicate roots: a proxy's pose is applied as a world pose. `SendPose = false` sends only those bytes. An inactive entity
+  (`IsActiveInHierarchy` false) is not sampled, so its proxy holds still.
+- **Bodies.** A proxy's Dynamic `RigidBody3DComponent` body is switched to Kinematic and moved on
+  fixed ticks with `MoveKinematic`, so local bodies and controllers still collide with it. When
+  this peer gains ownership the body goes back to Dynamic with the velocity its track had, and
+  simulates from there.
+- **Ownership.** `RequestOwnership` asks the host (answer: an `OwnerChanged` or
+  `OwnershipDenied` event); `ReleaseOwnership` gives it back; `Owns` and `OwnerOf` read it. Tracks
+  a former owner sent before the change are dropped by DingoNet. `Replication.AllowTransfer` and
+  `MinHold` decide contested requests on the host.
+- **Despawn.** Destroying a replicated entity on the host despawns it everywhere; clients get a
+  `Despawning` event, then the entity is destroyed. Destroying one on a client only stops tracking
+  it there. The host's `Unbind` despawns every replicated entity on the clients.
+- **Events** (`SetEventHandler`, raised in `NetLayer::OnUpdate`): `Synced` (client: the host's world
+  arrived, the Scene's tick is the host's, `Settings` holds the game's `WriteWorldSettings` bytes;
+  host: a seat finished joining), `OwnerChanged`, `OwnershipDenied`, `Reclaimed` (host: a leaving
+  seat's object came back) and `Despawning`. The handler may `Close()` the layer.
+- **Session end.** The replicated entities stay in the Scene; the NetScene forgets them and gives
+  switched bodies their authored type back.
+- **Counters.** `GetReplicator()` exposes DingoNet's sync state and drop counters
+  (`DroppedStaleOwner`, `DroppedNotOwner`, ...).
+
 ## Tests
 
 `Dingo-NetTests` (`modules/Networking/test/`) is a doctest program, generated only when the DingoNet
 package is present. It runs loopback sessions on a simulated clock: a connect with a message each
 way, a host that closes, a silent host that times its client out within 6 s, bad loopback joins, and
-the log routing.
+the log routing. The NetScene cases run two headless Scenes with 100 ms lag and 5% loss each way: a
+spawn with its payload, a despawn, a proxy at a steady lag behind a moving entity, stale tracks
+dropped after an ownership change, an inactive entity, a prefab's UUIDs, track bytes on entities without a `Transform3DComponent` whose `ReadTrack`
+destroys them, and a Dynamic body handed from host to client.
 
 ```sh
 make -j"$(nproc)" config=debug Dingo-NetTests
