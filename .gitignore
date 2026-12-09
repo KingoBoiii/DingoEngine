@@ -64,6 +64,8 @@ Intermediates/
 
 # The DingoNet package and the zip cache, from scripts/fetch-dingonet.ps1 / .sh
 /vendor/DingoNet/
+# The Steamworks SDK the owner places for useDingoNetworking{ steam = true } (never redistributed)
+/vendor/steam/
 /vendor/cache/
 
 # Visual Studio 2015/2017 cache/options directory

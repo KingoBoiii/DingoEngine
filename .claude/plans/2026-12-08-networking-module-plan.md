@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3 done 2026-12-09; next: P4
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3, P4 done 2026-12-09; next: P5
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -462,6 +462,14 @@ Rules for every phase:
   - the LAN browser finds the host on localhost;
   - a no-SDK build succeeds on both OSes.
 - Steam with a real SDK is owner-only (see Risks).
+
+**As built (P4, 2026-12-09):**
+- **API** (owner-approved before coding): UDP `Host`/`Join` and the Conditioner params already existed from P2. Added to `NetParams`: `LanPort` (27961; 0 = no advertising), `LanQueryAddress` (broadcast; tests use 127.0.0.1), `BeforePoll` (runs before the session pump, for `SteamAPI_RunCallbacks`). Added to `NetLayer`: `GetPort` (the bound UDP port, so tests host on 0), `SetLanGameData`, `StartBrowse`/`StopBrowse`/`IsBrowsing`/`GetLanHosts`, and `Host(unique_ptr<Transport>)`/`Join(unique_ptr<Transport>)` so the game hands in `HostOnline`/`JoinOnline`'s transport. The module stays Steam-free.
+- **LAN**: a UDP `Host` opens a `LanHost` and refreshes its status (seats, accepting, game data) every `OnUpdate`; a LAN port that won't open only warns and leaves the reason in `GetLastError`. The browser is polled in `OnUpdate` even offline and is stopped by every Host/Join. The browser's hash is fixed at `StartBrowse` (make the NetScene first).
+- **Steam premake**: `useDingoNetworking{ steam = true }` with `--steam-sdk=` / `--no-steam`; SDK found = `vendor/DingoNet/steam/*.cpp` compiled into the game, `DE_NET_STEAM=1`, `steam_api64`/`libsteam_api.so` linked and copied beside the exe (Linux rpath `$ORIGIN`); otherwise `DE_NET_STEAM=0` and "Steam: off (...)". An explicit `--steam-sdk=` that isn't an SDK errors. `/vendor/steam/` is gitignored. `Dingo-NetTests` uses `steam = true`, so with an SDK it also runs a HostOnline/JoinOnline-falls-back-to-UDP case (owner-only, not run).
+- **Tests** (4 new, `NetTransportTests.cpp`, real sockets and time): UDP host/join + messages on 127.0.0.1, LAN browse finds and joins the host (LAN port 37961, not the default), advertising off + null-transport overloads, `DE_NET_STEAM == 0` without an SDK. 17/17 on Windows and Linux; full Linux `make config=debug` builds.
+- **Review (fresh-reviewer)**: no High. M1 (a mistyped `--steam-sdk` silently built without Steam) now errors; M2 (a taken LAN test port failed as a 5 s timeout) now fails at once with the reason. Lows: `LanPort = 0` browsing the default and the NetScene-before-browse rule documented (L3, L4); `filter {}` at the top of `useDingoNetworking` (L5); limited broadcast leaving through one adapter documented (L6); the Steam test case is unverified without an SDK (L7, owner-only).
+- **Not verified**: Doxygen (none on Windows; WSL's dpkg is mid-interrupted, left alone) — the PR's API reference workflow checks it; the `DE_NET_STEAM=1` build.
 
 ### P5: Hearthvale co-op, no late join (Opus for the authority split, then Sonnet; reviewer: engine-reviewer)
 - Players join before day 1 starts.

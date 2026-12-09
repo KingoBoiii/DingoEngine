@@ -1,13 +1,16 @@
 #pragma once
 #include <DingoEngine/Core/Layer.h>
 
+#include <DingoNet/LanDiscovery.h>
 #include <DingoNet/Messages.h>
 #include <DingoNet/Session.h>
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 /// The opt-in networking module on DingoNet: a NetLayer per peer (docs/networking.md).
 namespace Dingo::Networking
@@ -46,6 +49,16 @@ namespace Dingo::Networking
 		float JitterMs = 0.0f;
 		/// Percentage (0-100) of unreliable packets this peer sends that are dropped.
 		float LossPercent = 0.0f;
+		/// The port LAN browsers query: Host answers on it, StartBrowse asks it. 0 turns Host's
+		/// advertising off, and StartBrowse then asks the default port. A second host on one machine
+		/// needs its own.
+		uint16_t LanPort = Dingo::Net::LAN_DEFAULT_PORT;
+		/// Where StartBrowse sends its query: the broadcast address asks the whole LAN, a test names
+		/// "127.0.0.1".
+		std::string LanQueryAddress = "255.255.255.255";
+		/// Called in OnUpdate right before the session is pumped, while a session is open; a Steam game
+		/// runs SteamAPI_RunCallbacks here so it shares the thread and order of the transport's Poll.
+		std::function<void()> BeforePoll;
 		/// The session's time source; null reads std::chrono::steady_clock. Tests drive it to
 		/// simulate time.
 		std::function<std::chrono::steady_clock::time_point()> Clock;
@@ -93,13 +106,22 @@ namespace Dingo::Networking
 		/// Sends what this frame queued, the NetScene's tracks included.
 		void OnLateUpdate(float deltaTime) override;
 
-		/// Hosts over UDP on every IPv4 address of this machine at port. Closes any open session first.
-		/// False, with the reason in GetLastError and the log, if the port can't be opened.
+		/// Hosts over UDP on every IPv4 address of this machine at port (0 lets the system choose;
+		/// GetPort reports it), and answers LAN browsers on NetParams::LanPort. Closes any open session
+		/// and stops browsing first. False, with the reason in GetLastError and the log, if the port
+		/// can't be opened. A LAN port that can't be opened only warns: the session still runs, and
+		/// GetLastError holds the reason.
 		bool Host(uint16_t port = DEFAULT_PORT);
 		/// Joins the host at address (an IPv4 address or host name) over UDP. Closes any open session
-		/// first. The state is Joining until the host seats us. False, with the reason in GetLastError
-		/// and the log, if the address can't be used.
+		/// and stops browsing first. The state is Joining until the host seats us. False, with the
+		/// reason in GetLastError and the log, if the address can't be used.
 		bool Join(const std::string& address, uint16_t port = DEFAULT_PORT);
+		/// Hosts over a transport the game made, such as DingoNet's HostOnline for Steam. The layer's
+		/// lag, jitter and loss still apply; there is no LAN advertising. False if transport is null.
+		bool Host(std::unique_ptr<Dingo::Net::Transport> transport);
+		/// Joins over a transport the game made, such as DingoNet's JoinOnline for Steam. False if
+		/// transport is null.
+		bool Join(std::unique_ptr<Dingo::Net::Transport> transport);
 		/// Hosts an in-process session other NetLayers join with JoinLoopback. Closes any open session
 		/// first. Always succeeds.
 		bool HostLoopback();
@@ -117,9 +139,27 @@ namespace Dingo::Networking
 		int GetLocalSeat() const { return m_Session.LocalSlot(); }
 		/// Seats taken, ours included; 0 when not seated.
 		int GetSeatedCount() const;
-		/// Why the last Host or Join failed or the last joined session ended; empty after a session
-		/// opens.
+		/// Why the last Host, Join or StartBrowse failed or the last joined session ended; empty after
+		/// a session opens.
 		const std::string& GetLastError() const { return m_LastError; }
+		/// The UDP port Host bound, or 0 when not hosting over UDP.
+		uint16_t GetPort() const { return m_Port; }
+
+		/// Bytes a hosted session shows LAN browsers beside its name and seats, such as a map name; at
+		/// most Dingo::Net::LAN_MAX_GAME_DATA, cut beyond that. Kept across sessions.
+		void SetLanGameData(std::vector<uint8_t> data);
+		/// Starts listing the hosts that answer on NetParams::LanPort, asking once a second. Only
+		/// hosts with this layer's Protocol and ContentHash can be joined (LanHostInfo says which
+		/// match); make the NetScene first, since it changes the hash. False, with the reason in
+		/// GetLastError, if the socket can't be opened.
+		bool StartBrowse();
+		/// Stops listing hosts and clears the list. Host and Join stop browsing too.
+		void StopBrowse();
+		/// True between StartBrowse and StopBrowse.
+		bool IsBrowsing() const { return m_Browser != nullptr; }
+		/// The hosts heard from, in the order first seen, refreshed in OnUpdate; a host silent for 3 s
+		/// drops off. Join one with Join(info.Address, info.GamePort).
+		const std::vector<Dingo::Net::LanHostInfo>& GetLanHosts() const;
 
 		/// The DingoNet session, for game messages (Send, Broadcast) and seat details (NameOf,
 		/// RttMs). Open and close sessions through this layer, not on the session itself.
@@ -144,6 +184,7 @@ namespace Dingo::Networking
 
 		bool Open(std::unique_ptr<Dingo::Net::Transport> transport, bool host);
 		std::unique_ptr<Dingo::Net::Transport> Condition(std::unique_ptr<Dingo::Net::Transport> transport) const;
+		void Advertise();
 		void Fail(std::string error);
 		void HandleEvent(const Dingo::Net::Session::Event& e);
 		void Ended();
@@ -155,6 +196,10 @@ namespace Dingo::Networking
 		Dingo::Net::MessageRouter m_Router;
 		Dingo::Net::Session m_Session;
 		Dingo::Net::Transport* m_LoopbackHost = nullptr;
+		std::unique_ptr<Dingo::Net::LanHost> m_LanHost;
+		std::unique_ptr<Dingo::Net::LanBrowser> m_Browser;
+		std::vector<uint8_t> m_LanGameData;
+		uint16_t m_Port = 0;
 		NetScene* m_NetScene = nullptr;
 		std::function<void(const Dingo::Net::Session::Event&)> m_EventHandler;
 		NetState m_State = NetState::Offline;

@@ -105,10 +105,20 @@ namespace Dingo::Networking
 
 	void NetLayer::OnUpdate(float)
 	{
+		if (m_Browser)
+			m_Browser->Poll();
+
 		if (m_State == NetState::Offline)
 			return;
 
 		const uint64_t serial = m_SessionSerial;
+		if (m_Params.BeforePoll)
+		{
+			const auto beforePoll = m_Params.BeforePoll;
+			beforePoll();
+			if (m_SessionSerial != serial)
+				return;
+		}
 		if (m_Session.Active())
 			m_Session.Update();
 
@@ -141,6 +151,8 @@ namespace Dingo::Networking
 
 		if (m_State != NetState::Offline && !m_Session.Active())
 			Ended();
+		else if (m_LanHost)
+			Advertise();
 	}
 
 	void NetLayer::OnLateUpdate(float)
@@ -156,6 +168,7 @@ namespace Dingo::Networking
 	bool NetLayer::Host(uint16_t port)
 	{
 		Close();
+		StopBrowse();
 		std::string error;
 		std::unique_ptr<Net::UdpTransport> transport = Net::UdpTransport::Listen("0.0.0.0", port, error);
 		if (!transport)
@@ -163,12 +176,58 @@ namespace Dingo::Networking
 			Fail(std::format("Can't host on port {}: {}", port, error));
 			return false;
 		}
+		const uint16_t boundPort = transport->GetPort();
+		if (!Open(std::move(transport), true))
+			return false;
+		m_Port = boundPort;
+
+		if (m_Params.LanPort == 0)
+			return true;
+		Net::LanHostParams lan;
+		lan.Port = m_Params.LanPort;
+		lan.Protocol = m_Params.Protocol;
+		lan.ContentHash = m_Session.GetParams().ContentHash;
+		lan.GamePort = m_Port;
+		lan.Name = m_Params.PlayerName;
+		m_LanHost = Net::LanHost::Open(lan, error);
+		if (!m_LanHost)
+		{
+			m_LastError = std::format("Hosting, but LAN browsers can't see this session: port {}: {}", m_Params.LanPort, error);
+			DE_WARN_TAG("Net", "{}", m_LastError);
+			return true;
+		}
+		Advertise();
+		return true;
+	}
+
+	bool NetLayer::Host(std::unique_ptr<Net::Transport> transport)
+	{
+		Close();
+		StopBrowse();
+		if (!transport)
+		{
+			Fail("Can't host: no transport");
+			return false;
+		}
 		return Open(std::move(transport), true);
+	}
+
+	bool NetLayer::Join(std::unique_ptr<Net::Transport> transport)
+	{
+		Close();
+		StopBrowse();
+		if (!transport)
+		{
+			Fail("Can't join: no transport");
+			return false;
+		}
+		return Open(std::move(transport), false);
 	}
 
 	bool NetLayer::Join(const std::string& address, uint16_t port)
 	{
 		Close();
+		StopBrowse();
 		std::string error;
 		std::unique_ptr<Net::UdpTransport> transport = Net::UdpTransport::Connect(address, port, error);
 		if (!transport)
@@ -182,6 +241,7 @@ namespace Dingo::Networking
 	bool NetLayer::HostLoopback()
 	{
 		Close();
+		StopBrowse();
 		std::unique_ptr<Net::LoopbackTransport> transport = Net::LoopbackTransport::Listen();
 		Net::LoopbackTransport* listener = transport.get();
 		if (!Open(std::move(transport), true))
@@ -198,6 +258,7 @@ namespace Dingo::Networking
 			return false;
 		}
 		Close();
+		StopBrowse();
 		if (!host.m_LoopbackHost || host.m_State != NetState::Hosting || !host.m_Session.Active())
 		{
 			Fail("Can't join over loopback: that NetLayer is not hosting a loopback session");
@@ -225,6 +286,56 @@ namespace Dingo::Networking
 	int NetLayer::GetSeatedCount() const
 	{
 		return m_Session.Connected() ? m_Session.SeatedCount() : 0;
+	}
+
+	void NetLayer::SetLanGameData(std::vector<uint8_t> data)
+	{
+		if (data.size() > Net::LAN_MAX_GAME_DATA)
+			data.resize(Net::LAN_MAX_GAME_DATA);
+		m_LanGameData = std::move(data);
+		if (m_LanHost)
+			Advertise();
+	}
+
+	bool NetLayer::StartBrowse()
+	{
+		StopBrowse();
+		Net::LanBrowserParams params;
+		params.Port = m_Params.LanPort == 0 ? Net::LAN_DEFAULT_PORT : m_Params.LanPort;
+		params.QueryAddress = m_Params.LanQueryAddress;
+		params.Protocol = m_Params.Protocol;
+		params.ContentHash = m_NetScene ? Net::WithReplication(m_Params.ContentHash, m_NetScene->GetReplicationParams()) : m_Params.ContentHash;
+		params.Clock = m_Params.Clock;
+		std::string error;
+		m_Browser = Net::LanBrowser::Open(params, error);
+		if (!m_Browser)
+		{
+			Fail(std::format("Can't browse the LAN: {}", error));
+			return false;
+		}
+		return true;
+	}
+
+	void NetLayer::StopBrowse()
+	{
+		m_Browser.reset();
+	}
+
+	const std::vector<Net::LanHostInfo>& NetLayer::GetLanHosts() const
+	{
+		static const std::vector<Net::LanHostInfo> s_None;
+		return m_Browser ? m_Browser->Hosts() : s_None;
+	}
+
+	void NetLayer::Advertise()
+	{
+		Net::LanHostStatus status;
+		status.SeatsTaken = (std::max)(1, GetSeatedCount());
+		status.SeatsMax = m_Session.MaxSlots();
+		status.Accepting = m_Session.IsAccepting() && GetSeatedCount() < m_Session.MaxSlots();
+		status.GameData = m_LanGameData;
+		m_LanHost->SetStatus(status);
+		m_LanHost->Poll();
 	}
 
 	bool NetLayer::Open(std::unique_ptr<Net::Transport> transport, bool host)
@@ -308,6 +419,8 @@ namespace Dingo::Networking
 	{
 		m_State = NetState::Offline;
 		m_LoopbackHost = nullptr;
+		m_LanHost.reset();
+		m_Port = 0;
 		if (m_NetScene)
 			m_NetScene->SessionEnded();
 		ReleaseBackgroundUpdates();

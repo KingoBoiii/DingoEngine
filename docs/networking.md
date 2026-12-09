@@ -64,6 +64,38 @@ project "MyGame"
   relinks every game that uses it. A new pin is safe too: the fetch stamps DingoNet's headers, so
   everything that includes them recompiles.
 
+### Steam
+
+`useDingoNetworking{ steam = true }` also builds DingoNet's Steam transports into the game when a
+Steamworks SDK is found. Steam's licence forbids redistributing the SDK, so no script fetches it:
+place it yourself at `vendor/steam` (with `public/` and `redistributable_bin/`), or point premake at
+it with `--steam-sdk=<path>`.
+
+- **SDK found**: the game compiles `vendor/DingoNet/steam/*.cpp`, gets that folder and the SDK's
+  `public/` on its include path, defines `DE_NET_STEAM=1`, links `steam_api64` (Windows) or
+  `libsteam_api.so` (Linux, found beside the executable through `$ORIGIN`), and copies the
+  redistributable next to the executable. premake prints `Steam: on (<path>)`.
+- **No SDK, or `--no-steam`**: `DE_NET_STEAM=0`, nothing Steam is compiled, and the build succeeds
+  with LAN and direct IP only. premake prints `Steam: off (no SDK at vendor/steam)`. A
+  `--steam-sdk=` path without a usable SDK stops premake instead, so a typo never ships a build
+  without Steam.
+
+The module itself never touches Steam. The game makes the transport with DingoNet's `HostOnline` /
+`JoinOnline` (`#include <OnlineTransport.h>`; Steam when it is up, UDP otherwise) and hands it to the
+layer, and pumps Steam's callbacks from `NetParams::BeforePoll`, on the same thread and just before
+the transport's `Poll`:
+
+```cpp
+#if DE_NET_STEAM
+params.BeforePoll = [] { SteamAPI_RunCallbacks(); };
+// ...
+net->Host(Dingo::Net::HostOnline(SteamNetworkingSockets(), SteamNetworkingUtils(), allowed, NetLayer::DEFAULT_PORT));
+net->Join(Dingo::Net::JoinOnline(SteamNetworkingSockets(), SteamNetworkingUtils(), lobbyOwner, Dingo::Net::OnlineAddress{ address, NetLayer::DEFAULT_PORT }));
+#endif
+```
+
+Destroy the NetLayer's session (`Close()`) before `SteamAPI_Shutdown()`. Lobbies stay in the game.
+
 ## NetLayer
 
 `Dingo::Networking::NetLayer` (`#include <DingoEngine/Networking/NetLayer.h>`) is one peer of a
@@ -92,10 +124,12 @@ if (!net->Host())                       // or net->Join("192.168.1.20")
   after every layer's `OnUpdate`, sends what was queued so far, so send from the game's `OnUpdate`:
   that leaves the same frame. Layers run `OnLateUpdate` in push order, so a send from the game's
   own `OnLateUpdate` leaves a frame later.
-- **Sessions.** `Host(port)` and `Join(address, port)` use UDP (default port 27960);
-  `HostLoopback()` and `JoinLoopback(host)` run an in-process session between NetLayers in one
-  program, for tests and split-screen. Each closes any open session first. `Close()` says goodbye and
-  goes `Offline` without raising an event.
+- **Sessions.** `Host(port)` and `Join(address, port)` use UDP (default port 27960; `Host(0)` lets
+  the system pick and `GetPort()` reports it); `HostLoopback()` and `JoinLoopback(host)` run an
+  in-process session between NetLayers in one program, for tests and split-screen; `Host(transport)`
+  and `Join(transport)` take a transport the game made, such as Steam's (see [Steam](#steam)). Each
+  closes any open session and stops browsing first. `Close()` says goodbye and goes `Offline`
+  without raising an event.
 - **State.** `GetState()` is `Offline`, `Hosting`, `Joining` or `Joined`. `GetLocalSeat()` is 0 when
   hosting and -1 until seated. A client that is turned away or loses its host goes `Offline`, with
   the reason ("Host left", "Connection lost (timeout)", "Turned away: ...") in `GetLastError()` and
@@ -107,6 +141,28 @@ if (!net->Host())                       // or net->Join("192.168.1.20")
 - **The event handler** may `Close()` or open a new session; that frame's remaining events and
   messages are dropped.
 
+### LAN discovery
+
+A UDP `Host` also answers LAN browsers on `NetParams::LanPort` (27961) with its name, seats,
+whether it accepts players, and up to 256 bytes from `SetLanGameData` (a map name, say). If that
+port can't be opened the session still runs; the reason is logged and left in `GetLastError()`.
+`LanPort = 0` turns advertising off.
+
+```cpp
+net->StartBrowse();                       // asks once a second, from OnUpdate
+for (const Dingo::Net::LanHostInfo& host : net->GetLanHosts())
+    if (host.ProtocolMatches && host.ContentMatches && host.Accepting)
+        ShowRow(host.Name, host.SeatsTaken, host.SeatsMax);
+// on click:
+net->Join(host.Address, host.GamePort);   // stops browsing
+```
+
+A host silent for 3 s drops off the list; `StopBrowse()` clears it. The browser asks the broadcast
+address `255.255.255.255`, which leaves through the default network adapter only, so a machine on
+two networks may miss hosts on the other; set `LanQueryAddress` to ask one machine or subnet (the
+tests use `127.0.0.1`). The match flags compare against the hash at `StartBrowse`, so make the
+`NetScene` before browsing.
+
 ### NetParams
 
 | Field | Default | Meaning |
@@ -117,6 +173,9 @@ if (!net->Host())                       // or net->Join("192.168.1.20")
 | `Build` | "" | Build text shown in the log when a client is turned away. |
 | `Timeout` | 5 s | Silence before a peer is dropped; also the handshake's limit. At least 0.5 s. |
 | `LagMs`, `JitterMs`, `LossPercent` | 0 | Simulated bad network on what this peer sends (a DingoNet Conditioner). |
+| `LanPort` | 27961 | Where a host answers LAN browsers and browsers ask; 0 turns a host's advertising off (browsers then ask 27961). |
+| `LanQueryAddress` | "255.255.255.255" | Where `StartBrowse` sends its query. |
+| `BeforePoll` | null | Called in `OnUpdate` just before the session is pumped, while one is open (Steam's callbacks). |
 | `Clock` | steady_clock | The session's time source; tests drive it to simulate time. |
 
 Changed params apply at the next `Host` or `Join`.
@@ -205,7 +264,11 @@ way, a host that closes, a silent host that times its client out within 6 s, bad
 the log routing. The NetScene cases run two headless Scenes with 100 ms lag and 5% loss each way: a
 spawn with its payload, a despawn, a proxy at a steady lag behind a moving entity, stale tracks
 dropped after an ownership change, an inactive entity, a prefab's UUIDs, track bytes on entities without a `Transform3DComponent` whose `ReadTrack`
-destroys them, and a Dynamic body handed from host to client.
+destroys them, and a Dynamic body handed from host to client. The transport cases use real UDP
+sockets on `127.0.0.1` in real time: a host and client exchanging messages, the LAN browser finding
+a host (on port 37961, not the default) and joining it, a host with advertising off, and the
+transport overloads. Built with a Steamworks SDK, one more case checks that `HostOnline` /
+`JoinOnline` fall back to UDP while Steam is down.
 
 ```sh
 make -j"$(nproc)" config=debug Dingo-NetTests

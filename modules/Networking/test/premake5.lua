@@ -54,4 +54,4 @@ project "Dingo-NetTests"
     filter {}
 
     copyAssimpRuntime()
-    useDingoNetworking()
+    useDingoNetworking{ steam = true }
