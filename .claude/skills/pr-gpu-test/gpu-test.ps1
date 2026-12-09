@@ -40,6 +40,9 @@ $knownErrors = [ordered]@{
     "AudioEngine::CreateBus: a bus needs a name" = "expected: Audio Bus Test's unnamed bus"
     "AudioEngine::CreateBus: the parent of bus 'Bus Check Child' is destroyed" = "expected: Audio Bus Test's destroyed parent"
     "AudioEngine::CreateStream: invalid stream \(" = "expected: Audio Bus Test's invalid stream formats"
+    "AudioEngine::StartCapture: invalid capture \(" = "expected: Audio Capture Test's invalid capture formats"
+    "AudioEngine::SetCaptureDevice: not capturing; call StartCapture first" = "expected: Audio Capture Test's device switch before start"
+    "AudioEngine::SetCaptureDevice: 'not-a-device' is not a capture device id" = "expected: Audio Capture Test's unknown device id"
     "AssetManager: can't open package '.*pack-test.*\.dpak'" = "expected: Pack Test's wrong-key, missing and damaged packages"
     "Package 'damaged\.dpak': 'textures/container\.jpg' is damaged \(CRC mismatch\)" = "expected: Pack Test's damaged entry"
     "SaveData: cannot read a save: '.*check-saves.(store|slots).slot\d+\.json': \[json\.exception\.parse_error" = "expected: Hearthvale --check's damaged-save checks"
@@ -65,8 +68,12 @@ function Write-Jobs([string]$path, [string[]]$lines) {
 }
 
 function Start-Runner([string]$jobsFile, [string]$key) {
-    Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$runner`"", "-Jobs", "`"$jobsFile`"", "-OutDir", "`"$out\$key`"", "-Desk", "DingoGpu$Tag$key" `
-        -RedirectStandardOutput (Join-Path $root "runner-$key.txt") -RedirectStandardError (Join-Path $root "runner-$key.err")
+    # CreateNoWindow gives the runner a console with no window. -WindowStyle Hidden does not:
+    # with Windows Terminal as the default terminal the console opens on the owner's screen.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo "powershell.exe"
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -Command `"& '$runner' -Jobs '$jobsFile' -OutDir '$out\$key' -Desk 'DingoGpu$Tag$key' > '$(Join-Path $root "runner-$key.txt")' 2> '$(Join-Path $root "runner-$key.err")'`""
+    [System.Diagnostics.Process]::Start($psi)
 }
 
 if (-not $ReportOnly) {
@@ -84,12 +91,18 @@ if (-not $ReportOnly) {
         $n = ($e -split '\|')[0]
         if (-not (Test-Path (Join-Path $bin "$n\$n.exe"))) { throw "missing $n.exe: build examples\$n ($Config) first" }
     }
+    # The private desktop hides windows, not sound: refuse any exe built before --mute existed.
+    $exes = @(); if ($Tests.Count) { $exes += $testExe }
+    foreach ($e in $Examples) { $n = ($e -split '\|')[0]; $exes += (Join-Path $bin "$n\$n.exe") }
+    foreach ($x in ($exes | Select-Object -Unique)) {
+        if (-not ([System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($x)).Contains("Audio output muted (--mute)"))) { throw "$x has no --mute support: merge master (or the mute flag) into this build first; runs must be silent" }
+    }
     if (Test-Path $out) { Remove-Item -Recurse -Force $out }
     Get-ChildItem $root -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "jobs-*.txt" -or $_.Name -like "runner-*" } | Remove-Item -Force
     New-Item -ItemType Directory -Force $out | Out-Null
 
     foreach ($api in $Apis) {
-        $g = if ($api -eq "vulkan") { "" } else { "--graphics=$api" }
+        $g = if ($api -eq "vulkan") { "--mute" } else { "--graphics=$api --mute" }
         $db = if ($api -eq "dx12") { "1" } else { "0" }
         $jobs = @(); $names = @{}
         foreach ($t in $Tests) {
