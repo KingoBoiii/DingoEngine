@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3, P4, P5a, P5b, P7 done 2026-12-09 (P7 before P6, owner's call); next: P6 (waits for DingoNet G1–G3), then the `net-v0.1.0` tag after engine v1.6.0
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3, P4, P5a, P5b, P7 done 2026-12-09 (P7 before P6, owner's call); next: P6 (waits for DingoNet G1–G3, filed as DingoNet #28–#30 on 2026-12-09), then the `net-v0.1.0` tag after engine v1.6.0
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -540,19 +540,19 @@ Rules for every phase:
 - **Results (Debug).** Windows: soak 8/8 (14 day rolls, 201 compares, 0 mismatches, 0 disconnects, 259 s wall time, before the review fixes); after the fixes headless `--check` 913/0 and `--net-loopback=4 --seconds=120` 8/8. Linux (WSL, after the fixes): build clean, `Dingo-NetTests` 17/17, headless `--check` 913/0, `--net-loopback=4 --seconds=120` 8/8 (39 compares, 0 mismatches). The CI soak step itself first runs on master.
 - **Left.** The `net-v0.1.0` tag and the ROADMAP "Released" line wait for engine v1.6.0. H5 (two machines over a real LAN), DX11/DX12 and the Steamworks SDK build are the owner's.
 
-## DingoNet issues (drafts, to file in KingoBoiii/DingoNet)
+## DingoNet issues (G1–G3 filed 2026-12-09 as KingoBoiii/DingoNet #28–#30; G4–G5 still drafts)
 
-**G1. `Replicator::SetState(NetId, std::span<const uint8_t>)`: mutable per-object state for late join**
+**G1 (DingoNet #28). `Replicator::SetState(NetId, std::span<const uint8_t>)`: mutable per-object state for late join**
 - **Why:** initial bytes are immutable after `Spawn` (`Replication.h:125`). A joiner gets stale spawn state, and any per-object state that changes (a crop, a building's contents) has no snapshot home. Games end up writing their own snapshot protocol, which is what Headstone's `SnapshotSync.h` does.
 - **API:** `void SetState(NetId, std::span<const uint8_t>)`, owner or host only. It replaces the bytes sent in the late-join snapshot, and a `StateChanged` event tells current peers (optional, flag in `ReplicationParams`).
 - **Target:** v0.5.x if additive with no protocol bump; otherwise v0.6.
 
-**G2. Reliable game messages ordered after a joiner's snapshot**
+**G2 (DingoNet #29). Reliable game messages ordered after a joiner's snapshot**
 - **Why:** deltas sent while a joiner's chunked snapshot is in flight can arrive before it or be lost to it. A host-authoritative game can't tell which deltas the snapshot already includes.
 - **API:** `Replicator::SendOrdered(seat, msg)` and `BroadcastOrdered(msg)`. They queue per joiner until its snapshot completes, then deliver in order. Or `Replicator::SnapshotBarrier(seat)` returns a sequence number that the game tags its deltas with.
 - **Target:** v0.6 (changes the replication protocol, `k_ReplicationProtocol` 3 → 4).
 
-**G3. World settings larger than 64 KB**
+**G3 (DingoNet #30). World settings larger than 64 KB**
 - **Why:** `WriteWorldSettings` output is capped at 65000 B (`docs/replication.md:42`). Hearthvale's 96×96 grid (`GameTuning.h:16`, `TileGrid.h:22-53`) is about 120 KB raw.
 - **API:** the cap lifts to a `ReplicationParams::MaxWorldSettingsBytes` (default 1 MiB), sent through the existing `ChunkBytes` chunking. Or a `WriteWorldSettings` overload taking a `ByteSink` that may stream in parts.
 - **Target:** v0.5.x if chunking already covers settings; otherwise v0.6.
