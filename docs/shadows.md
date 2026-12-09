@@ -273,8 +273,9 @@ shows the sun only, not point or spot lights.
   so a caster outside the view still casts into it.
 - **One atlas, one draw per batch.** Every cascade and every light's view is a tile of one depth
   texture, and every batch is drawn into all of them at once: the shadow pass draws it instanced, one
-  instance per tile, with clip distances at each tile's edges. A mesh the lit pass instances (v1.0) is drawn
-  the same way, its copies times the tiles in one draw. Skinned meshes are skinned again for it, so a skinned instance
+  instance per tile its bounds reach (a batch's bounds hold all its meshes, so a batch spread over the
+  scene still reaches most tiles), with clip distances at each tile's edges. A mesh the lit pass instances
+  (v1.0) is drawn the same way, its copies times the tiles they reach together in one draw. Skinned meshes are skinned again for it, so a skinned instance
   draws from the same skin arena once more, pushing its base again.
   The clip distances need Vulkan's `shaderClipDistance`; on a GPU without it
   (`GraphicsContext::SupportsClipDistance()` false) no shadows are drawn and Renderer3D warns once.
@@ -300,7 +301,7 @@ shows the sun only, not point or spot lights.
   local lights'). The second keeps the farthest light-facing surface between the atlas's and
   that one: the lowest caster. A cascade's key holds whether its layer was drawn, so a kept tile's
   layer is never stale.
-- **Cost.** The shadow pass draws every casting batch's vertices once per cascade. Since v1.0 a
+- **Cost.** The shadow pass draws every casting batch's vertices once per redrawn tile it reaches. Since v1.0 a
   caster only enters it when its bounds reach a cascade or a casting light's view (and the light's
   caster groups), and the bounds of every caster still set each cascade's depth range, culled or
   not; `Statistics::CulledCasters` counts what was left out (a scene whose tiles are all kept draws

@@ -14,7 +14,16 @@ struct ShadowView
 layout(std140, binding = 0) uniform ShadowViews
 {
 	ShadowView Views[MAX_SHADOW_VIEWS];
+	uvec4 ViewLists[256]; // one byte per entry: a slot of Views; an atlas draw's instances read their run of it
 };
+
+// Byte entry of ViewLists. The components are picked by branches, not an index, so FXC needs no dynamic cbuffer indexing.
+uint ShadowListView(uint entry)
+{
+	uvec4 words = ViewLists[entry >> 4u];
+	uint word = (entry & 8u) != 0u ? ((entry & 4u) != 0u ? words.w : words.z) : ((entry & 4u) != 0u ? words.y : words.x);
+	return (word >> ((entry & 3u) << 3u)) & 0xFFu;
+}
 
 // As in Renderer3D_Lit.glsl: written out under precise, so every variant projects to the same bits.
 vec4 ProjectPosition(mat4 viewProjection, vec4 position)
