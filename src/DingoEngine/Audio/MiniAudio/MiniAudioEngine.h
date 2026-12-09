@@ -7,6 +7,12 @@ namespace Dingo
 
 	namespace Internal { struct MiniAudioData; struct SoundSlot; struct MiniAudioStream; struct MiniAudioCapture; }
 
+	namespace Internal
+	{
+		// Silences the playback device itself, under the master volume, so nothing the game sets can unmute it.
+		void MuteAudioOutput(AudioEngine& engine);
+	}
+
 	// miniaudio implementation of the AudioEngine interface. miniaudio is fully hidden
 	// behind an opaque pointer (Internal::MiniAudioData) — no miniaudio type appears in
 	// this header; every ma_* type and call is confined to MiniAudioEngine.cpp and the
@@ -114,6 +120,8 @@ namespace Dingo
 		void ApplyBusVolume(std::uint32_t index);
 
 	private:
+		friend void Internal::MuteAudioOutput(AudioEngine& engine);
+
 		Internal::MiniAudioData* m_Data = nullptr;
 		SoundAttenuation m_DefaultAttenuation;
 	};

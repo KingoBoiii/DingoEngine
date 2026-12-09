@@ -913,6 +913,17 @@ namespace Dingo
 			ApplyAttenuation(slot->Sound, attenuation);
 	}
 
+	void Internal::MuteAudioOutput(AudioEngine& engine)
+	{
+		auto& miniAudio = static_cast<MiniAudioEngine&>(engine);
+		if (miniAudio.m_Data)
+			if (ma_device* device = ma_engine_get_device(miniAudio.m_Data->Engine))
+			{
+				ma_device_set_master_volume(device, 0.0f);
+				DE_CORE_INFO("Audio output muted (--mute)");
+			}
+	}
+
 	void MiniAudioEngine::SetMasterVolume(float volume)
 	{
 		if (m_Data)

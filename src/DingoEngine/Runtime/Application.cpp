@@ -26,6 +26,7 @@
 #include "DingoEngine/Runtime/DebugPanels.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Audio/AudioEngine.h"
+#include "DingoEngine/Audio/MiniAudio/MiniAudioEngine.h"
 #include "DingoEngine/Scene/SceneServices.h"
 
 #include "DingoEngine/Graphics/GraphicsContext.h"
@@ -297,6 +298,8 @@ namespace Dingo
 		m_AudioEngine->Initialize();
 		if (m_StartupMasterVolume)
 			m_AudioEngine->SetMasterVolume(*m_StartupMasterVolume);
+		if (Internal::IsLaunchFlagOn(m_Params.CommandLineArgs.Get("mute")))
+			Internal::MuteAudioOutput(*m_AudioEngine);
 		Internal::SetSceneServices({ .Audio = m_AudioEngine, .Renderer = m_SceneRenderer });
 
 		// After audio (clips load through it), before OnInitialize() so layers can load
