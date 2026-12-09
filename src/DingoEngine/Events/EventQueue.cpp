@@ -82,6 +82,22 @@ namespace Dingo
 			}
 		}
 
+		void UpdateLayers(LayerStack& layers, float deltaTime)
+		{
+			for (Layer* layer : layers)
+			{
+				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
+				layer->OnUpdate(deltaTime);
+			}
+			DeliverPostedEvents(layers);
+
+			for (Layer* layer : layers)
+			{
+				DE_PROFILE_SCOPE_TEXT("Layer::OnLateUpdate", layer->GetName());
+				layer->OnLateUpdate(deltaTime);
+			}
+		}
+
 		void DeliverPostedEvents(LayerStack& layers)
 		{
 			EventQueueState& state = State();

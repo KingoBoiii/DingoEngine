@@ -242,10 +242,9 @@ Not decided yet: the DingoNet issue drafts G1–G5 stay drafts; the owner files 
 - The host calls `Replicate(entity, kind, payload)` (N3 = A), and `NetScene` calls `Replicator::Spawn(kind, owner, initial)` (`Replication.h:125`).
 - `initial` is 8 bytes of the root's UUID followed by the game payload.
 - The client, on the spawn event:
-  1. calls `CreateEntityWithUUID(uuid)` (`Scene.h:147`);
-  2. runs the game's per-kind handler, which may `Instantiate` a prefab (`Scene.h:183`) with the root as parent;
-  3. stores `NetId ↔ UUID` in both maps.
-- **Same UUIDs for children.** The handler passes the root UUID as `PrefabPlacement::RootId` (seam (b)), so every descendant gets the same UUID on every peer. A replicated child entity is then addressed by its own UUID; no name paths.
+  1. runs the game's per-kind handler, which either `Instantiate`s a prefab (`Scene.h:183`) with `PrefabPlacement::RootId = uuid`, so the prefab's root is the network root, or calls `CreateEntityWithUUID(uuid)` (`Scene.h:147`) for a kind with no prefab;
+  2. stores `NetId ↔ UUID` in both maps.
+- **Same UUIDs for children.** The host spawns a prefab kind with a `RootId` too (any non-zero UUID it picks), so every descendant gets the same UUID on every peer (seam (b)). A replicated child entity is then addressed by its own UUID; no name paths. (Changed in P1: the prefab root takes `RootId` itself, so a client can't create the root first and instantiate under it.)
 
 **Despawn**
 - Host side: `NetScene` registers a destroy callback (seam (a)) at `Bind`. When a mapped root is destroyed it calls `Despawn` (`Replication.h:126`) and drops both map entries. No per-frame polling, and a destroy and recreate under one UUID in one frame is seen.
@@ -407,6 +406,15 @@ Rules for every phase:
   - (d) `OnLateUpdate` runs after every layer's `OnUpdate` in stack order, and not while the app is paused.
 - Docs: the scene, physics and layer pages in `docs/` with the new calls; Doxygen warnings file empty.
 - Does not bump `VERSION`; the `release` skill does that for v1.6.0.
+
+**As built (P1, 2026-12-09):**
+- **(a)** Destroy callbacks run in `DestroyEntityNow` after the children are gone and the script `OnDestroy` ran, before the UUID map erase. `Clear` and `~Scene` don't call them (the module tears its replicas down itself). A callback removed during a destroy is skipped for the rest of it.
+- **(b)** Descendants get `DerivePrefabEntityId(RootId, fileId)` (splitmix64's finaliser, `SceneSerializer.cpp`): fixed forever, since peers and saves rely on it. A collision with a UUID already in the scene refuses the instantiation; nothing is remapped silently.
+- **(c)** `SetBodyType` is Dynamic ↔ Kinematic only. The scene's cached runtime type is not updated, so the `///` says to switch only bodies whose motion you drive yourself (enough for proxies; an authored-Kinematic parented child made Dynamic would misbehave).
+- **(d)** Both loops call `Internal::UpdateLayers` (`EventQueue.cpp`): every `OnUpdate`, the posted events, every `OnLateUpdate`. The pause rule holds because it replaces the old update call in place; the unit test covers the order, not the pause (no `Application` in unit tests).
+- **Review fixes**: callbacks are off for the whole of `Clear` (a script `OnDestroy` destroying another entity there used to reach them); with a `RootId`, a file entity with no or a duplicate UUID refuses the instantiation instead of getting a random one; §3's client spawn flow now instantiates the prefab as the root (see above).
+- **Not fixed (review lows)**: a callback that destroys its own entity recurses (the `///` forbids it); each callback is copied once per destroyed entity (cheap at expected sizes); the `OnLateUpdate` pause rule has no unit test.
+- **Deferred**: the module's "engine ≥ 1.6.0" check goes in with the v1.6.0 `VERSION` bump.
 
 ### P2: Module skeleton, NetLayer, logging, loopback session (Opus: threading, lifetime; reviewer: engine-reviewer, effort high)
 - `NetLayer`: `Host`, `Join`, `HostLoopback`, `Close`, state and seat queries, and the pump order from §2.

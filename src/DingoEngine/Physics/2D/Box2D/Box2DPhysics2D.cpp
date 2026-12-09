@@ -216,6 +216,29 @@ namespace Dingo
 		b2Body_SetTargetTransform(bodyId, target, deltaTime, true);
 	}
 
+	void Box2DPhysics2D::SetBodyType(PhysicsBodyId2D body, BodyType2D type)
+	{
+		if (body == 0)
+			return;
+
+		b2BodyId bodyId = b2LoadBodyId(body);
+		if (!b2Body_IsValid(bodyId))
+			return;
+
+		if (type == BodyType2D::Static || b2Body_GetType(bodyId) == b2_staticBody)
+		{
+#if !DE_RELEASE
+			DE_CORE_WARN("SetBodyType: 2D body {} can only switch between Dynamic and Kinematic; ignored.", body);
+#endif
+			return;
+		}
+
+		b2Body_SetType(bodyId, type == BodyType2D::Dynamic ? b2_dynamicBody : b2_kinematicBody);
+		b2Body_SetLinearVelocity(bodyId, { 0.0f, 0.0f });
+		b2Body_SetAngularVelocity(bodyId, 0.0f);
+		b2Body_SetAwake(bodyId, true);
+	}
+
 	void Box2DPhysics2D::ApplyLinearImpulse(PhysicsBodyId2D body, const glm::vec2& impulse, const glm::vec2& worldPoint, bool wake)
 	{
 		if (body == 0)

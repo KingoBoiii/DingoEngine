@@ -120,6 +120,14 @@ namespace Dingo
 		/// deltaTime is not positive.
 		virtual void MoveKinematic(PhysicsBodyId3D body, const glm::vec3& targetPosition, const glm::quat& targetRotation, float deltaTime) = 0;
 
+		/// Switches a body between Dynamic and Kinematic and wakes it. A Kinematic body keeps its
+		/// position and drops its velocity; a Dynamic one starts from rest under gravity. Static
+		/// bodies, Static as the target, and a triangle-mesh body made Dynamic are refused
+		/// (non-Release builds warn). A Scene keeps treating the body as its RigidBody3DComponent's
+		/// type, so switch only bodies whose motion you drive yourself. A body created Kinematic and
+		/// made Dynamic gets the mass its shape gives, not its component's Mass.
+		virtual void SetBodyType(PhysicsBodyId3D body, BodyType3D type) = 0;
+
 		/// Sets the linear velocity in world metres per second.
 		virtual void SetLinearVelocity(PhysicsBodyId3D body, const glm::vec3& velocity) = 0;
 		/// The linear velocity in world metres per second; zero for an invalid handle.
