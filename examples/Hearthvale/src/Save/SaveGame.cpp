@@ -3,6 +3,7 @@
 #include "Defs/DecorDefs.h"
 #include "Defs/ItemDefs.h"
 #include "Farm/Crops.h"
+#include "World/GridRules.h"
 #include "World/Valley.h"
 #include "World/ValleyLayout.h"
 
@@ -144,17 +145,6 @@ namespace Dingo
 
 		bool InRange(int64_t value, int64_t min, int64_t max) { return value >= min && value <= max; }
 
-		int DefLimit(OccupantKind kind)
-		{
-			switch (kind)
-			{
-				case OccupantKind::Decoration: return DECOR_KIND_COUNT;
-				case OccupantKind::Building:   return BUILD_COUNT;
-				case OccupantKind::Landmark:   return LANDMARK_COUNT;
-			}
-			return 0;
-		}
-
 		SaveData EncodeGrid(const TileGrid& grid)
 		{
 			SaveData out = SaveData::MakeObject();
@@ -230,7 +220,7 @@ namespace Dingo
 			{
 				std::array<int64_t, 6> v{};
 				if (!ParseInts(crops[i], v) || !InRange(v[0], 0, grid.GetWidth() - 1) || !InRange(v[1], 0, grid.GetHeight() - 1)
-					|| !InRange(v[2], 0, CROP_COUNT - 1) || !InRange(v[3], 0, CROP_STAGES - 1) || !InRange(v[4], 0, 255) || !InRange(v[5], -DAY_LIMIT, DAY_LIMIT))
+					|| !GridRules::CropFieldsValid(v[2], v[3]) || !InRange(v[4], 0, 255) || !InRange(v[5], -DAY_LIMIT, DAY_LIMIT))
 					return Fail(error, std::format("grid: crop entry {} is malformed", i));
 				Tile& cropTile = grid.At(static_cast<int>(v[0]), static_cast<int>(v[1]));
 				if (cropTile.GroundState != Ground::Tilled && cropTile.GroundState != Ground::Watered)
@@ -250,13 +240,11 @@ namespace Dingo
 			for (size_t i = 0; i < occupants.Size(); ++i)
 			{
 				std::array<int64_t, 9> v{};
-				if (!ParseInts(occupants[i], v) || !InRange(v[0], 1, U32_LIMIT - 1) || !InRange(v[1], 0, static_cast<int64_t>(OccupantKind::Landmark))
-					|| !InRange(v[3], 0, grid.GetWidth() - 1) || !InRange(v[4], 0, grid.GetHeight() - 1) || !InRange(v[5], 1, 255) || !InRange(v[6], 1, 255)
-					|| !InRange(v[7], 0, 3) || !InRange(v[8], 0, 255))
+				if (!ParseInts(occupants[i], v) || !InRange(v[0], 1, U32_LIMIT - 1) || !InRange(v[3], 0, grid.GetWidth() - 1) || !InRange(v[4], 0, grid.GetHeight() - 1) || !InRange(v[8], 0, 255))
 					return Fail(error, std::format("grid: occupant entry {} is malformed", i));
 				const OccupantKind kind = static_cast<OccupantKind>(v[1]);
-				if (!InRange(v[2], 0, DefLimit(kind) - 1))
-					return Fail(error, std::format("grid: occupant entry {} names an unknown def", i));
+				if (!GridRules::OccupantFieldsValid(v[1], v[2], v[5], v[6], v[7]))
+					return Fail(error, std::format("grid: occupant entry {} names an unknown def or has a size or rotation its def does not allow (footprint)", i));
 
 				Occupant occupant;
 				occupant.Id = static_cast<uint32_t>(v[0]);
@@ -268,12 +256,6 @@ namespace Dingo
 				occupant.H = static_cast<uint8_t>(v[6]);
 				occupant.Rotation = static_cast<uint8_t>(v[7]);
 				occupant.Variant = static_cast<uint8_t>(v[8]);
-				if (kind == OccupantKind::Building)
-				{
-					const Footprint footprint = RotatedFootprint(GetBuildDef(static_cast<BuildId>(occupant.DefId)), occupant.Rotation);
-					if (occupant.W != footprint.W || occupant.H != footprint.H)
-						return Fail(error, std::format("grid: occupant {} does not match its building's footprint", occupant.Id));
-				}
 				if (!grid.RestoreOccupant(occupant))
 					return Fail(error, std::format("grid: occupant {} overlaps another, leaves the valley or is out of order", occupant.Id));
 			}

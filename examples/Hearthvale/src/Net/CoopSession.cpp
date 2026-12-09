@@ -20,6 +20,7 @@ namespace Dingo
 		constexpr uint64_t DIGEST_STEPS = 600;
 		constexpr uint64_t CLOCK_STEPS = 30;
 		constexpr uint64_t POSE_STEPS = 3;
+		constexpr uint64_t READY_TIMEOUT_STEPS = 30 * 60;
 		constexpr float AIM_SLACK_TILES = 1.5f;
 		constexpr size_t SAY_LIMIT = 255;
 
@@ -408,6 +409,21 @@ namespace Dingo
 			return;
 		}
 
+		if (m_WaitingReady && !AllReady() && director.GetStepCount() >= m_ReadyDeadlineStep)
+		{
+			for (auto it = m_Seats.begin(); it != m_Seats.end();)
+			{
+				if (it->second->Ready)
+				{
+					++it;
+					continue;
+				}
+				DE_WARN_TAG("Net", "co-op: seat {} never became ready; kicked", it->first);
+				StoreGuestPack(*it->second);
+				m_Refs.Layer.GetSession().Kick(it->first);
+				it = m_Seats.erase(it);
+			}
+		}
 		if (m_WaitingReady && AllReady())
 		{
 			m_WaitingReady = false;
@@ -517,13 +533,20 @@ namespace Dingo
 			doc["pack"] = EncodeStatePart(StatePart::Slots, m_Refs.State, seat->Pack);
 			const std::string text = doc.ToJson(false);
 			const size_t count = (text.size() + COOP_CHUNK_BYTES - 1) / COOP_CHUNK_BYTES;
-			for (size_t i = 0; i < count; ++i)
+			bool sent = count <= COOP_MAX_START_CHUNKS;
+			for (size_t i = 0; i < count && sent; ++i)
 			{
 				StartChunkMsg chunk;
 				chunk.Index = static_cast<uint16_t>(i);
 				chunk.Count = static_cast<uint16_t>(count);
 				chunk.Blob = text.substr(i * COOP_CHUNK_BYTES, COOP_CHUNK_BYTES);
-				m_Refs.Layer.GetSession().Send(slot, chunk);
+				sent = m_Refs.Layer.GetSession().Send(slot, chunk);
+			}
+			if (!sent)
+			{
+				DE_WARN_TAG("Net", "co-op: the start could not be sent to seat {}; kicked", slot);
+				m_Refs.Layer.GetSession().Kick(slot);
+				continue;
 			}
 			seat->SentPackHash = seat->Pack.HashSlots();
 			m_Seats.emplace(slot, std::move(seat));
@@ -537,6 +560,7 @@ namespace Dingo
 		if (!m_Seats.empty())
 		{
 			m_WaitingReady = true;
+			m_ReadyDeadlineStep = step + READY_TIMEOUT_STEPS;
 			m_PausedBeforeStart = m_Refs.Director.IsTimePaused();
 			m_Refs.Director.SetTimePaused(true);
 		}

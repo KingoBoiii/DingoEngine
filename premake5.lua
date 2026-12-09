@@ -287,7 +287,8 @@ end
 local steamReported = false
 
 -- Call once in a game's project to link the networking module. It errors at premake time when the
--- DingoNet package is missing, so a networked game never generates without it.
+-- DingoNet package is missing, so a networked game never generates without it: include such a game
+-- only when DingoNetProblem is nil, as Hearthvale is, or the whole workspace stops.
 -- useDingoNetworking{ steam = true } also builds DingoNet's Steam transports (OnlineTransport.h)
 -- into the game when a Steamworks SDK is found, and defines DE_NET_STEAM to 1 or 0.
 function useDingoNetworking(options)
@@ -878,5 +879,9 @@ group "Examples"
     include "examples/Candlewick"
     include "examples/Dustlight"
     include "examples/Marionette"
-    include "examples/Hearthvale"
+    if not DingoNetProblem then
+        include "examples/Hearthvale"
+    elseif _ACTION then
+        print("Hearthvale skipped: it uses the networking module; " .. DingoNetFetchHint)
+    end
 group ""

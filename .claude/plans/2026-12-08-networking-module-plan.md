@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3, P4, P5a, P5b done 2026-12-09; next: P6 (waits for DingoNet G1–G3)
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2, P3, P4, P5a, P5b, P7 done 2026-12-09 (P7 before P6, owner's call); next: P6 (waits for DingoNet G1–G3), then the `net-v0.1.0` tag after engine v1.6.0
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -532,6 +532,13 @@ Rules for every phase:
 - Final `docs/networking.md`, the Hearthvale README flags, the ROADMAP edit (§1), and `.claude/reviews/2026-12-xx-networking-review.md`.
 - Tag `net-v0.1.0` per N6, after engine v1.6.0 is released.
 - The owner runs H5 and the GPU list.
+
+**As built (P7, 2026-12-09; done before P6 on the owner's word):**
+- **Soak.** `scripts/ci/linux-smoke-test.sh` runs H2 (`--check --graphics=headless --net-loopback=4 --net-loss=5 --net-lag=100 --net-jitter=30 --seconds=600`) when `SMOKE_NET_SOAK=1`, which `smoke-test-linux.yml` sets for its Release leg (smoke tests run from `build.yml`, so on master only; 900 s budget). Not a separate job: it reuses the leg's downloaded executables. The script also runs `Dingo-NetTests` after the unit tests when it was built (review L7).
+- **Docs.** `docs/networking.md` status (net-v0.1.0, unreleased, needs engine 1.6.0, late join waits for DingoNet), the CI soak, closing from a handler; Hearthvale README co-op check commands; ROADMAP status line and transport wording (§1); `build-details.md`.
+- **Milestone review** `.claude/reviews/2026-12-09-networking-review.md` (engine-reviewer, Opus): High 0, Medium 2, Low 5, all fixed. M1: Hearthvale's opt-in stopped premake for the whole workspace without DingoNet (the root premake now includes it only when the package is there). M2: host world deltas skipped the save loader's range checks (shared `World/GridRules.h`). L3 start chunks capped at 16; L4 failed start send or a silent guest kicked after 30 s; L5–L7 docs and CI.
+- **Results (Debug).** Windows: soak 8/8 (14 day rolls, 201 compares, 0 mismatches, 0 disconnects, 259 s wall time, before the review fixes); after the fixes headless `--check` 913/0 and `--net-loopback=4 --seconds=120` 8/8. Linux (WSL, after the fixes): build clean, `Dingo-NetTests` 17/17, headless `--check` 913/0, `--net-loopback=4 --seconds=120` 8/8 (39 compares, 0 mismatches). The CI soak step itself first runs on master.
+- **Left.** The `net-v0.1.0` tag and the ROADMAP "Released" line wait for engine v1.6.0. H5 (two machines over a real LAN), DX11/DX12 and the Steamworks SDK build are the owner's.
 
 ## DingoNet issues (drafts, to file in KingoBoiii/DingoNet)
 

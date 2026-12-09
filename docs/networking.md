@@ -4,10 +4,11 @@ The networking module adds online play to a DingoEngine game on top of
 [DingoNet](https://github.com/KingoBoiii/DingoNet). It is opt-in: a game that does not ask for it
 builds, links and ships exactly as before.
 
-**Status:** in progress. In place: fetching DingoNet, opting a game in, a `NetLayer` that hosts
-or joins a session, pumps it each frame and routes DingoNet's log into the engine log, and a
-`NetScene` that replicates a Scene's entities over it. Player avatars, prediction and the showcase
-come in later phases and are documented here when they land.
+**Status:** net-v0.1.0, unreleased; it needs engine 1.6.0. In place: fetching DingoNet, opting a
+game in, a `NetLayer` that hosts or joins a session (UDP, loopback, Steam, or any DingoNet transport such as TCP), finds LAN games,
+pumps the session each frame and routes DingoNet's log into the engine log, and a `NetScene` that
+replicates a Scene's entities over it. Hearthvale's LAN co-op is the showcase. Joining a game that
+has already started waits for a DingoNet release that sends a snapshot to late joiners.
 
 ## Versions
 
@@ -40,8 +41,8 @@ bash scripts/fetch-dingonet.sh
 - Debug-ASan builds use the Debug package.
 
 Without the package, or with a package whose major.minor.patch does not match the pin (premake ignores the build number; the fetch scripts don't), premake leaves the
-`DingoEngine-Networking` project out and prints one line saying why. Everything else still
-generates and builds.
+`DingoEngine-Networking` project and Hearthvale out and prints one line for each saying why.
+Everything else still generates and builds.
 
 ## Opting a game in
 
@@ -58,8 +59,10 @@ project "MyGame"
 - This adds the module's and DingoNet's include folders and links `DingoEngine-Networking`, which
   has DingoNet merged into it: don't link `DingoNet` yourself. On Windows it also links
   `ws2_32` and `winmm`.
-- If the DingoNet package is missing or out of date, premake stops at that game with the fetch
-  command to run.
+- If the DingoNet package is missing or out of date, `useDingoNetworking()` stops premake with the
+  fetch command to run, for the whole workspace. Include a networked game only when the package is
+  there (`if not DingoNetProblem then include "..." end`), as the root `premake5.lua` does for Hearthvale,
+  so everything else still generates without it.
 - On Linux `libDingoEngine-Networking.a` is the project's own output, so a change to the module
   relinks every game that uses it. A new pin is safe too: the fetch stamps DingoNet's headers, so
   everything that includes them recompiles.
@@ -270,13 +273,15 @@ rather than the Scene's fixed tick:
 - The menus browse with `StartBrowse`/`GetLanHosts` and list a host as joinable only while it is accepting,
   runs the same protocol and has a free seat. The lobby reads seats from `GetSession()` (`SlotTaken`,
   `NameOf`).
-- The game tears the session down in its own `OnUpdate`, never inside an event callback: it destroys the
-  `CoopSession` (which gives the event handler back), then calls `Close()`.
+- The game tears the session down in its own `OnUpdate`: it destroys the `CoopSession` (which gives the
+  event handler back), then calls `Close()`. A message handler may call `Close()` too (Hearthvale does when
+  a start save can't be read); the layer drops the rest of that frame's messages.
 - At quit the layer stack deletes layers in push order, so the NetLayer goes before the game layer's
   `OnDetach`. The game ends co-op from `Application::OnDestroy()`, while every layer is still alive.
 
 `Hearthvale --check --net-loopback=4` runs four peers in one process on a simulated clock; see the game's
-README for its flags.
+README for its flags. CI's Linux Release smoke test on master runs it for ten simulated minutes at 5% loss
+and 100 ± 30 ms lag, and fails on any digest mismatch or disconnect.
 
 ## Tests
 

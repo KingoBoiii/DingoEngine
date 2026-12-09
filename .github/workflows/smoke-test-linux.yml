@@ -35,11 +35,12 @@ jobs:
         tar --zstd -xf smoke-bin.tar.zst -C build/bin
         rm smoke-bin.tar.zst
 
-    # Release adds Marionette's tournament; Debug-ASan checks for leaks too, past the known ones of
+    # Release adds Marionette's tournament and Hearthvale's co-op soak; Debug-ASan checks for leaks too, past the known ones of
     # Mesa and libxcb, and gives its slower runs longer.
     - name: Smoke test
       env:
         SMOKE_TOURNAMENT: ${{ matrix.build-configuration == 'Release' && '1' || '0' }}
+        SMOKE_NET_SOAK: ${{ matrix.build-configuration == 'Release' && '1' || '0' }}
         SMOKE_SECONDS: ${{ matrix.build-configuration == 'Debug-ASan' && '45' || '20' }}
         ASAN_OPTIONS: ${{ matrix.build-configuration == 'Debug-ASan' && 'detect_leaks=1' || 'detect_leaks=0' }}
         LSAN_OPTIONS: suppressions=${{ github.workspace }}/scripts/ci/lsan.supp:print_suppressions=0

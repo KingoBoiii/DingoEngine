@@ -5,7 +5,9 @@
 #include "Defs/VillagerDefs.h"
 #include "GameTuning.h"
 #include "Placing/BuildController.h"
+#include "Save/SaveGame.h"
 #include "Sim/SimTypes.h"
+#include "World/GridRules.h"
 #include "World/TileGrid.h"
 
 #include <DingoNet/Bytes.h>
@@ -24,6 +26,7 @@ namespace Dingo
 	// Bump when a message's layout changes: a peer on another one is turned away.
 	inline constexpr uint16_t COOP_PROTOCOL = 1;
 	inline constexpr size_t COOP_CHUNK_BYTES = 60000;
+	inline constexpr uint16_t COOP_MAX_START_CHUNKS = 16;
 
 	namespace CoopWire
 	{
@@ -75,7 +78,7 @@ namespace Dingo
 		{
 			Index = reader.U16();
 			Count = reader.U16();
-			return CoopWire::ReadBlob(reader, Blob) && Count > 0 && Index < Count;
+			return CoopWire::ReadBlob(reader, Blob) && Count > 0 && Count <= COOP_MAX_START_CHUNKS && Index < Count && Blob.size() <= COOP_CHUNK_BYTES;
 		}
 	};
 
@@ -396,7 +399,7 @@ namespace Dingo
 				occupant.H = reader.U8();
 				occupant.Rotation = reader.U8();
 				occupant.Variant = reader.U8();
-				if (kind > static_cast<uint8_t>(OccupantKind::Landmark))
+				if (!GridRules::OccupantFieldsValid(kind, occupant.DefId, occupant.W, occupant.H, occupant.Rotation))
 					return false;
 				occupant.Kind = static_cast<OccupantKind>(kind);
 			}
@@ -416,7 +419,8 @@ namespace Dingo
 				tile.Value.Crop.DaysWatered = reader.U8();
 				tile.Value.Crop.PlantedDay = static_cast<int32_t>(reader.U32());
 				tile.Value.Built = reader.U8();
-				if (ground > static_cast<uint8_t>(Ground::Blocked))
+				const bool crop = !tile.Value.Crop.Present() || GridRules::CropFieldsValid(tile.Value.Crop.Def, tile.Value.Crop.Stage);
+				if (ground > static_cast<uint8_t>(Ground::Blocked) || !crop || tile.Value.Built > BUILD_COUNT)
 					return false;
 				tile.Value.GroundState = static_cast<Ground>(ground);
 			}
@@ -426,7 +430,7 @@ namespace Dingo
 			for (auto& [part, json] : Parts)
 			{
 				part = reader.U8();
-				if (!CoopWire::ReadBlob(reader, json))
+				if (part >= static_cast<uint8_t>(StatePart::Count) || !CoopWire::ReadBlob(reader, json))
 					return false;
 			}
 			return reader.Ok();

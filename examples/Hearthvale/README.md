@@ -96,11 +96,13 @@ Hearthvale --check --graphics=headless    # the simulation suites; exits by itse
 Hearthvale --check                        # all nine suites, with a window; closes with the window
 Hearthvale --days=28 --seed=1 --graphics=headless
 Hearthvale --layout=demo --freeze --autoplay --perf
+Hearthvale --check --graphics=headless --net-loopback=4 --seconds=120   # four co-op peers in one process
+Hearthvale --check --graphics=headless --net-loopback=4 --net-loss=5 --net-lag=100 --net-jitter=30 --seconds=600
 ```
 
 A passing run has no `[FAIL]`, no `VUID-` and no `LOG ERROR` in its output. Headless runs cover the pure
 simulation (valley generation, placement, growth, economy, saves, determinism); Assets, Static and UI need
-a window, which is why CI runs `--check` both ways. Two `--days=7 --seed=1` runs log identical `[Day]` lines.
+a window, which is why CI runs `--check` both ways. Two `--days=7 --seed=1` runs log identical `[Day]` lines. A co-op run passes with 0 digest mismatches and no disconnects; the last line is CI's 10-minute soak.
 Scripted runs keep updating while the window is unfocused. The `[PERF]` numbers mean something only on a
 real GPU in a Release build.
 

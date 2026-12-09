@@ -203,6 +203,7 @@ namespace Dingo
 		std::map<int, std::unique_ptr<GuestSeat>> m_Seats;
 		bool m_StartRequested = false;
 		bool m_WaitingReady = false;
+		uint64_t m_ReadyDeadlineStep = 0;
 		bool m_PausedBeforeStart = false;
 		uint32_t m_ForceParts = 0;
 		bool m_LastSentPaused = false;
