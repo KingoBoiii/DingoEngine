@@ -26,7 +26,7 @@
 #include "DingoEngine/Runtime/DebugPanels.h"
 #include "DingoEngine/Graphics/Renderer.h"
 #include "DingoEngine/Audio/AudioEngine.h"
-#include "DingoEngine/Audio/MiniAudio/MiniAudioEngine.h"
+#include "DingoEngine/Audio/AudioAccess.h"
 #include "DingoEngine/Scene/SceneServices.h"
 
 #include "DingoEngine/Graphics/GraphicsContext.h"

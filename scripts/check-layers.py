@@ -48,6 +48,7 @@ ENGINE_INTERNAL = {
     "Core/VfsArchive.h",
     "Events/PostedEvents.h",
     "Windowing/WindowAccess.h",
+    "Audio/AudioAccess.h",
     "Physics/3D/MeshColliderSource.h",
     "Graphics/AnimatorAccess.h",
     "Graphics/ColourGrade.h",

@@ -1,17 +1,12 @@
 #pragma once
 
 #include "DingoEngine/Audio/AudioEngine.h"
+#include "DingoEngine/Audio/AudioAccess.h"
 
 namespace Dingo
 {
 
 	namespace Internal { struct MiniAudioData; struct SoundSlot; struct MiniAudioStream; struct MiniAudioCapture; }
-
-	namespace Internal
-	{
-		// Silences the playback device itself, under the master volume, so nothing the game sets can unmute it.
-		void MuteAudioOutput(AudioEngine& engine);
-	}
 
 	// miniaudio implementation of the AudioEngine interface. miniaudio is fully hidden
 	// behind an opaque pointer (Internal::MiniAudioData) — no miniaudio type appears in
