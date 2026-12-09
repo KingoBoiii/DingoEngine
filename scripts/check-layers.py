@@ -37,6 +37,7 @@ ENGINE_INTERNAL = {
     "Core/CrashReporter.h",
     "Core/FileReaders.h",
     "Core/FileWatch.h",
+    "Core/FrameClock.h",
     "Core/IO.h",
     "Core/InputBackend.h",
     "Core/Jobs.h",
