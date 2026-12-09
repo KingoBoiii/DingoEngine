@@ -35,6 +35,22 @@ namespace
 		out = parsed;
 	}
 
+	void ParseFloat(const ApplicationCommandLineArgs& args, std::string_view name, float min, float max, float& out)
+	{
+		const std::optional<std::string_view> value = args.Get(name);
+		if (!value)
+			return;
+
+		float parsed = 0.0f;
+		if (!ParseNumber(*value, parsed) || !std::isfinite(parsed) || parsed < min || parsed > max)
+		{
+			DE_WARN("Hearthvale: ignoring --{}={} (expected {} to {})", name, *value, min, max);
+			return;
+		}
+
+		out = parsed;
+	}
+
 	void ParseSeed(const ApplicationCommandLineArgs& args, uint32_t& out, bool& given)
 	{
 		const std::optional<std::string_view> value = args.Get("seed");
@@ -165,6 +181,47 @@ namespace
 			DE_WARN("Hearthvale: ignoring --farmer={} (expected model or box)", *value);
 	}
 
+	void ParseHost(const ApplicationCommandLineArgs& args, LaunchOptions& options)
+	{
+		const std::optional<std::string_view> value = args.Get("host");
+		if (!value)
+			return;
+
+		options.Host = true;
+		if (value->empty())
+			return;
+
+		int port = 0;
+		if (!ParseNumber(*value, port) || port < 1 || port > 65535)
+			DE_WARN("Hearthvale: ignoring the port in --host={} (expected 1 to 65535); using the default", *value);
+		else
+			options.HostPort = static_cast<uint16_t>(port);
+	}
+
+	void ParseNet(const ApplicationCommandLineArgs& args, LaunchOptions& options)
+	{
+		ParseInt(args, "net-loopback", 2, 4, options.NetLoopback);
+		ParseFloat(args, "net-lag", 0.0f, 5000.0f, options.NetLagMs);
+		ParseFloat(args, "net-jitter", 0.0f, 5000.0f, options.NetJitterMs);
+		ParseFloat(args, "net-loss", 0.0f, 100.0f, options.NetLossPercent);
+		ParseFloat(args, "seconds", 1.0f, 86400.0f, options.Seconds);
+		ParseFloat(args, "net-close-host-at", 0.0f, 86400.0f, options.NetCloseHostAt);
+		ParseFloat(args, "late-join-at", 0.0f, 86400.0f, options.NetLateJoinAt);
+		ParseHost(args, options);
+		ParseFlag(args, "lan", options.Lan);
+		ParseInt(args, "players", 2, 4, options.Players);
+		if (const std::optional<std::string_view> join = args.Get("join"); join && !join->empty())
+			options.Join = std::string(*join);
+		if (const std::optional<std::string_view> name = args.Get("name"); name && !name->empty())
+			options.Name = std::string(*name);
+
+		if (options.NetLoopback > 0 && !options.Check)
+		{
+			DE_WARN("Hearthvale: --net-loopback runs as a check; add --check (ignoring it)");
+			options.NetLoopback = 0;
+		}
+	}
+
 	LaunchOptions Parse(const ApplicationCommandLineArgs& args)
 	{
 		LaunchOptions options;
@@ -179,6 +236,7 @@ namespace
 		ParseFlag(args, "no-instancing", options.NoInstancing);
 		ParseFlag(args, "no-static", options.NoStatic);
 		ParseFlag(args, "no-cull", options.NoCull);
+		ParseNet(args, options);
 		ParseLayout(args, options.LayoutDemo);
 		ParseFarmer(args, options.FarmerModel);
 		ParseInt(args, "days", 1, DAYS_MAX, options.Days);

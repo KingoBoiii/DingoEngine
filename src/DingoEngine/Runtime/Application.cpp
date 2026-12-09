@@ -494,12 +494,7 @@ namespace Dingo
 			}
 			Internal::DeliverPostedEvents(m_LayerStack);
 
-			for (Layer* layer : m_LayerStack)
-			{
-				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
-				layer->OnUpdate(m_DeltaTime);
-			}
-			Internal::DeliverPostedEvents(m_LayerStack);
+			Internal::UpdateLayers(m_LayerStack, m_DeltaTime);
 
 			m_FrameTimings = {};
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
@@ -554,6 +549,17 @@ namespace Dingo
 			m_LastFrameTime = time;
 
 			const bool resuming = !snapshotInput;
+
+			// On the update path the wait for the render thread comes before the poll, not in BeginFrame
+			// after it, so a frame's input isn't stale by the length of that wait.
+			float earlyWait = 0.0f;
+			if (shouldUpdate() && !m_Minimized)
+			{
+				DE_PROFILE_SCOPE("Renderer::WaitForFrame");
+				const float earlyWaitStart = timer.Elapsed();
+				Internal::RendererBackend::WaitForFrame();
+				earlyWait = timer.Elapsed() - earlyWaitStart;
+			}
 
 			// Snapshotted once after each round of OnUpdate, before the next poll, so every edge
 			// reaches exactly one OnUpdate: the first one after a pause sees what changed during it.
@@ -628,12 +634,7 @@ namespace Dingo
 			BeginDingoUIFrame();
 			const float dingoUIBeginMs = (timer.Elapsed() - dingoUIBeginStart) * 1000.0f;
 
-			for (Layer* layer : m_LayerStack)
-			{
-				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
-				layer->OnUpdate(m_DeltaTime);
-			}
-			Internal::DeliverPostedEvents(m_LayerStack);
+			Internal::UpdateLayers(m_LayerStack, m_DeltaTime);
 
 			const float dingoUIStart = timer.Elapsed();
 			if (m_DingoUIContext)
@@ -676,7 +677,7 @@ namespace Dingo
 
 			const float frameEnd = timer.Elapsed();
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
-			m_FrameTimings.WaitMs = (updateStart - waitStart) * 1000.0f;
+			m_FrameTimings.WaitMs = (earlyWait + updateStart - waitStart) * 1000.0f;
 			m_FrameTimings.DingoUIMs = dingoUIBeginMs + (uiStart - dingoUIStart) * 1000.0f;
 			m_FrameTimings.UpdateMs = (dingoUIStart - updateStart) * 1000.0f - dingoUIBeginMs;
 			m_FrameTimings.UIMs = (frameEnd - uiStart) * 1000.0f;

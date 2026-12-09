@@ -248,6 +248,34 @@ namespace Dingo
 		Check(hitCrate && listed && !scene.GetEntityFromBody3D(crateBody) && !scene.GetEntityFromBody3D(k_InvalidBody3D),
 			std::format("Scene maps a ray hit's body to its entity, and a sensor entity lists the bodies and controllers inside it ({} found)", overlaps.size()));
 		scene.OnStop();
+
+		Scene sleepy("Sleep Checks");
+		Entity restFloor = sleepy.CreateEntity("Floor");
+		restFloor.AddComponent<Transform3DComponent>(Transform3DComponent({ 0.0f, -0.5f, 0.0f }, { 20.0f, 1.0f, 20.0f }));
+		restFloor.AddComponent<RigidBody3DComponent>(RigidBody3DComponent(BodyType3D::Static));
+		Entity restBox = sleepy.CreateEntity("Box");
+		restBox.AddComponent<Transform3DComponent>(Transform3DComponent({ 0.0f, 0.6f, 0.0f }));
+		restBox.AddComponent<RigidBody3DComponent>(RigidBody3DComponent(BodyType3D::Dynamic));
+		sleepy.OnStart();
+
+		Physics3D* sleepyWorld = sleepy.GetPhysics3D();
+		const PhysicsBodyId3D boxBody = sleepy.GetRuntimeBody3D(restBox);
+		const bool awakeAtStart = sleepyWorld->IsBodyAwake(boxBody);
+		for (int i = 0; i < 600 && sleepyWorld->IsBodyAwake(boxBody); ++i)
+			sleepy.OnUpdate(1.0f / 60.0f);
+		const bool slept = !sleepyWorld->IsBodyAwake(boxBody);
+		sleepy.OnUpdate(1.0f / 60.0f);
+
+		Transform3DComponent& boxTransform = restBox.GetComponent<Transform3DComponent>();
+		const glm::vec3 rest = boxTransform.Position;
+		boxTransform.Position.x += 5.0f;
+		sleepy.OnUpdate(1.0f / 60.0f);
+		const bool reverted = restBox.GetComponent<Transform3DComponent>().Position == rest;
+		const glm::vec3 bodyAt = sleepyWorld->GetPosition(boxBody);
+		Check(awakeAtStart && slept && reverted && glm::length(bodyAt - rest) < 1e-4f && !sleepyWorld->IsBodyAwake(boxBody)
+				&& !sleepyWorld->IsBodyAwake(sleepy.GetRuntimeBody3D(restFloor)) && !sleepyWorld->IsBodyAwake(k_InvalidBody3D),
+			std::format("IsBodyAwake: a resting box sleeps (slept {}), and an edit to a sleeping body's Transform3D is still reverted ({})", slept, reverted));
+		sleepy.OnStop();
 	}
 
 	void MeshColliderTest::SpawnBody()

@@ -66,6 +66,13 @@ namespace Dingo
 		void GiveStarterLoadout();
 
 		uint64_t Hash() const;
+		// Co-op digests: the slots without the selection, and the coins with the plans.
+		uint64_t HashSlots() const;
+		uint64_t HashWallet() const;
+
+		// Trades slots and selection with `other`; coins and plans stay. In co-op the host's pack is the farm's wallet
+		// and plans, and a guest's slots are swapped in for the length of that guest's action.
+		void SwapContents(Inventory& other);
 
 	private:
 		friend struct SaveCodec;

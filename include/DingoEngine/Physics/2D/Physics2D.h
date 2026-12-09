@@ -94,6 +94,12 @@ namespace Dingo
 		/// (radians) over deltaTime, which must match the next Step's. Unlike a teleport it pushes
 		/// what it meets. No-op on a body that isn't Kinematic, or when deltaTime is not positive.
 		virtual void MoveKinematic(PhysicsBodyId2D body, const glm::vec2& targetPosition, float targetAngle, float deltaTime) = 0;
+		/// Switches a body between Dynamic and Kinematic and wakes it. A Kinematic body keeps its
+		/// position and drops its velocity; a Dynamic one starts from rest under gravity. Static
+		/// bodies, and Static as the target, are refused (non-Release builds warn). A Scene keeps
+		/// treating the body as its RigidBody2DComponent's type, so switch only bodies whose motion
+		/// you drive yourself.
+		virtual void SetBodyType(PhysicsBodyId2D body, BodyType2D type) = 0;
 		/// Applies an instantaneous impulse (mass * velocity change) at a world-space point, which
 		/// also spins the body; wake wakes a sleeping body.
 		virtual void ApplyLinearImpulse(PhysicsBodyId2D body, const glm::vec2& impulse, const glm::vec2& worldPoint, bool wake = true) = 0;

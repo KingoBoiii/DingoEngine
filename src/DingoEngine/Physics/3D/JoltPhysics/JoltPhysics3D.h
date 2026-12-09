@@ -24,6 +24,7 @@ namespace Dingo
 		PhysicsBodyId3D CreateBody(const RigidBodyParams3D& params) override;
 		void DestroyBody(PhysicsBodyId3D body) override;
 		bool IsBodyValid(PhysicsBodyId3D body) const override;
+		bool IsBodyAwake(PhysicsBodyId3D body) const override;
 
 		void Step(float deltaTime, int collisionSteps) override;
 
@@ -39,6 +40,7 @@ namespace Dingo
 		void SetRotation(PhysicsBodyId3D body, const glm::quat& rotation) override;
 		void SetPositionAndRotation(PhysicsBodyId3D body, const glm::vec3& position, const glm::quat& rotation) override;
 		void MoveKinematic(PhysicsBodyId3D body, const glm::vec3& targetPosition, const glm::quat& targetRotation, float deltaTime) override;
+		void SetBodyType(PhysicsBodyId3D body, BodyType3D type) override;
 
 		void SetLinearVelocity(PhysicsBodyId3D body, const glm::vec3& velocity) override;
 		glm::vec3 GetLinearVelocity(PhysicsBodyId3D body) const override;

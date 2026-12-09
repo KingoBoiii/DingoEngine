@@ -55,11 +55,18 @@ Intermediates/
 /test/UnitTests/Makefile
 /examples/*/Makefile
 /tools/*/Makefile
+/modules/*/Makefile
 
 # assimp built from source on Linux (LINUX-SUPPORT.md, Appendix A)
 /vendor/assimp/lib/linux-x86_64/
 
 !Vendor/**
+
+# The DingoNet package and the zip cache, from scripts/fetch-dingonet.ps1 / .sh
+/vendor/DingoNet/
+# The Steamworks SDK the owner places for useDingoNetworking{ steam = true } (never redistributed)
+/vendor/steam/
+/vendor/cache/
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/

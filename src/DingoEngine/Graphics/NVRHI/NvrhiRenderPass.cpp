@@ -9,8 +9,15 @@
 #include "DingoEngine/Graphics/Renderer.h"
 #include "NvrhiSampler.h"
 
+#include <atomic>
+
 namespace Dingo
 {
+
+	namespace
+	{
+		std::atomic<uint64_t> s_NextBakeSerial = 1;
+	}
 
 	void NvrhiRenderPass::Initialize()
 	{
@@ -182,6 +189,7 @@ namespace Dingo
 				m_StorageItems.push_back(item);
 		}
 
+		m_BakeSerial = s_NextBakeSerial.fetch_add(1, std::memory_order_relaxed);
 		m_BuiltShaderGeneration = shader->GetGeneration();
 		m_Valid = true;
 	}

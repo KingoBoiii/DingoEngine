@@ -701,18 +701,35 @@ namespace Dingo
 		return m_Data->PhysicsSystem.GetBodyInterface().IsAdded(ToBodyId(body));
 	}
 
+	bool JoltPhysics3D::IsBodyAwake(PhysicsBodyId3D body) const
+	{
+		if (!m_Data || body == k_InvalidBody3D)
+			return false;
+
+		DE_CORE_ASSERT(!m_Data->Stepping, "IsBodyAwake is not valid while Step is running");
+		return m_Data->PhysicsSystem.GetBodyInterfaceNoLock().IsActive(ToBodyId(body));
+	}
+
 	void JoltPhysics3D::Step(float deltaTime, int collisionSteps)
 	{
 		if (!m_Data || deltaTime <= 0.0f)
 			return;
 		if (Internal::CrashHandler::ProbeFunction probe = Internal::CrashHandler::TakeProbe(Internal::CrashHandler::ProbeThread::PhysicsWorker))
-			m_Data->JobSystem.CreateJob("CrashProbe", JPH::Color::sRed, [probe] { probe(); });
+		{
+			if (m_Data->SerialJobs)
+				probe();
+			else
+				m_Data->JobSystem->CreateJob("CrashProbe", JPH::Color::sRed, [probe] { probe(); });
+		}
 		m_Data->LastDeltaTime = deltaTime;
 		m_Data->LastCollisionSteps = (std::max)(collisionSteps, 1);
 		for (auto& [id, record] : m_Data->Constraints)
 			record.SolvedLastStep = record.Constraint->IsActive();
 		m_Data->Stepping = true;
-		m_Data->PhysicsSystem.Update(deltaTime, collisionSteps, &m_Data->TempAllocator, &m_Data->JobSystem);
+		{
+			Internal::Jobs::InlineScope inlineJobs;
+			m_Data->PhysicsSystem.Update(deltaTime, collisionSteps, &m_Data->TempAllocator, m_Data->JobSystem);
+		}
 		m_Data->Stepping = false;
 
 		Internal::JoltPhysics3DData& data = *m_Data;
@@ -951,6 +968,30 @@ namespace Dingo
 		}
 #endif
 		bodyInterface.MoveKinematic(ToBodyId(body), ToJolt(targetPosition), ToJolt(targetRotation), deltaTime);
+	}
+
+	void JoltPhysics3D::SetBodyType(PhysicsBodyId3D body, BodyType3D type)
+	{
+		if (!m_Data || body == k_InvalidBody3D)
+			return;
+		JPH::BodyInterface& bodyInterface = m_Data->PhysicsSystem.GetBodyInterface();
+		const JPH::BodyID id = ToBodyId(body);
+		if (!bodyInterface.IsAdded(id))
+			return;
+
+		const JPH::EMotionType current = bodyInterface.GetMotionType(id);
+		const bool refused = type == BodyType3D::Static || current == JPH::EMotionType::Static
+			|| (type == BodyType3D::Dynamic && bodyInterface.GetShape(id)->MustBeStatic());
+		if (refused)
+		{
+#if !DE_RELEASE
+			DE_CORE_WARN("SetBodyType: body {} can only switch between Dynamic and Kinematic (and a triangle mesh can't be Dynamic); ignored.", body);
+#endif
+			return;
+		}
+
+		bodyInterface.SetMotionType(id, ToMotionType(type), JPH::EActivation::Activate);
+		bodyInterface.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
 	}
 
 	void JoltPhysics3D::SetAngularVelocity(PhysicsBodyId3D body, const glm::vec3& angularVelocity)

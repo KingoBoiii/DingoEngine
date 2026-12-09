@@ -154,7 +154,8 @@ for (PhysicsBodyId3D id : myBodies)
 
 `GetTransform` returns translation × rotation (no scale — you know each body's size, since you
 created it). `GetPosition` / `GetRotation` are available individually; `GetPositionAndRotation` reads both
-without taking the world's body lock, so call it between `Step`s over many bodies. For large frame times, pass
+without taking the world's body lock, so call it between `Step`s over many bodies. `IsBodyAwake` says whether a
+body is still simulated or has come to rest and sleeps (it takes no lock either). For large frame times, pass
 more `collisionSteps` to `Step` (Jolt recommends one step per 1/60 s, rounded up). A `Scene` does
 this for you since v0.6.2, up to 4 steps a frame. It also caps a frame at 4/60 s, for its scripts
 and physics alike: a longer frame (a stall, a breakpoint) runs the scene slow instead of pushing
@@ -431,6 +432,11 @@ under `src/DingoEngine/Physics/3D/JoltPhysics/` — the only place Jolt is inclu
 
 Jolt's process-global setup (allocator / `Factory` / `RegisterTypes`) is ref-counted across
 worlds, so it is initialised with the first world and torn down with the last.
+
+Every world steps on the engine's one job pool (hardware threads minus one), the same threads
+animation and other parallel work use, so a second live scene adds no threads. A world keeps the
+pool it was created with. With no worker threads (a single-core machine) a world steps on the
+calling thread alone.
 
 ## See also
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "DingoEngine/Graphics/Material.h"
+#include "DingoEngine/Graphics/Renderer.h"
 
 namespace Dingo::Internal
 {
@@ -19,10 +20,22 @@ namespace Dingo::Internal
 		static void SetObjectBuffer(Material* material, GraphicsBuffer* buffer) { material->SetObjectBuffer(buffer); }
 		static void SetInstanceBuffers(Material* material, GraphicsBuffer* records, GraphicsBuffer* draw) { material->SetInstanceBuffers(records, draw); }
 
-		static GraphicsBuffer* GetUniformBuffer(const Material* material) { return material->GetUniformBuffer(); }
 		static const std::vector<uint8_t>& GetUniformCPUData(const Material* material) { return material->GetUniformCPUData(); }
-		static bool NeedsUniformUpload(const Material* material, uint64_t frameIndex) { return material->NeedsUniformUpload(frameIndex); }
-		static void MarkUniformUploaded(Material* material, uint64_t frameIndex) { material->MarkUniformUploaded(frameIndex); }
+
+		// The UBO is volatile: it must be written into every frame that binds it, not only when it
+		// changed. A Vulkan write ends the render pass, so a pass's materials are written before it
+		// starts where the renderer can; the write at first bind only catches the rest.
+		static void UploadUniforms(Material* material)
+		{
+			GraphicsBuffer* buffer = material->GetUniformBuffer();
+			const uint64_t frame = Renderer::GetFrameIndex();
+			if (!buffer || Renderer::IsFrameSkipped() || !material->NeedsUniformUpload(frame))
+				return;
+
+			const std::vector<uint8_t>& cpu = material->GetUniformCPUData();
+			Renderer::Upload(buffer, cpu.data(), cpu.size());
+			material->MarkUniformUploaded(frame);
+		}
 
 		static RenderPass* GetOrCreateRenderPass(Material* material, const VertexLayout& layout, Framebuffer* framebuffer) { return material->GetOrCreateRenderPass(layout, framebuffer); }
 		static RenderPass* GetOrCreateRenderPass(Material* material, const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode) { return material->GetOrCreateRenderPass(layout, framebuffer, cullMode); }

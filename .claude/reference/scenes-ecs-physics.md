@@ -151,6 +151,8 @@ Index of `##` headings (Grep the heading, then Read just that range):
 - The cap covers scripts and both worlds alike, so `MoveKinematic` targets and controller velocities match what physics simulates, and a scene runs slow through a stall instead of tunnelling.
 - Before it (K15), a cold shader cache's 1.3 s first frame dropped DungeonCrawler3D's player through the floor.
 - Layers outside a scene still get the real delta.
+- Jolt worlds step on the engine job pool (`Internal::Jobs::SharePool`, a `shared_ptr` the world holds, so `SetWorkerCount`/`Shutdown` only detach it; with 0 workers a world owns a thread-less pool). The step runs inside `Jobs::InlineScope`, and pool threads always run `ParallelFor` inline, so a physics job never waits on the pool. Each world still owns its 32 MB `TempAllocator`.
+- 3D write-back (`PhysicsSync::Step`): an unparented body asleep at this and the last write-back gets the pose cached on `RigidBody3DRuntime` (`WrittenPosition`/`WrittenRotation`) instead of a Jolt read, so a script's edit to a sleeping body's `Transform3D` is still reverted. Parented bodies always read Jolt. Callers outside `Step` read poses with `GetPositionAndRotation` (no lock).
 
 ## Physics shapes and queries
 

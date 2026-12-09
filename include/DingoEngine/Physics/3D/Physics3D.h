@@ -76,6 +76,10 @@ namespace Dingo
 		/// True while the handle names a body in this world; false for k_InvalidBody3D or a
 		/// destroyed body.
 		virtual bool IsBodyValid(PhysicsBodyId3D body) const = 0;
+		/// True while the body is simulated; false once it has come to rest and sleeps, for a static body
+		/// and for an invalid handle. Moving, pushing or hitting a body wakes it. Like
+		/// GetPositionAndRotation it takes no lock, so call it only between Steps.
+		virtual bool IsBodyAwake(PhysicsBodyId3D body) const = 0;
 
 		// --- Simulation -------------------------------------------------------
 
@@ -119,6 +123,14 @@ namespace Dingo
 		/// Kinematic bodies (non-Release builds warn and ignore the call on any other); no-op when
 		/// deltaTime is not positive.
 		virtual void MoveKinematic(PhysicsBodyId3D body, const glm::vec3& targetPosition, const glm::quat& targetRotation, float deltaTime) = 0;
+
+		/// Switches a body between Dynamic and Kinematic and wakes it. A Kinematic body keeps its
+		/// position and drops its velocity; a Dynamic one starts from rest under gravity. Static
+		/// bodies, Static as the target, and a triangle-mesh body made Dynamic are refused
+		/// (non-Release builds warn). A Scene keeps treating the body as its RigidBody3DComponent's
+		/// type, so switch only bodies whose motion you drive yourself. A body created Kinematic and
+		/// made Dynamic gets the mass its shape gives, not its component's Mass.
+		virtual void SetBodyType(PhysicsBodyId3D body, BodyType3D type) = 0;
 
 		/// Sets the linear velocity in world metres per second.
 		virtual void SetLinearVelocity(PhysicsBodyId3D body, const glm::vec3& velocity) = 0;

@@ -626,13 +626,13 @@ namespace Dingo
 			const uint32_t expectedDropped = (live > budget ? live - budget : 0u) * m_FoxSubMeshes;
 			Check(stats.CulledSkinned % m_FoxSubMeshes == 0 && stats.DroppedSkinnedDraws == expectedDropped && stats.SkinnedDraws + stats.DroppedSkinnedDraws + stats.CulledSkinned == m_Count * m_FoxSubMeshes,
 				std::format("{} foxes: {} skinned draws, {} dropped past MaxSkinnedInstances ({}), {} culled", m_Count, stats.SkinnedDraws, stats.DroppedSkinnedDraws, budget, stats.CulledSkinned));
-			// A material's uniform block is written at its first draw of a frame; nothing is written per instance.
+			// Material uniform blocks are written before the lit pass; nothing is written per instance.
 			Check(m_PassBreaks <= k_MaxSkinnedPassBreaks, std::format("{} foxes: {} buffer writes between draws of one pass ({} skinned draws)", m_Count, m_PassBreaks, stats.SkinnedDraws));
 		}
 		else
 		{
 			Check(stats.SubmittedMeshes == m_Count, std::format("every entity's mesh reaches a batch ({} of {})", stats.SubmittedMeshes, m_Count));
-			// Only a material's first draw of a frame writes its uniform block; each instanced draw pushes its
+			// Lit material uniform blocks are written before the lit pass; each instanced draw pushes its
 			// first record. Writing it instead broke the 10 instanced shadow draws' pass 9 more times.
 			if (m_Mode == Mode::Repeat || m_Mode == Mode::Shadow)
 				Check(m_PassBreaks <= k_MaxInstancedPassBreaks, std::format("{} {}: {} buffer writes between draws of one pass ({} instanced draws, {} instanced shadow draws)",

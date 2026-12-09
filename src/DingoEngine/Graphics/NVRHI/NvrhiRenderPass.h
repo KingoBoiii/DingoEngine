@@ -46,6 +46,7 @@ namespace Dingo
 		nvrhi::BindingSetDesc m_BindingSetDesc;
 		nvrhi::BindingSetHandle m_BindingSetHandle;
 		std::vector<nvrhi::BindingSetItem> m_StorageItems; // of m_BindingSetHandle
+		uint64_t m_BakeSerial = 0; // of m_BindingSetHandle: unique across every pass and bake, never 0 once baked
 		// Shader generation the binding set was baked against; a hot-reload replaces
 		// the shader's binding layout, so a mismatch forces a re-bake at bind time.
 		uint32_t m_BuiltShaderGeneration = 0;

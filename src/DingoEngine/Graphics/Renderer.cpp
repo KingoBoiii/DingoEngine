@@ -247,6 +247,12 @@ namespace Dingo
 	***		FRAME MANAGEMENT						***
 	**************************************************/
 
+	void Renderer::WaitForFrame()
+	{
+		std::unique_lock<std::mutex> lock(s_Data->Mutex);
+		s_Data->FrameConsumedCV.wait(lock, [] { return s_Data->FrameConsumed; });
+	}
+
 	void Renderer::BeginFrame()
 	{
 		bool acquire = false;
@@ -823,13 +829,7 @@ namespace Dingo
 
 	RenderPass* Renderer::PrepareMaterial(Material* material, const VertexLayout& layout, Framebuffer* target, CullMode cullMode)
 	{
-		// The UBO is volatile: it must be written into every frame that binds it, not only when it changed.
-		if (Internal::MaterialAccess::GetUniformBuffer(material) && Internal::MaterialAccess::NeedsUniformUpload(material, s_Data->FrameIndex))
-		{
-			const auto& cpu = Internal::MaterialAccess::GetUniformCPUData(material);
-			s_Data->CommandList->UploadBuffer(Internal::MaterialAccess::GetUniformBuffer(material), cpu.data(), cpu.size());
-			Internal::MaterialAccess::MarkUniformUploaded(material, s_Data->FrameIndex);
-		}
+		Internal::MaterialAccess::UploadUniforms(material);
 
 		RenderPass* renderPass = Internal::MaterialAccess::GetOrCreateRenderPass(material, layout, target, cullMode);
 		if (!renderPass || !s_Data->CommandList->SetRenderPass(renderPass))

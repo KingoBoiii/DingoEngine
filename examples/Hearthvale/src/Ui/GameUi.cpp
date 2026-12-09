@@ -94,6 +94,9 @@ namespace Dingo
 		case ScreenId::ShippingBin:
 		case ScreenId::Board:
 		case ScreenId::Dialogue:
+		case ScreenId::Lobby:
+		case ScreenId::LanBrowse:
+		case ScreenId::JoinAddress:
 			DrawPage(m_Kit, m_Host, m_Host.BuildPage(), focusRequest);
 			break;
 		case ScreenId::None:

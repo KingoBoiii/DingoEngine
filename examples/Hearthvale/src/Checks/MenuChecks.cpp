@@ -333,7 +333,7 @@ namespace Dingo
 					view.Slots[2].Occupied = false;
 					view.Slots[2].Summary = occupied == 1 ? "Damaged: no copy of this save can be read" : "";
 					audit.Add(std::format("title occupied {}", occupied), BuildMenuPage(ScreenId::Title, view));
-					for (const SlotMode mode : { SlotMode::NewGame, SlotMode::Load, SlotMode::Save })
+					for (const SlotMode mode : { SlotMode::NewGame, SlotMode::Load, SlotMode::Save, SlotMode::Host })
 					{
 						view.SlotsMode = mode;
 						for (int confirm = -1; confirm < SlotProvider::SLOT_COUNT; ++confirm)
@@ -351,6 +351,49 @@ namespace Dingo
 					view.Status.clear();
 				}
 				audit.Add("pause", BuildMenuPage(ScreenId::Pause, view));
+
+				{
+					MenuView coop = view;
+					coop.CoopHost = coop.CoopJoin = coop.CoopBrowse = true;
+					coop.Status = longest;
+					audit.Add("title coop status", BuildMenuPage(ScreenId::Title, coop));
+					coop.Status.clear();
+					coop.CoopInGame = true;
+					audit.Add("pause coop", BuildMenuPage(ScreenId::Pause, coop));
+					coop.CoopGuest = true;
+					audit.Add("pause coop guest", BuildMenuPage(ScreenId::Pause, coop));
+
+					for (int variant = 0; variant < 3; ++variant)
+					{
+						coop.Lobby.Hosting = variant != 2;
+						coop.Lobby.Seated = variant == 1;
+						coop.Lobby.Players = 4;
+						coop.Lobby.Expected = 4;
+						coop.Lobby.Names = { "Wilhelmina the Wanderer", "Mira", "Tobias", "Ingrid" };
+						audit.Add(std::format("lobby variant {}", variant), BuildMenuPage(ScreenId::Lobby, coop));
+					}
+					coop.Lobby.Status = "Connecting to 192.168.100.200:27960...";
+					audit.Add("lobby status", BuildMenuPage(ScreenId::Lobby, coop));
+
+					for (const size_t count : { size_t(0), size_t(2), size_t(8) })
+					{
+						coop.LanGames.assign(count, LanGameEntry{ "A rather long farm name", "10.0.0.2", 27960, 3, 4, true });
+						if (!coop.LanGames.empty())
+							coop.LanGames.back().Joinable = false;
+						for (const std::string& status : { std::string(), longest })
+						{
+							coop.Status = status;
+							audit.Add(std::format("lan games {} status {}", count, status.empty() ? 0 : 1), BuildMenuPage(ScreenId::LanBrowse, coop));
+						}
+					}
+
+					coop.Status.clear();
+					for (const std::string& text : { std::string(), std::string("192.168.1.5:27960"), std::string(ScreenHost::MAX_ADDRESS_CHARS, 'W') })
+					{
+						coop.Text = text;
+						audit.Add(std::format("join address {}", text.size()), BuildMenuPage(ScreenId::JoinAddress, coop));
+					}
+				}
 
 				for (int variant = 0; variant < 4; ++variant)
 				{
@@ -1322,6 +1365,292 @@ namespace Dingo
 			}
 		}
 
+		class FakeActions final : public FarmActions
+		{
+		public:
+			int Calls = 0;
+			ItemId Bought = ItemId::Count;
+			ItemId Shipped = ItemId::Count;
+
+			TradeResult BuyItem(ItemId item, int) override { ++Calls; Bought = item; return TradeResult::Ok; }
+			TradeResult BuyPlan(BuildId) override { ++Calls; return TradeResult::Ok; }
+			TradeResult SellItem(ItemId, int) override { ++Calls; return TradeResult::Ok; }
+			TradeResult Ship(ItemId item, int) override { ++Calls; Shipped = item; return TradeResult::Ok; }
+			TradeResult Retrieve(ItemId, int) override { ++Calls; return TradeResult::Ok; }
+			TradeResult BoardGive(VillagerId, ItemId) override { ++Calls; return TradeResult::Ok; }
+			GiftOutcome Gift(VillagerId, ItemId) override { return GiftOutcome{}; }
+			int Talk(VillagerId) override { return 0; }
+			bool AcknowledgeFestival() override { ++Calls; return false; }
+		};
+
+		struct CoopStub
+		{
+			int Hosts = 0, Joins = 0, Starts = 0, Stops = 0, StartNows = 0, Leaves = 0;
+			bool HostOk = true;
+			bool JoinOk = true;
+			bool Guest = false;
+			bool InGame = false;
+			std::string HostMessage;
+			std::string JoinMessage;
+			std::string JoinedAddress;
+			uint16_t JoinedPort = 0;
+			std::vector<LanGameEntry> Games;
+			LobbyView Lobby;
+
+			CoopServices Make(bool browse = true)
+			{
+				CoopServices coop;
+				coop.Host = [this](std::string& message) { ++Hosts; message = HostMessage; return HostOk; };
+				coop.Join = [this](const std::string& address, uint16_t port, std::string& message) { ++Joins; JoinedAddress = address; JoinedPort = port; message = JoinMessage; return JoinOk; };
+				if (browse)
+				{
+					coop.StartBrowse = [this] { ++Starts; };
+					coop.StopBrowse = [this] { ++Stops; };
+				}
+				coop.LanGames = [this] { return Games; };
+				coop.Lobby = [this] { return Lobby; };
+				coop.StartNow = [this] { ++StartNows; };
+				coop.Leave = [this] { ++Leaves; };
+				coop.InGame = [this] { return InGame; };
+				coop.IsGuest = [this] { return Guest; };
+				return coop;
+			}
+		};
+
+		void WireCoop(MenuRig& rig, CoopStub& stub, bool browse = true)
+		{
+			MenuServices services;
+			services.State = &rig.State;
+			services.Slots = &rig.Slots;
+			services.Coop = stub.Make(browse);
+			rig.Host.SetServices(std::move(services));
+		}
+
+		std::string TypedText(MenuRig& rig)
+		{
+			const std::string label = rig.Host.BuildPage().Rows[1].Cells[0].Label;
+			return label.substr(0, label.size() - 1);
+		}
+
+		void CheckCoopMenus(CheckReport& report)
+		{
+			{
+				MenuRig rig;
+				rig.Host.OpenTitle();
+				report.Check(rig.HasWidget("Host co-op##title") && !rig.WidgetEnabled("Host co-op##title") && !rig.WidgetEnabled("Join LAN game##title") && !rig.WidgetEnabled("Join by address##title"),
+					"Coop: the title's co-op buttons are disabled without services");
+				CoopStub stub;
+				WireCoop(rig, stub);
+				report.Check(rig.WidgetEnabled("Host co-op##title") && rig.WidgetEnabled("Join LAN game##title") && rig.WidgetEnabled("Join by address##title"), "Coop: the title's co-op buttons are enabled with services");
+				WireCoop(rig, stub, false);
+				report.Check(!rig.WidgetEnabled("Join LAN game##title") && rig.WidgetEnabled("Join by address##title"), "Coop: Join LAN game needs the browse service");
+			}
+			{
+				CoopStub stub;
+				MenuRig rig;
+				WireCoop(rig, stub);
+				rig.Slots.Used[1] = true;
+				rig.Slots.Damaged[2] = true;
+				rig.Host.OpenTitle();
+				rig.Press("Host co-op##title");
+				report.Check(rig.Host.Top() == ScreenId::Slots && rig.Host.BuildPage().Header == "Pick a game to host" && rig.WidgetEnabled("Slot 1##slot0") && rig.WidgetEnabled("Slot 2##slot1") && !rig.WidgetEnabled("Slot 3##slot2"),
+					"Coop: hosting lists every slot that can be read");
+				rig.Press("Slot 2##slot1");
+				report.Check(rig.Slots.Loaded == 1 && stub.Hosts == 1 && rig.Host.Top() == ScreenId::Lobby && rig.Host.GetStack().Depth() == 1, "Coop: hosting a used slot loads it, hosts and opens only the lobby");
+			}
+			{
+				CoopStub stub;
+				MenuRig rig;
+				WireCoop(rig, stub);
+				rig.Host.OpenTitle();
+				rig.Press("Host co-op##title");
+				rig.Press("Slot 1##slot0");
+				report.Check(rig.Slots.Started == 0 && stub.Hosts == 1 && rig.Host.Top() == ScreenId::Lobby, "Coop: hosting an empty slot starts a game there");
+
+				CoopStub refusing;
+				refusing.HostOk = false;
+				refusing.HostMessage = "No port";
+				MenuRig second;
+				second.Slots.Used[0] = true;
+				WireCoop(second, refusing);
+				second.Host.OpenTitle();
+				second.Press("Host co-op##title");
+				second.Press("Slot 1##slot0");
+				report.Check(second.Host.Top() == ScreenId::Slots && second.Host.GetStatus() == "No port" && second.Slots.Calls == 1, "Coop: a refused host stays on the slots with the reason and asks for no overwrite");
+			}
+			{
+				CoopStub stub;
+				stub.Games = { { "Alpha", "10.0.0.2", 27960, 1, 4, true }, { "Beta", "10.0.0.3", 27960, 4, 4, false } };
+				MenuRig rig;
+				WireCoop(rig, stub);
+				rig.Host.OpenTitle();
+				rig.Press("Join LAN game##title");
+				report.Check(rig.Host.Top() == ScreenId::LanBrowse && stub.Starts == 1 && rig.WidgetEnabled("Alpha (1/4)##lan0") && !rig.WidgetEnabled("Beta (4/4)##lan1"), "Coop: the LAN browser starts browsing and lists the games");
+				rig.Press("Alpha (1/4)##lan0");
+				report.Check(stub.Joins == 1 && stub.JoinedAddress == "10.0.0.2" && stub.JoinedPort == 27960 && stub.Stops == 1 && rig.Host.Top() == ScreenId::Lobby && rig.Host.GetStack().Depth() == 1,
+					"Coop: picking a LAN game joins it, stops browsing and leaves only the lobby");
+
+				MenuRig back;
+				WireCoop(back, stub);
+				back.Host.OpenLanBrowse();
+				back.Back();
+				report.Check(stub.Stops == 2 && !back.Host.IsOpen(), "Coop: closing the LAN browser stops browsing");
+				back.Host.OpenLanBrowse();
+				back.Host.CloseAll();
+				report.Check(stub.Stops == 3, "Coop: closing every screen stops browsing too");
+
+				stub.JoinOk = false;
+				stub.JoinMessage = "Game is full";
+				MenuRig full;
+				WireCoop(full, stub);
+				full.Host.OpenLanBrowse();
+				full.Press("Alpha (1/4)##lan0");
+				report.Check(full.Host.Top() == ScreenId::LanBrowse && full.Host.GetStatus() == "Game is full", "Coop: a refused join stays on the browser with the reason");
+			}
+			{
+				CoopStub stub;
+				MenuRig rig;
+				WireCoop(rig, stub);
+				rig.Host.OpenTitle();
+				rig.Host.TypeText('x');
+				rig.Press("Join by address##title");
+				report.Check(rig.Host.IsTextEntry() && TypedText(rig).empty() && !rig.WidgetEnabled("Join##address"), "Coop: the address page opens empty with Join disabled");
+				for (const char c : std::string("192.168.1.5:27960"))
+					rig.Host.TypeText(static_cast<uint32_t>(c));
+				rig.Host.TypeText(' ');
+				rig.Host.TypeText('_');
+				rig.Host.TypeText(0x00E9);
+				report.Check(TypedText(rig) == "192.168.1.5:27960" && rig.WidgetEnabled("Join##address"), "Coop: typing takes digits, letters, dot, colon and dash only");
+				rig.Host.EraseText();
+				rig.Host.TypeText('1');
+				rig.Host.EraseText();
+				report.Check(TypedText(rig) == "192.168.1.5:2796", "Coop: erase removes the last character");
+				rig.Host.TypeText('0');
+				rig.Press("Join##address");
+				report.Check(stub.Joins == 1 && stub.JoinedAddress == "192.168.1.5" && stub.JoinedPort == 27960 && rig.Host.Top() == ScreenId::Lobby && rig.Host.GetStack().Depth() == 1 && !rig.Host.IsTextEntry(),
+					"Coop: Join splits host and port and opens the lobby");
+
+				for (const char* bad : { "1.2.3.4:0", "1.2.3.4:70000", "1.2.3.4:x", "1.2.3.4:" })
+				{
+					MenuRig again;
+					WireCoop(again, stub);
+					again.Host.OpenJoinAddress();
+					for (const char* c = bad; *c; ++c)
+						again.Host.TypeText(static_cast<uint32_t>(*c));
+					const int before = stub.Joins;
+					again.Press("Join##address");
+					report.Check(stub.Joins == before && again.Host.GetStatus() == "Bad port" && again.Host.Top() == ScreenId::JoinAddress, std::format("Coop: the port in '{}' is refused", bad));
+				}
+
+				MenuRig plain;
+				WireCoop(plain, stub);
+				plain.Host.OpenJoinAddress();
+				for (const char c : std::string("host"))
+					plain.Host.TypeText(static_cast<uint32_t>(c));
+				plain.Press("Join##address");
+				report.Check(stub.JoinedAddress == "host" && stub.JoinedPort == 0, "Coop: an address with no port joins on the default port");
+
+				MenuRig longText;
+				WireCoop(longText, stub);
+				longText.Host.OpenJoinAddress();
+				for (int i = 0; i < 80; ++i)
+					longText.Host.TypeText('1');
+				report.Check(TypedText(longText).size() == ScreenHost::MAX_ADDRESS_CHARS, "Coop: the typed address stops at the length limit");
+			}
+			{
+				CoopStub stub;
+				MenuRig rig;
+				WireCoop(rig, stub);
+				stub.Lobby.Hosting = true;
+				stub.Lobby.Players = 1;
+				stub.Lobby.Expected = 2;
+				stub.Lobby.Names = { "Mira" };
+				rig.Host.OpenLobby();
+				report.Check(rig.Host.BuildPage().Rows[0].Cells[0].Label == "Waiting for players: 1 of 2" && rig.HasWidget("Start now##lobby") && !rig.WidgetEnabled("Start now##lobby"), "Coop: a host lobby waits and cannot start alone");
+				stub.Lobby.Players = 2;
+				rig.Press("Start now##lobby");
+				report.Check(stub.StartNows == 1, "Coop: Start now runs once a second player is seated");
+				rig.Back();
+				report.Check(stub.Leaves == 1 && rig.Host.Top() == ScreenId::Lobby, "Coop: back on the lobby leaves the session and leaves the closing to the layer");
+				rig.Press("Leave##lobby");
+				report.Check(stub.Leaves == 2, "Coop: the Leave button leaves too");
+
+				stub.Lobby = {};
+				report.Check(rig.Host.BuildPage().Rows[0].Cells[0].Label == "Connecting..." && !rig.HasWidget("Start now##lobby"), "Coop: a client that is not seated yet shows Connecting");
+				stub.Lobby.Seated = true;
+				stub.Lobby.Players = 2;
+				stub.Lobby.Expected = 3;
+				report.Check(rig.Host.BuildPage().Rows[0].Cells[0].Label == "Waiting for the host to start (2 of 3)", "Coop: a seated client waits for the host");
+				stub.Lobby.Status = "Connecting to 10.0.0.2...";
+				report.Check(rig.Host.BuildPage().Rows[0].Cells[0].Label == "Connecting to 10.0.0.2...", "Coop: a status replaces the lobby line");
+
+				rig.Host.ReturnToTitle("Host left");
+				report.Check(rig.Host.Top() == ScreenId::Title && rig.Host.GetStack().Depth() == 1 && rig.Host.GetStatus() == "Host left", "Coop: ReturnToTitle shows the title with the message");
+				MenuRig plain;
+				plain.Host.OpenTitle();
+				report.Check(rig.Host.BuildPage().Rows.size() == plain.Host.BuildPage().Rows.size() + 1, "Coop: the title shows a status row only when there is a status");
+			}
+			{
+				CoopStub stub;
+				stub.InGame = true;
+				MenuRig rig;
+				WireCoop(rig, stub);
+				rig.Host.Open(ScreenId::Pause);
+				report.Check(rig.HasWidget("Leave game##pause") && rig.WidgetEnabled("Save game##pause"), "Coop: the pause menu offers Leave game and a host may save");
+				stub.Guest = true;
+				report.Check(!rig.WidgetEnabled("Save game##pause"), "Coop: a guest cannot save");
+				rig.Press("Leave game##pause");
+				report.Check(stub.Leaves == 1, "Coop: Leave game leaves the session");
+				MenuRig solo;
+				solo.Host.Open(ScreenId::Pause);
+				report.Check(!solo.HasWidget("Leave game##pause"), "Coop: a single-player pause has no Leave game");
+			}
+			{
+				MenuRig rig;
+				rig.Host.SetPausesTime(false);
+				rig.Host.Open(ScreenId::Pause);
+				report.Check(!rig.Director.IsTimePaused(), "Coop: with pausing off an open screen leaves the clock running");
+				rig.Host.SetPausesTime(true);
+				report.Check(rig.Director.IsTimePaused(), "Coop: turning pausing back on stops the clock under the open screen");
+				rig.Host.SetPausesTime(false);
+				report.Check(!rig.Director.IsTimePaused(), "Coop: turning pausing off releases the held pause");
+				rig.Host.CloseAll();
+				rig.Director.SetTimePaused(true);
+				rig.Host.Open(ScreenId::Pause);
+				rig.Host.SetPausesTime(true);
+				rig.Host.CloseAll();
+				report.Check(rig.Director.IsTimePaused(), "Coop: a pause that was already on survives the screens");
+			}
+			{
+				MenuRig rig;
+				FakeActions fake;
+				rig.Host.SetFarmActions(&fake);
+				const std::vector<ShopOffer> offers = ShopStock(Merchant::Shopkeeper);
+				size_t index = 0;
+				while (index < offers.size() && offers[index].Kind != OfferKind::Item)
+					++index;
+				const int coins = rig.State.Pack.GetCoins();
+				rig.Host.OpenShop(Merchant::Shopkeeper);
+				if (index < offers.size())
+					rig.Press(std::format("{}##buy{}", GetItemDef(offers[index].Item).Name, index));
+				report.Check(index < offers.size() && fake.Bought == offers[index].Item && rig.State.Pack.GetCoins() == coins, "Actions: a shop purchase goes to the farm actions, not the pack");
+				rig.Host.CloseAll();
+
+				for (int i = 0; i < ITEM_COUNT; ++i)
+					if (GetItemDef(static_cast<ItemId>(i)).SellPrice > 0)
+					{
+						rig.State.Pack.Add(static_cast<ItemId>(i), 5);
+						break;
+					}
+				const std::vector<ItemId> items = ShippableItems(rig.State.Pack);
+				rig.Host.OpenBin();
+				const int held = items.empty() ? 0 : rig.State.Pack.Count(items.front());
+				if (!items.empty())
+					rig.Press(std::format("{}##ship{}", GetItemDef(items.front()).Name, static_cast<int>(items.front())));
+				report.Check(!items.empty() && fake.Shipped == items.front() && rig.State.Pack.Count(items.front()) == held, "Actions: shipping goes to the farm actions, not the bin");
+			}
+		}
+
 		void CheckMenus(CheckReport& report)
 		{
 			CheckLayouts(report);
@@ -1340,6 +1669,7 @@ namespace Dingo
 			CheckFocusReturns(report);
 			CheckInteractions(report);
 			CheckHoldToPlace(report);
+			CheckCoopMenus(report);
 		}
 	}
 

@@ -142,6 +142,11 @@ scene.ApplyLinearImpulse(entity, impulse, worldPoint);     // off-center => adds
 scene.ApplyForceToCenter(entity, { 0.0f, 50.0f });         // continuous push (per step)
 ```
 
+`Physics2D::SetBodyType(body, type)` (v1.6) switches a live body between Dynamic and Kinematic and
+wakes it: made Kinematic it keeps its position and stops; made Dynamic it starts from rest. Static
+bodies and a Static target are refused. The scene still treats the body as its component's type,
+so switch only bodies whose motion you drive yourself (a network proxy, say).
+
 To move a kinematic body smoothly (a moving platform), give it a target each frame through the
 world: `scene.GetPhysics2D()->MoveKinematic(scene.GetRuntimeBody2D(entity), position, angleRadians,
 deltaTime)` sets the velocity that reaches the target in one step, so it carries and pushes the

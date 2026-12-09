@@ -6,8 +6,10 @@
 #include "PushConstants.h"
 #include "SampleCount.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 
 namespace Dingo
 {
@@ -20,50 +22,60 @@ namespace Dingo
 			seed ^= value + 0x9e3779b9ull + (seed << 6) + (seed >> 2);
 		}
 
-		// Produce a cache key from a vertex layout, a framebuffer, a cull mode and the shared buffers.
-		size_t MakeCacheKey(const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, const Texture* shadowLayer, bool objectBuffer,
+		// Lays out the pipeline-cache key's inputs; absent resources stay 0 so every value keeps its position.
+		// False when the layout's attributes don't fit: only the fixed values are laid out then.
+		bool CollectCacheKeyInputs(size_t* values, uint32_t& count, uint32_t capacity, const VertexLayout& layout, Framebuffer* framebuffer, CullMode cullMode, const GraphicsBuffer* sceneBuffer, const GraphicsBuffer* skinBuffer, const GraphicsBuffer* shadowBuffer, const Texture* shadowAtlas, const Sampler* shadowSampler, const Texture* shadowLayer, bool objectBuffer,
 			bool instanceBuffer, const GraphicsBuffer* instanceDrawBuffer, bool skinPalette, const GraphicsBuffer* environmentSh, const Texture* environmentSpecular,
 			const Texture* environmentBrdf, const Sampler* environmentSampler,
 			const Texture* volumetricFog, const Sampler* volumetricSampler, size_t globalIllumination)
 		{
-			size_t seed = 0;
-			if (globalIllumination)
-				HashCombine(seed, globalIllumination);
-			if (volumetricFog)
-			{
-				HashCombine(seed, static_cast<size_t>(volumetricFog->GetId()));
-				HashCombine(seed, static_cast<size_t>(volumetricSampler ? volumetricSampler->GetId() : 0));
-			}
-			if (environmentSh)
-			{
-				HashCombine(seed, static_cast<size_t>(environmentSh->GetId()));
-				HashCombine(seed, static_cast<size_t>(environmentSpecular ? environmentSpecular->GetId() : 0));
-				HashCombine(seed, static_cast<size_t>(environmentBrdf ? environmentBrdf->GetId() : 0));
-				HashCombine(seed, static_cast<size_t>(environmentSampler ? environmentSampler->GetId() : 0));
-			}
-			if (skinPalette)
-				HashCombine(seed, 3);
-			if (objectBuffer)
-				HashCombine(seed, 1);
-			if (instanceBuffer)
-				HashCombine(seed, 2);
-			if (instanceDrawBuffer)
-				HashCombine(seed, static_cast<size_t>(instanceDrawBuffer->GetId()));
-			HashCombine(seed, static_cast<size_t>(cullMode));
-			HashCombine(seed, static_cast<size_t>(framebuffer ? framebuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(sceneBuffer ? sceneBuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(skinBuffer ? skinBuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(shadowBuffer ? shadowBuffer->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(shadowAtlas ? shadowAtlas->GetId() : 0));
-			HashCombine(seed, static_cast<size_t>(shadowSampler ? shadowSampler->GetId() : 0));
-			if (shadowLayer)
-				HashCombine(seed, static_cast<size_t>(shadowLayer->GetId()));
-			HashCombine(seed, static_cast<size_t>(layout.Stride));
-			HashCombine(seed, layout.Attributes.size());
+			auto id = [](const auto* object) { return object ? static_cast<size_t>(object->GetId()) : size_t(0); };
+			uint32_t n = 0;
+			values[n++] = globalIllumination;
+			values[n++] = id(volumetricFog);
+			values[n++] = volumetricFog ? id(volumetricSampler) : 0;
+			values[n++] = id(environmentSh);
+			values[n++] = environmentSh ? id(environmentSpecular) : 0;
+			values[n++] = environmentSh ? id(environmentBrdf) : 0;
+			values[n++] = environmentSh ? id(environmentSampler) : 0;
+			values[n++] = skinPalette ? 1 : 0;
+			values[n++] = objectBuffer ? 1 : 0;
+			values[n++] = instanceBuffer ? 1 : 0;
+			values[n++] = id(instanceDrawBuffer);
+			values[n++] = static_cast<size_t>(cullMode);
+			values[n++] = id(framebuffer);
+			values[n++] = id(sceneBuffer);
+			values[n++] = id(skinBuffer);
+			values[n++] = id(shadowBuffer);
+			values[n++] = id(shadowAtlas);
+			values[n++] = id(shadowSampler);
+			values[n++] = id(shadowLayer);
+			values[n++] = static_cast<size_t>(layout.Stride);
+			values[n++] = layout.Attributes.size();
+			count = n;
+			if (n + 2 * layout.Attributes.size() > capacity)
+				return false;
 			for (const auto& attr : layout.Attributes)
 			{
-				HashCombine(seed, static_cast<size_t>(attr.Format));
-				HashCombine(seed, static_cast<size_t>(attr.Offset));
+				values[n++] = static_cast<size_t>(attr.Format);
+				values[n++] = static_cast<size_t>(attr.Offset);
+			}
+			count = n;
+			return true;
+		}
+
+		size_t HashCacheKeyInputs(const size_t* values, uint32_t count, bool complete, const VertexLayout& layout)
+		{
+			size_t seed = 0;
+			for (uint32_t i = 0; i < count; ++i)
+				HashCombine(seed, values[i]);
+			if (!complete)
+			{
+				for (const auto& attr : layout.Attributes)
+				{
+					HashCombine(seed, static_cast<size_t>(attr.Format));
+					HashCombine(seed, static_cast<size_t>(attr.Offset));
+				}
 			}
 			return seed;
 		}
@@ -446,46 +458,57 @@ namespace Dingo
 		}
 
 		// Only what the shader declares joins the key, so a shader without shadows keeps one pass.
-		const Shader* shader = m_Params.Shader;
-		const int32_t shadowDataBinding = (m_ShadowDataBuffer && shader) ? shader->FindUniformBufferBinding(k_ShadowDataBlockName) : -1;
-		const int32_t shadowAtlasBinding = (m_ShadowAtlas && shader) ? shader->FindTextureBinding(k_ShadowAtlasName) : -1;
-		const int32_t shadowSamplerBinding = (m_ShadowSampler && shader) ? shader->FindSamplerBinding(k_ShadowSamplerName) : -1;
-		const int32_t shadowLayerBinding = (m_ShadowLayer && shader) ? shader->FindTextureBinding(k_ShadowLayerName) : -1;
-		const int32_t objectBinding = (m_ObjectBuffer && shader) ? shader->FindStorageBufferBinding(k_ObjectDataBlockName) : -1;
-		const int32_t instanceBinding = (m_InstanceBuffer && shader) ? shader->FindStorageBufferBinding(k_InstanceDataBlockName) : -1;
-		const int32_t instanceDrawBinding = (m_InstanceDrawBuffer && shader) ? shader->FindUniformBufferBinding(k_InstanceDrawBlockName) : -1;
-		const int32_t skinPaletteBinding = (m_SkinPaletteBuffer && shader) ? shader->FindStorageBufferBinding(k_SkinPaletteBlockName) : -1;
-		const int32_t environmentShBinding = (m_EnvironmentSh && shader) ? shader->FindStorageBufferBinding(k_EnvironmentShBlockName) : -1;
-		const int32_t environmentSpecularBinding = (m_EnvironmentSpecular && shader) ? shader->FindTextureBinding(k_EnvironmentSpecularName) : -1;
-		const int32_t environmentBrdfBinding = (m_EnvironmentBrdf && shader) ? shader->FindTextureBinding(k_EnvironmentBrdfName) : -1;
-		const int32_t environmentSamplerBinding = (m_EnvironmentSampler && shader) ? shader->FindSamplerBinding(k_EnvironmentSamplerName) : -1;
-		const int32_t volumetricBinding = (m_VolumetricFog && shader) ? shader->FindTextureBinding(k_VolumetricFogName) : -1;
-		const int32_t volumetricSamplerBinding = (volumetricBinding >= 0 && m_VolumetricSampler) ? shader->FindSamplerBinding(k_VolumetricFogSamplerName) : -1;
+		const EngineBindings& bindings = GetEngineBindings();
+		const int32_t shadowDataBinding = m_ShadowDataBuffer ? bindings.ShadowData : -1;
+		const int32_t shadowAtlasBinding = m_ShadowAtlas ? bindings.ShadowAtlas : -1;
+		const int32_t shadowSamplerBinding = m_ShadowSampler ? bindings.ShadowSampler : -1;
+		const int32_t shadowLayerBinding = m_ShadowLayer ? bindings.ShadowLayer : -1;
+		const int32_t objectBinding = m_ObjectBuffer ? bindings.Object : -1;
+		const int32_t instanceBinding = m_InstanceBuffer ? bindings.Instance : -1;
+		const int32_t instanceDrawBinding = m_InstanceDrawBuffer ? bindings.InstanceDraw : -1;
+		const int32_t skinPaletteBinding = m_SkinPaletteBuffer ? bindings.SkinPalette : -1;
+		const int32_t environmentShBinding = m_EnvironmentSh ? bindings.EnvironmentSh : -1;
+		const int32_t environmentSpecularBinding = m_EnvironmentSpecular ? bindings.EnvironmentSpecular : -1;
+		const int32_t environmentBrdfBinding = m_EnvironmentBrdf ? bindings.EnvironmentBrdf : -1;
+		const int32_t environmentSamplerBinding = m_EnvironmentSampler ? bindings.EnvironmentSampler : -1;
+		const int32_t volumetricBinding = m_VolumetricFog ? bindings.Volumetric : -1;
+		const int32_t volumetricSamplerBinding = (volumetricBinding >= 0 && m_VolumetricSampler) ? bindings.VolumetricSampler : -1;
 		const bool environmentBound = environmentShBinding >= 0 && environmentSpecularBinding >= 0 && environmentBrdfBinding >= 0 && environmentSamplerBinding >= 0;
 		int32_t giBindings[6] = { -1, -1, -1, -1, -1, -1 };
-		bool giBound = m_GIVolumes && m_GIProbes && shader;
+		bool giBound = m_GIVolumes && m_GIProbes;
 		if (giBound)
 		{
-			giBindings[0] = shader->FindStorageBufferBinding(k_GIVolumesBlockName);
-			giBindings[1] = shader->FindStorageBufferBinding(k_GIProbesBlockName);
+			giBindings[0] = bindings.GI[0];
+			giBindings[1] = bindings.GI[1];
 			for (uint32_t i = 0; i < 4; ++i)
-				giBindings[2 + i] = m_GIVisibility[i] ? shader->FindTextureBinding(k_GIVisibilityNames[i]) : -1;
+				giBindings[2 + i] = m_GIVisibility[i] ? bindings.GI[2 + i] : -1;
 			for (const int32_t binding : giBindings)
 				giBound = giBound && binding >= 0;
 		}
 		const size_t giKey = giBound ? 5 : 0;
 
-		const size_t key = MakeCacheKey(layout, framebuffer, cullMode, m_SceneUniformBuffer, m_SkinUniformBuffer,
+		CacheKeyInputs inputs;
+		const bool complete = CollectCacheKeyInputs(inputs.Values, inputs.Count, static_cast<uint32_t>(std::size(inputs.Values)), layout, framebuffer, cullMode, m_SceneUniformBuffer, m_SkinUniformBuffer,
 			shadowDataBinding >= 0 ? m_ShadowDataBuffer : nullptr, shadowAtlasBinding >= 0 ? m_ShadowAtlas : nullptr, shadowSamplerBinding >= 0 ? m_ShadowSampler : nullptr,
 			shadowLayerBinding >= 0 ? m_ShadowLayer : nullptr,
 			objectBinding >= 0, instanceBinding >= 0, instanceDrawBinding >= 0 ? m_InstanceDrawBuffer : nullptr,
 			skinPaletteBinding >= 0, environmentBound ? m_EnvironmentSh : nullptr, environmentBound ? m_EnvironmentSpecular : nullptr,
 			environmentBound ? m_EnvironmentBrdf : nullptr, environmentBound ? m_EnvironmentSampler : nullptr,
 			volumetricBinding >= 0 ? m_VolumetricFog : nullptr, volumetricSamplerBinding >= 0 ? m_VolumetricSampler : nullptr, giKey);
+		DE_CORE_ASSERT(inputs.Count == CacheKeyInputs::k_FixedValues + (complete ? 2 * layout.Attributes.size() : 0), "CollectCacheKeyInputs: k_FixedValues no longer counts the fixed inputs.");
+		if (complete && m_LastKeyPass && inputs == m_LastKeyInputs)
+			return m_LastKeyPass;
+		if (!complete)
+			inputs.Count = 0;
 
+		const size_t key = HashCacheKeyInputs(inputs.Values, complete ? inputs.Count : CacheKeyInputs::k_FixedValues, complete, layout);
 		auto it = m_PipelineCache.find(key);
 		if (it != m_PipelineCache.end())
+		{
+			m_LastKeyInputs = inputs;
+			m_LastKeyPass = inputs.Count ? it->second.RenderPass : nullptr;
 			return it->second.RenderPass;
+		}
 
 		Pipeline* pipeline = Pipeline::Create(PipelineParams()
 			.SetDebugName(m_Params.DebugName)
@@ -576,7 +599,40 @@ namespace Dingo
 		renderPass->Bake();
 
 		m_PipelineCache[key] = { pipeline, renderPass };
+		m_LastKeyInputs = inputs;
+		m_LastKeyPass = inputs.Count ? renderPass : nullptr;
 		return renderPass;
+	}
+
+	const Material::EngineBindings& Material::GetEngineBindings()
+	{
+		const Shader* shader = m_Params.Shader;
+		const uint32_t generation = shader->GetGeneration();
+		if (m_EngineBindingsFound && generation == m_EngineBindingsGeneration)
+			return m_EngineBindings;
+
+		EngineBindings& b = m_EngineBindings;
+		b.ShadowData = shader->FindUniformBufferBinding(k_ShadowDataBlockName);
+		b.ShadowAtlas = shader->FindTextureBinding(k_ShadowAtlasName);
+		b.ShadowSampler = shader->FindSamplerBinding(k_ShadowSamplerName);
+		b.ShadowLayer = shader->FindTextureBinding(k_ShadowLayerName);
+		b.Object = shader->FindStorageBufferBinding(k_ObjectDataBlockName);
+		b.Instance = shader->FindStorageBufferBinding(k_InstanceDataBlockName);
+		b.InstanceDraw = shader->FindUniformBufferBinding(k_InstanceDrawBlockName);
+		b.SkinPalette = shader->FindStorageBufferBinding(k_SkinPaletteBlockName);
+		b.EnvironmentSh = shader->FindStorageBufferBinding(k_EnvironmentShBlockName);
+		b.EnvironmentSpecular = shader->FindTextureBinding(k_EnvironmentSpecularName);
+		b.EnvironmentBrdf = shader->FindTextureBinding(k_EnvironmentBrdfName);
+		b.EnvironmentSampler = shader->FindSamplerBinding(k_EnvironmentSamplerName);
+		b.Volumetric = shader->FindTextureBinding(k_VolumetricFogName);
+		b.VolumetricSampler = shader->FindSamplerBinding(k_VolumetricFogSamplerName);
+		b.GI[0] = shader->FindStorageBufferBinding(k_GIVolumesBlockName);
+		b.GI[1] = shader->FindStorageBufferBinding(k_GIProbesBlockName);
+		for (uint32_t i = 0; i < 4; ++i)
+			b.GI[2 + i] = shader->FindTextureBinding(k_GIVisibilityNames[i]);
+		m_EngineBindingsGeneration = generation;
+		m_EngineBindingsFound = true;
+		return b;
 	}
 
 	void Material::InvalidatePipelineCache()
@@ -588,6 +644,12 @@ namespace Dingo
 			DestroyAndDelete(entry.Pipeline);
 		}
 		m_PipelineCache.clear();
+		m_LastKeyPass = nullptr;
+	}
+
+	bool Material::CacheKeyInputs::operator==(const CacheKeyInputs& other) const
+	{
+		return Count == other.Count && std::equal(Values, Values + Count, other.Values);
 	}
 
 }
