@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); next: P0
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0 done 2026-12-09; next: P1
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -385,6 +385,17 @@ Rules for every phase:
   - The merge (N8): a test exe that links only `DingoEngine-Networking` (no `DingoNet` in its links) and calls `Dingo::Net::GetVersion()` links and prints the pinned version. `lib.exe /LIST` and `ar t` show DingoNet's and ENet's objects inside the module lib.
   - Changing the DingoNet pin and rebuilding re-merges the new lib (no stale DingoNet inside the module lib).
   - Windows: the v143 lib links under v145 in all four configs (proves R2).
+
+**As built (P0, 2026-12-09):**
+- **Windows merges in the Lib step, not a post-build `lib.exe`.** `links { DingoNet.lib }` in the StaticLib project goes into `<Lib><AdditionalDependencies>`, so lib.exe writes a fresh `DingoEngine-Networking.lib` with DingoNet inside, and MSBuild re-runs it when DingoNet.lib changes. Games `links { "DingoEngine-Networking" }` by project name: `dependson` is solution-only, so a standalone `.vcxproj` build needs the ProjectReference that `links` makes.
+- **Linux** keeps the design: `DingoEngine-NetworkingCore` in `build/bin-int/<cfg>/DingoEngine-Networking/core/`, merged post-build by `scripts/merge-static-libs.sh`. Games link it with `libdirs` and `-l:libDingoEngine-Networking.a`: premake turns a path in `links` into `-l<file name>`.
+- **Re-merge on a new pin**: the fetch scripts stamp every unpacked file with the fetch time, so the module recompiles, re-archives and re-merges on both OSes. Tested 0.5.0 → 0.4.0 → 0.5.0 on both.
+- **The pin** lives in `modules/Networking/DingoNet.pin` (`version`, `build`, `sha256.<Config>-<os>-x86_64`), read by both scripts and premake. premake compares major.minor.patch with `vendor/DingoNet/VERSION.txt`; `src/DingoNetPin.cpp` static-asserts the same against `DingoNet/BuildInfo.h`.
+- **I1 was wrong about `.gitignore`**: `vendor/` was not ignored (`!Vendor/**` re-includes it), so `/vendor/DingoNet/` and `/vendor/cache/` are added after that line.
+- **Known limit (review M2)**: on Linux a game depends on the module only for build order, so a change to the merged `.a` alone (a module `.cpp` edit, once P2 adds sources) re-merges but does not relink the game. premake gmake has no way to add a file to a project's link dependencies; P2 should revisit it (e.g. a game-side relink stamp) once the module has real sources.
+- **Deferred**: the module premake's "engine ≥ 1.6.0" check waits for P1, since `VERSION` is still 1.5.0.
+- **CI**: `build-linux.yml`, `build-windows.yml` and both `lint.yml` jobs cache `vendor/cache` keyed on the pin and fetch before premake. No workflow builds a module consumer yet; Hearthvale's jobs pick it up in P5.
+- **R2 checked**: the v143-built DingoNet 0.5.0 libs link under VS 2026 (v145) in Debug, Debug-ASan, Release and Distribution.
 
 ### P1: Engine seams for v1.6.0 (Opus: engine core; reviewer: engine-reviewer, effort high)
 - Starts by showing the owner the four signatures and `///` lines from §3. No code before their yes.

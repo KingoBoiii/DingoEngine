@@ -219,6 +219,69 @@ function copyAssimpRuntime()
     filter {}
 end
 
+-- DingoEngine-Networking (modules/Networking) builds against the DingoNet release pinned in
+-- modules/Networking/DingoNet.pin, which scripts/fetch-dingonet.ps1 / .sh vendor into vendor/DingoNet.
+-- Without that package the module is left out of the workspace and nothing else changes.
+DingoNetPackageDir = path.join(_MAIN_SCRIPT_DIR, "vendor/DingoNet")
+DingoNetPin = {}
+for line in io.lines(path.join(_MAIN_SCRIPT_DIR, "modules/Networking/DingoNet.pin")) do
+    local key, value = line:match("^%s*([^#=%s][^=]-)%s*=%s*(%S+)")
+    if key then DingoNetPin[key] = value end
+end
+
+-- Debug-ASan links the Debug package: DingoNet ships no ASan build.
+DingoNetPackageConfigs = { ["Debug"] = "Debug", ["Debug-ASan"] = "Debug", ["Release"] = "Release", ["Distribution"] = "Distribution" }
+DingoNetLibName = os.istarget("windows") and "DingoNet.lib" or "libDingoNet.a"
+
+local function findDingoNetProblem()
+    local versionText = io.readfile(path.join(DingoNetPackageDir, "VERSION.txt"))
+    if not versionText then
+        return "vendor/DingoNet has no DingoNet package"
+    end
+    local vendored = versionText:match("^%s*(%S+)") or ""
+    if vendored:match("^(%d+%.%d+%.%d+)") ~= DingoNetPin.version then
+        return "vendor/DingoNet holds DingoNet " .. vendored .. ", the pin is " .. DingoNetPin.version
+    end
+    for _, config in ipairs({ "Debug", "Release", "Distribution" }) do
+        if not os.isfile(path.join(DingoNetPackageDir, "lib", config, DingoNetLibName)) then
+            return "vendor/DingoNet has no lib/" .. config .. "/" .. DingoNetLibName
+        end
+    end
+    return nil
+end
+
+DingoNetProblem = findDingoNetProblem()
+DingoNetFetchHint = "run scripts/fetch-dingonet.ps1 (Windows) or scripts/fetch-dingonet.sh (Linux), then premake again"
+
+-- The merged module lib (N8: DingoNet is inside it), the one file a networked game links.
+DingoNetworkingLibDir = path.join(_MAIN_SCRIPT_DIR, "build/bin") .. "/" .. outputdir .. "/DingoEngine-Networking"
+
+-- Call once in a game's project to link the networking module. It errors at premake time when the
+-- DingoNet package is missing, so a networked game never generates without it.
+function useDingoNetworking()
+    if DingoNetProblem then
+        local prj = premake.api.scope.project
+        error((prj and prj.name or "A project") .. " uses the networking module, but " .. DingoNetProblem .. ": " .. DingoNetFetchHint, 0)
+    end
+
+    includedirs {
+        path.join(_MAIN_SCRIPT_DIR, "modules/Networking/include"),
+        path.join(DingoNetPackageDir, "include"),
+    }
+
+    filter "system:windows"
+        links { "DingoEngine-Networking", "%{Library.WinSock}", "%{Library.WinMM}" }
+
+    -- Not by project name: that target is the archive before the merge. premake turns a path in links
+    -- into -l<file name>, so the exact-name -l: form goes through libdirs.
+    filter "system:linux"
+        dependson { "DingoEngine-Networking" }
+        libdirs { DingoNetworkingLibDir }
+        links { ":libDingoEngine-Networking.a" }
+
+    filter {}
+end
+
 -- A Windows Distribution build keeps its PDB, or a player's minidump can't be read. The PDB never
 -- ships: build-release.yml moves every executable's PDB into a separate symbols archive.
 -- /PDBALTPATH keeps the build machine's path out of the executable; a debugger matches the PDB
@@ -719,6 +782,14 @@ group "Engine"
 		-- prebuilt lib get the Assimp DLLs from here too.
 		copyAssimpRuntime()
 
+group ""
+
+group "Modules"
+    if not DingoNetProblem then
+        include "modules/Networking"
+    elseif _ACTION then
+        print("DingoEngine-Networking skipped: " .. DingoNetProblem .. "; " .. DingoNetFetchHint)
+    end
 group ""
 
 include "test"

@@ -1,0 +1,10 @@
+# The DingoNet release DingoEngine-Networking builds against. scripts/fetch-dingonet.ps1 and .sh
+# download and check it, and premake skips the module unless vendor/DingoNet/VERSION.txt matches.
+version=0.5.0
+build=102
+sha256.Debug-windows-x86_64=d6a31983bc3b47c88736669f24987a1b430dcce1262a395f622d8114d7a0fe0d
+sha256.Release-windows-x86_64=5d0c56a98484f7d36cb73d98def44b981a74ff3caedce3fb4a3d160cb6a6ca7c
+sha256.Distribution-windows-x86_64=8918c520b882766b07062c1b5d9ffc3432f9e4bdcf6f0dd3279a634537b38a27
+sha256.Debug-linux-x86_64=30fd377a403252cb140bf7148b0c3172837dfa41d99784ac68061af370a41d71
+sha256.Release-linux-x86_64=e027503a8fdb1bea4615c6a4cead9159a568c82a8dd67c6b69d3453788748126
+sha256.Distribution-linux-x86_64=cb7dd9b35730aff06efce39a2ce66e04445fed4631c03322e11167f8ef12e00d
