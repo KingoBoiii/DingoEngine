@@ -11,12 +11,12 @@ namespace Dingo
 
 	void Timer::Reset()
 	{
-		m_Start = std::chrono::high_resolution_clock::now();
+		m_Start = std::chrono::steady_clock::now();
 	}
 
 	float Timer::Elapsed() const
 	{
-		return std::chrono::duration_cast<std::chrono::duration<float, std::milli>>(std::chrono::high_resolution_clock::now() - m_Start).count() / 1000.0f;
+		return static_cast<float>(std::chrono::duration<double>(std::chrono::steady_clock::now() - m_Start).count());
 	}
 
 	float Timer::ElapsedMillis() const

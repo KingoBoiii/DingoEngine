@@ -4,7 +4,7 @@
 #include "DingoEngine/Graphics/DisplayHdrProbe.h"
 #include "DingoEngine/Windowing/WindowAccess.h"
 #include "DingoEngine/Runtime/Application.h"
-#include "DingoEngine/Core/Timer.h"
+#include "DingoEngine/Core/FrameClock.h"
 #include "DingoEngine/Core/Layer.h"
 #include "DingoEngine/Core/CacheManager.h"
 #include "DingoEngine/Core/LogLifecycle.h"
@@ -462,7 +462,7 @@ namespace Dingo
 
 	void Application::RunHeadless()
 	{
-		Timer timer;
+		const Internal::FrameClock timer;
 		auto next = std::chrono::steady_clock::now();
 		const Internal::StopSignalGuard signals;
 
@@ -480,8 +480,8 @@ namespace Dingo
 			DE_PROFILE_FRAME();
 			DE_PROFILE_SCOPE("Application::Run");
 
-			const float frameStart = timer.Elapsed();
-			m_DeltaTime = frameStart - m_LastFrameTime;
+			const double frameStart = timer.Seconds();
+			m_DeltaTime = static_cast<float>(frameStart - m_LastFrameTime);
 			m_LastFrameTime = frameStart;
 
 			if (m_AudioEngine)
@@ -498,7 +498,7 @@ namespace Dingo
 
 			m_FrameTimings = {};
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
-			m_FrameTimings.UpdateMs = (timer.Elapsed() - frameStart) * 1000.0f;
+			m_FrameTimings.UpdateMs = static_cast<float>((timer.Seconds() - frameStart) * 1000.0);
 
 			RunPostExecutionCallbacks();
 
@@ -515,8 +515,8 @@ namespace Dingo
 
 	void Application::RunWindowed()
 	{
-		Timer timer;
-		float lastWaitEnd = 0.0f;
+		const Internal::FrameClock timer;
+		double lastWaitEnd = 0.0;
 		bool snapshotInput = true;
 		bool renderedOnce = false;
 		uint32_t minimizedUpdates = 0;
@@ -544,21 +544,21 @@ namespace Dingo
 			DE_PROFILE_FRAME();
 			DE_PROFILE_SCOPE("Application::Run");
 
-			float time = timer.Elapsed();
-			m_DeltaTime = time - m_LastFrameTime;
+			const double time = timer.Seconds();
+			m_DeltaTime = static_cast<float>(time - m_LastFrameTime);
 			m_LastFrameTime = time;
 
 			const bool resuming = !snapshotInput;
 
 			// On the update path the wait for the render thread comes before the poll, not in BeginFrame
 			// after it, so a frame's input isn't stale by the length of that wait.
-			float earlyWait = 0.0f;
+			double earlyWait = 0.0;
 			if (shouldUpdate() && !m_Minimized)
 			{
 				DE_PROFILE_SCOPE("Renderer::WaitForFrame");
-				const float earlyWaitStart = timer.Elapsed();
+				const double earlyWaitStart = timer.Seconds();
 				Internal::RendererBackend::WaitForFrame();
-				earlyWait = timer.Elapsed() - earlyWaitStart;
+				earlyWait = timer.Seconds() - earlyWaitStart;
 			}
 
 			// Snapshotted once after each round of OnUpdate, before the next poll, so every edge
@@ -575,8 +575,8 @@ namespace Dingo
 			{
 				// No swap-chain image to render into: pace the updates instead of spinning, often
 				// enough that a game's networking keeps answering.
-				Internal::WindowAccess::WaitEvents(*m_Window, k_PacedUpdateInterval - (timer.Elapsed() - lastWaitEnd));
-				lastWaitEnd = timer.Elapsed();
+				Internal::WindowAccess::WaitEvents(*m_Window, k_PacedUpdateInterval - (timer.Seconds() - lastWaitEnd));
+				lastWaitEnd = timer.Seconds();
 			}
 			else
 			{
@@ -590,7 +590,7 @@ namespace Dingo
 			if (!snapshotInput)
 			{
 				m_FrameTimings = {};
-				m_LastFrameTime = timer.Elapsed(); // a paused stretch is not a frame delta
+				m_LastFrameTime = timer.Seconds(); // a paused stretch is not a frame delta
 				Internal::DeliverPostedEvents(m_LayerStack);
 				RunPostExecutionCallbacks();
 				continue;
@@ -598,12 +598,12 @@ namespace Dingo
 
 			if (resuming)
 			{
-				m_LastFrameTime = timer.Elapsed(); // nor is the wait for the event that ended it
+				m_LastFrameTime = timer.Seconds(); // nor is the wait for the event that ended it
 				Input::Resume();
 			}
 
 			const bool render = !m_Minimized;
-			const float waitStart = timer.Elapsed();
+			const double waitStart = timer.Seconds();
 			{
 				DE_PROFILE_SCOPE("Renderer::BeginFrame");
 				if (render)
@@ -611,7 +611,7 @@ namespace Dingo
 				else
 					Internal::RendererBackend::SkipFrame();
 			}
-			const float updateStart = timer.Elapsed();
+			const double updateStart = timer.Seconds();
 
 			if (render && minimizedUpdates > 0)
 			{
@@ -630,16 +630,16 @@ namespace Dingo
 			}
 			Internal::DeliverPostedEvents(m_LayerStack);
 
-			const float dingoUIBeginStart = timer.Elapsed();
+			const double dingoUIBeginStart = timer.Seconds();
 			BeginDingoUIFrame();
-			const float dingoUIBeginMs = (timer.Elapsed() - dingoUIBeginStart) * 1000.0f;
+			const double dingoUIBeginMs = (timer.Seconds() - dingoUIBeginStart) * 1000.0;
 
 			Internal::UpdateLayers(m_LayerStack, m_DeltaTime);
 
-			const float dingoUIStart = timer.Elapsed();
+			const double dingoUIStart = timer.Seconds();
 			if (m_DingoUIContext)
 				m_DingoUIContext->EndFrame(render);
-			const float uiStart = timer.Elapsed();
+			const double uiStart = timer.Seconds();
 
 			if (render)
 			{
@@ -675,12 +675,12 @@ namespace Dingo
 				minimizedTime += m_DeltaTime;
 			}
 
-			const float frameEnd = timer.Elapsed();
+			const double frameEnd = timer.Seconds();
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
-			m_FrameTimings.WaitMs = (earlyWait + updateStart - waitStart) * 1000.0f;
-			m_FrameTimings.DingoUIMs = dingoUIBeginMs + (uiStart - dingoUIStart) * 1000.0f;
-			m_FrameTimings.UpdateMs = (dingoUIStart - updateStart) * 1000.0f - dingoUIBeginMs;
-			m_FrameTimings.UIMs = (frameEnd - uiStart) * 1000.0f;
+			m_FrameTimings.WaitMs = static_cast<float>((earlyWait + updateStart - waitStart) * 1000.0);
+			m_FrameTimings.DingoUIMs = static_cast<float>(dingoUIBeginMs + (uiStart - dingoUIStart) * 1000.0);
+			m_FrameTimings.UpdateMs = static_cast<float>((dingoUIStart - updateStart) * 1000.0 - dingoUIBeginMs);
+			m_FrameTimings.UIMs = static_cast<float>((frameEnd - uiStart) * 1000.0);
 
 			RunPostExecutionCallbacks();
 		}
