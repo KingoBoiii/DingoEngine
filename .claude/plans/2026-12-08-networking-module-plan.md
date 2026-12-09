@@ -1,4 +1,4 @@
-**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0 done 2026-12-09; next: P1
+**Status**: ready (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0, P1, P2 done 2026-12-09; next: P3
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -425,6 +425,15 @@ Rules for every phase:
   - the log handler reaches the engine log.
 - `docs/networking.md` covers the API, with a `///` line on every public declaration and an empty Doxygen warnings file.
 - Needs N1, N2, N4, N6 and N7.
+
+**As built (P2, 2026-12-09):**
+- **API** (owner-approved before coding): `NetLayer(NetParams)` with `Host`/`Join` (UDP, port 27960), `HostLoopback`/`JoinLoopback(NetLayer&)`, `Close`; `GetState` (`Offline`/`Hosting`/`Joining`/`Joined`), `GetLocalSeat`, `GetSeatedCount`, `GetLastError`; `GetSession`, `GetRouter`; one `SetEventHandler` callback. Failures return false with the reason in `GetLastError`. `NetParams` carries name, seats, protocol/content hash, timeout (at least 0.5 s), lag/jitter/loss (a DingoNet Conditioner) and a clock for tests.
+- **Pump order**: `OnUpdate` pumps, raises events, then dispatches messages; `OnLateUpdate` flushes. `OnLateUpdate` runs in push order, so games send from `OnUpdate` (documented on `NetLayer` and `Layer::OnLateUpdate`). A session serial drops the rest of a frame once a handler closes or reopens.
+- **Process-wide state** is ref-counted across NetLayers: DingoNet's log handler (tag `Net`) and the background-update hold, which restores the pre-session setting when the last session closes. The version check logs an error on a mismatch with the pin.
+- **M2 resolved**: on Linux the module project's target is the merged `.a` itself (prelink `rm -f`, in-place merge, archive removed if the merge fails); games link the project by name with `linkgroups "On"`, so a module change relinks them.
+- **Tests**: `Dingo-NetTests`, 5 doctest cases on loopback with a fake clock (connect + message both ways, host close, silent host lost in 4-6 s, bad loopback joins, log routing with two layers).
+- **Review (engine-reviewer)**: no High; the Medium (frame-order docs) and all six Lows fixed (loopback join checks the host is live, handler invoked through a copy, timeout clamp, merge cleanup, background restore only undoes its own change, `NetLayer` is `final`).
+- **Docs**: `docs/networking.md`; the module headers are in `docs/Doxyfile` and trigger the API reference workflow.
 
 ### P3: Scene replication (Opus; reviewer: engine-reviewer)
 - `NetScene`: `Bind`/`Unbind`, `Replicate`, the per-kind handlers, UUID↔NetId maps, despawn through the destroy callback, the fixed-system sampler, and the Mirror proxy writer.

@@ -269,15 +269,15 @@ function useDingoNetworking()
         path.join(DingoNetPackageDir, "include"),
     }
 
-    filter "system:windows"
-        links { "DingoEngine-Networking", "%{Library.WinSock}", "%{Library.WinMM}" }
+    links { "DingoEngine-Networking" }
 
-    -- Not by project name: that target is the archive before the merge. premake turns a path in links
-    -- into -l<file name>, so the exact-name -l: form goes through libdirs.
+    filter "system:windows"
+        links { "%{Library.WinSock}", "%{Library.WinMM}" }
+
+    -- The module calls into DingoEngine, which a game usually lists first; a group lets ld resolve
+    -- static libs in any order.
     filter "system:linux"
-        dependson { "DingoEngine-Networking" }
-        libdirs { DingoNetworkingLibDir }
-        links { ":libDingoEngine-Networking.a" }
+        linkgroups "On"
 
     filter {}
 end

@@ -7,15 +7,10 @@ project "DingoEngine-Networking"
 	staticruntime "off"
 
 	-- N8: games link one lib with DingoNet merged in. On Windows the project's own Lib step merges it, and
-	-- MSBuild re-runs that step when the package lib changes. On Linux this target is an intermediate that
-	-- the post-build step below merges.
-	filter "system:windows"
-		targetname "DingoEngine-Networking"
-		targetdir (DingoNetworkingLibDir)
-	filter "system:linux"
-		targetname "DingoEngine-NetworkingCore"
-		targetdir ("%{wks.location}/build/bin-int/" .. outputdir .. "/%{prj.name}/core")
-	filter {}
+	-- MSBuild re-runs that step when the package lib changes. On Linux the post-build step below merges it
+	-- into this same target, so a game linking the project relinks whenever the merged lib changes.
+	targetname "DingoEngine-Networking"
+	targetdir (DingoNetworkingLibDir)
 	objdir ("%{wks.location}/build/bin-int/" .. outputdir .. "/%{prj.name}")
 
 	files {
@@ -44,12 +39,12 @@ project "DingoEngine-Networking"
 		filter { "system:windows", "configurations:" .. config }
 			links { packageLib }
 
-		-- A fresh archive every time: gmake's ar -rcs keeps an archive's old members, so merging in
-		-- place would leave the previous DingoNet's objects behind.
+		-- gmake's ar -rcs keeps an archive's old members, so the archive is deleted before each
+		-- archive step: the merge never sees the previous DingoNet's objects.
 		filter { "system:linux", "configurations:" .. config }
+			prelinkcommands { 'rm -f "%{cfg.buildtarget.abspath}"' }
 			postbuildcommands {
-				'sh "' .. path.join(_MAIN_SCRIPT_DIR, "scripts/merge-static-libs.sh") .. '" "' .. DingoNetworkingLibDir
-					.. '/libDingoEngine-Networking.a" "%{cfg.buildtarget.abspath}" "' .. packageLib .. '"'
+				'sh "' .. path.join(_MAIN_SCRIPT_DIR, "scripts/merge-static-libs.sh") .. '" "%{cfg.buildtarget.abspath}" "%{cfg.buildtarget.abspath}" "' .. packageLib .. '" || { rm -f "%{cfg.buildtarget.abspath}"; exit 1; }'
 			}
 	end
 
@@ -78,3 +73,5 @@ project "DingoEngine-Networking"
 		defines { "DE_DISTRIBUTION" }
 
 	filter {}
+
+include "test"
