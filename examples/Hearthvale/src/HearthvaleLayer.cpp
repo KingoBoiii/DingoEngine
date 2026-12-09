@@ -48,6 +48,8 @@ namespace Dingo
 			if (m_Villagers)
 				m_Villagers->InvalidatePlans();
 		});
+		if (options.Host || !options.Join.empty() || options.Lan)
+			DE_WARN("Hearthvale: --host, --join and --lan are parsed but not wired yet (P5b); starting single player");
 		m_Build->SetCalendar(&m_Director->GetCalendar());
 		m_Build->SetSleepHandler([this] { m_Sleep->RequestSleep(); });
 		m_Build->SetFeedbackHandler([this](ActionFeedback feedback, int x, int y) { OnActionFeedback(feedback, x, y); });
@@ -535,6 +537,21 @@ namespace Dingo
 
 	void HearthvaleLayer::RunChecks()
 	{
+		if (GetLaunchOptions().NetLoopback > 0)
+		{
+			if (!m_NetChecks)
+				m_NetChecks = std::make_unique<NetCheckRun>(GetLaunchOptions());
+			if (!m_NetChecks->Tick(m_Report))
+				return;
+
+			m_NetChecks.reset();
+			m_ChecksDone = true;
+			m_Report.LogSummary();
+			if (Application::Get().IsHeadless())
+				Application::Get().Close();
+			return;
+		}
+
 		if (!m_SimChecksDone)
 		{
 			m_SimChecksDone = true;

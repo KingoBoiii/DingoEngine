@@ -8,6 +8,7 @@
 #include "Checks/Autoplay.h"
 #include "Checks/CheckReport.h"
 #include "Checks/LifeWorldChecks.h"
+#include "Checks/NetChecks.h"
 #include "Checks/ReplaceChecks.h"
 #include "Checks/StaticChecks.h"
 #include "Checks/UiChecks.h"
@@ -124,6 +125,7 @@ namespace Dingo
 		std::unique_ptr<LifeWorldCheckRun> m_LifeChecks;
 		std::unique_ptr<UiCheckRun> m_UiChecks;
 		std::unique_ptr<ReplaceCheckRun> m_ReplaceChecks;
+		std::unique_ptr<NetCheckRun> m_NetChecks;
 		bool m_SimChecksDone = false;
 		bool m_LifeChecksStarted = false;
 		bool m_UiChecksStarted = false;

@@ -40,6 +40,18 @@ namespace Dingo
 		bool NoInstancing = false;
 		bool NoStatic = false;
 		bool NoCull = false;
+		int NetLoopback = 0;        // with Check: runs this many in-process co-op peers (2 to 4) instead of the check suites
+		float NetLagMs = 0.0f;      // on every loopback link, as added delay
+		float NetJitterMs = 0.0f;
+		float NetLossPercent = 0.0f;
+		float Seconds = 0.0f;       // simulated length of a net check run; 0 = its default
+		float NetCloseHostAt = -1.0f; // simulated second the loopback host closes; negative = never
+		bool Host = false;
+		uint16_t HostPort = 0;      // 0 = the engine's default port
+		std::string Join;           // "ip" or "ip:port"
+		bool Lan = false;
+		std::string Name;
+		int Players = 4;            // seats a hosted game waits for, 2 to 4
 	};
 
 	bool IsScripted(const LaunchOptions& options);

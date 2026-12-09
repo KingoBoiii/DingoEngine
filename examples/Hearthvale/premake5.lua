@@ -51,3 +51,4 @@ project "Hearthvale"
 		Copyright = "Copyright (c) 2024 Victor Hansen. MIT License; see THIRD-PARTY-NOTICES.md.",
 	}
 	embedPackKey()
+	useDingoNetworking()

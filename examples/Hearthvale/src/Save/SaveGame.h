@@ -50,6 +50,15 @@ namespace Dingo
 	// Day 1 of spring at 6:00 in the valley `seed` generates, with the starter loadout.
 	LoadedGame MakeNewGame(uint32_t seed);
 
+	// One piece of the state in the save layout, for co-op deltas. Slots are a pack's slots without its coins, plans
+	// or selection; Wallet is State.Pack's coins and plans.
+	enum class StatePart : uint8_t { Slots, Wallet, Bin, Board, Bonds, Herd, Count };
+
+	// Slots reads `pack`; the other parts read `state`.
+	SaveData EncodeStatePart(StatePart part, const GameState& state, const Inventory& pack);
+	// Slots go into `pack`, the rest into `state`; nothing changes unless the part decodes in full.
+	bool DecodeStatePart(StatePart part, const SaveData& in, GameState& state, Inventory& pack, std::string& error);
+
 	// "Spring 5, year 1 - 812 coins - 2h 15m played", for the slots screen. ASCII only.
 	std::string DescribeGame(const LoadedGame& game);
 

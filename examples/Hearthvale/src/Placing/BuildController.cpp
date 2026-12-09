@@ -122,6 +122,12 @@ namespace Dingo
 
 		Refresh(aim);
 
+		if (m_ActionSink)
+		{
+			SinkActions(intent, aim);
+			return;
+		}
+
 		if (intent.Use)
 		{
 			if (m_Mode == BuildMode::Build)
@@ -152,6 +158,40 @@ namespace Dingo
 			else
 				InteractTool();
 		}
+	}
+
+	void BuildController::SinkActions(const PlayerIntent& intent, const AimInput& aim)
+	{
+		PlayerIntent forwarded = intent;
+		// The receiving controller disarms hold-to-place on any press without UseHeld, so the Use press keeps it.
+		forwarded.UseHeld = intent.Use && intent.UseHeld;
+		bool holdMoved = false;
+		if (intent.Use && m_Mode == BuildMode::Build)
+		{
+			m_HoldArmed = m_HoldToPlace;
+			m_HoldX = m_Aim.Target.X;
+			m_HoldY = m_Aim.Target.Y;
+		}
+		else if (!intent.Use && m_HoldArmed && m_Mode == BuildMode::Build && intent.UseHeld
+			&& (m_Aim.Target.X != m_HoldX || m_Aim.Target.Y != m_HoldY))
+		{
+			forwarded.UseHeld = true;
+			holdMoved = true;
+			m_HoldX = m_Aim.Target.X;
+			m_HoldY = m_Aim.Target.Y;
+		}
+		if (!intent.UseHeld || m_Mode != BuildMode::Build)
+			m_HoldArmed = false;
+
+		if (intent.Interact && m_Mode == BuildMode::Tools && m_OnInteract && m_Grid.InBounds(m_Aim.Target.X, m_Aim.Target.Y))
+		{
+			const std::optional<Landmark> landmark = LandmarkAt(m_Grid, m_Aim.Target.X, m_Aim.Target.Y);
+			if (landmark && *landmark != Landmark::FarmHouse && m_OnInteract(*landmark))
+				forwarded.Interact = false;
+		}
+
+		if (forwarded.Use || forwarded.Interact || holdMoved)
+			m_ActionSink(forwarded, aim);
 	}
 
 	void BuildController::SetHoldToPlace(bool enabled)

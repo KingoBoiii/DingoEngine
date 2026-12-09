@@ -595,7 +595,113 @@ namespace Dingo
 			}
 			return true;
 		}
+
+		static SaveData EncodeWallet(const Inventory& pack)
+		{
+			SaveData out = SaveData::MakeObject();
+			out["coins"] = pack.m_Coins;
+			SaveData& plans = out["plans"] = SaveData::MakeArray();
+			for (size_t i = 0; i < pack.m_Plans.size(); ++i)
+			{
+				if (pack.m_Plans[i])
+					plans.Push(i);
+			}
+			return out;
+		}
+
+		static bool DecodeWallet(const SaveData& in, Inventory& pack, std::string& error)
+		{
+			pack = Inventory();
+			if (!ReadField(in, "coins", 0, INT_LIMIT, pack.m_Coins))
+				return Fail(error, "wallet: coins is missing or out of range");
+			const SaveData& plans = in["plans"];
+			if (!plans.IsArray())
+				return Fail(error, "wallet: plans is not a list");
+			for (size_t i = 0; i < plans.Size(); ++i)
+			{
+				int64_t id = 0;
+				if (!ReadInt(plans[i], 0, BUILD_COUNT - 1, id))
+					return Fail(error, std::format("wallet: plan entry {} is not a buildable", i));
+				pack.m_Plans[static_cast<size_t>(id)] = true;
+			}
+			return true;
+		}
+
+		static void CopySlots(const Inventory& from, Inventory& to) { to.m_Slots = from.m_Slots; }
+		static void CopyWallet(const Inventory& from, Inventory& to)
+		{
+			to.m_Coins = from.m_Coins;
+			to.m_Plans = from.m_Plans;
+		}
 	};
+
+	SaveData EncodeStatePart(StatePart part, const GameState& state, const Inventory& pack)
+	{
+		switch (part)
+		{
+			case StatePart::Slots: return SaveCodec::EncodePack(pack);
+			case StatePart::Wallet: return SaveCodec::EncodeWallet(state.Pack);
+			case StatePart::Bin: return SaveCodec::EncodeBin(state.Bin);
+			case StatePart::Board: return SaveCodec::EncodeBoard(state.Board);
+			case StatePart::Bonds: return SaveCodec::EncodeBonds(state.Bonds);
+			case StatePart::Herd: return SaveCodec::EncodeHerd(state.Animals);
+			default: return SaveData();
+		}
+	}
+
+	bool DecodeStatePart(StatePart part, const SaveData& in, GameState& state, Inventory& pack, std::string& error)
+	{
+		switch (part)
+		{
+			case StatePart::Slots:
+			case StatePart::Wallet:
+			{
+				Inventory decoded;
+				const bool ok = part == StatePart::Slots ? SaveCodec::DecodePack(in, decoded, error) : SaveCodec::DecodeWallet(in, decoded, error);
+				if (!ok)
+					return false;
+				if (part == StatePart::Slots)
+					SaveCodec::CopySlots(decoded, pack);
+				else
+					SaveCodec::CopyWallet(decoded, state.Pack);
+				return true;
+			}
+			case StatePart::Bin:
+			{
+				ShippingBin decoded;
+				if (!SaveCodec::DecodeBin(in, decoded, error))
+					return false;
+				state.Bin = std::move(decoded);
+				return true;
+			}
+			case StatePart::Board:
+			{
+				CommunityBoard decoded;
+				if (!SaveCodec::DecodeBoard(in, decoded, error))
+					return false;
+				state.Board = std::move(decoded);
+				return true;
+			}
+			case StatePart::Bonds:
+			{
+				Friendship decoded;
+				if (!SaveCodec::DecodeBonds(in, decoded, error))
+					return false;
+				state.Bonds = std::move(decoded);
+				return true;
+			}
+			case StatePart::Herd:
+			{
+				Herd decoded;
+				if (!SaveCodec::DecodeHerd(in, decoded, error))
+					return false;
+				state.Animals = std::move(decoded);
+				return true;
+			}
+			default:
+				return Fail(error, "unknown state part");
+		}
+	}
 
 	SaveData WriteSave(const ValleyDirector& director, const GameState& state, const SaveMeta& meta)
 	{
