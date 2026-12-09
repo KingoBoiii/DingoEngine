@@ -569,7 +569,10 @@ namespace Dingo
 					spot.OuterConeAngle = 35.0f;
 					spot.CastShadows = shadows;
 					renderer.SubmitLight(spot);
-					renderer.SubmitMesh(box, Box({ x, 0.3f, 0.0f }, glm::vec3(0.6f)), { 0.8f, 0.4f, 0.3f, 1.0f });
+					renderer.SubmitMesh(box, Box({ x, 0.3f, 0.0f }, glm::vec3(0.6f)), { 0.8f, 0.4f, 0.3f, 1.0f }, nullptr, ShadowCasting::On, m_Variant.BudgetSplit ? 2u << i : 1u);
+					// Enough copies under the middle spots to instance their batches, whose lists then start past the first.
+					for (int copy = 0; m_Variant.BudgetSplit && (i == 5 || i == 6) && copy < 8; ++copy)
+						renderer.SubmitMesh(box, Box({ x - 0.45f + 0.3f * static_cast<float>(copy % 4), 0.1f, 0.8f + 0.3f * static_cast<float>(copy / 4) }, glm::vec3(0.15f)), { 0.8f, 0.4f, 0.3f, 1.0f }, nullptr, ShadowCasting::On, 2u << i);
 				}
 			}
 			return;
@@ -1049,6 +1052,39 @@ namespace Dingo
 		else
 		{
 			Check(false, "the entity scene's box exists for the static mesh swap check");
+		}
+
+		struct ListCase
+		{
+			Mode SceneMode;
+			const char* Name;
+			bool Split;
+		};
+		for (const ListCase& testCase : { ListCase{ Mode::Sun, "sun", false }, ListCase{ Mode::Point, "point light", false }, ListCase{ Mode::Budget, "budget", false },
+			ListCase{ Mode::Budget, "split budget", true }, ListCase{ Mode::Skinned, "skinned Fox", false } })
+		{
+			if (testCase.SceneMode == Mode::Skinned && !foxLoaded)
+				continue;
+			Framebuffer* every = makeTarget();
+			Framebuffer* listed = makeTarget();
+			m_Variant.BudgetSplit = testCase.Split;
+			Access::SetShadowViewListsEnabled(renderer, false);
+			draw(testCase.SceneMode, every, false);
+			const uint32_t everyInstances = Access::ShadowInstancesDrawn(renderer);
+			Access::SetShadowViewListsEnabled(renderer, true);
+			const Renderer3D::Statistics listedStats = draw(testCase.SceneMode, listed, false);
+			const uint32_t listedInstances = Access::ShadowInstancesDrawn(renderer);
+			m_Variant.BudgetSplit = false;
+			// Only the split boxes are separate draws; elsewhere one batch reaches every view.
+			const bool fewer = testCase.Split ? listedInstances * 2 < everyInstances && listedStats.InstancedShadowDraws >= 2 : listedInstances <= everyInstances;
+			Check(listedInstances > 0 && fewer,
+				std::format("the {} scene draws each caster only into the views it reaches ({} atlas instances, {} into every view)", testCase.Name, listedInstances, everyInstances));
+			const std::string name = testCase.Name;
+			readAll({ every, listed }, [this, name, differing](const std::vector<std::vector<uint8_t>>& pixels)
+			{
+				const size_t count = differing(pixels[0], pixels[1]);
+				Check(!pixels[0].empty() && count == 0, std::format("and the {} picture matches drawing into every view to the byte ({} bytes differ)", name, count));
+			});
 		}
 
 		Access::SetShadowCacheEnabled(renderer, true);

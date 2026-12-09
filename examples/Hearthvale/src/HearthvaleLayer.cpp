@@ -20,8 +20,8 @@
 namespace Dingo
 {
 
-	HearthvaleLayer::HearthvaleLayer()
-		: Layer("Hearthvale")
+	HearthvaleLayer::HearthvaleLayer(Networking::NetLayer* net)
+		: Layer("Hearthvale"), m_Net(net)
 	{}
 
 	HearthvaleLayer::~HearthvaleLayer() = default;
@@ -90,6 +90,9 @@ namespace Dingo
 		BuildValleyScene();
 		m_SceneManager.SetActiveScene(SCENE_VALLEY);
 		SetUpMenus();
+		if (m_Net)
+			m_CoopNet = std::make_unique<CoopNet>(*m_Net);
+		StartCoopFromLaunch();
 	}
 
 	void HearthvaleLayer::LoadAtLaunch(const std::string& slotText)
@@ -158,6 +161,8 @@ namespace Dingo
 			if (m_Audio)
 				m_Audio->Play(Sfx::UiClick);
 		};
+		if (m_Net)
+			services.Coop = MakeCoopServices();
 		if (interactive)
 		{
 			services.OnOptionsChanged = [this](const OptionsState& state) { ApplyOptions(state, true); };
@@ -190,7 +195,7 @@ namespace Dingo
 			const OptionsState saved = OptionsFromSettings(m_SettingsBase);
 			m_Screens->SetOptions(saved);
 			ApplyOptions(saved, true);
-			if (!app.IsHeadless() && m_Player && !m_LoadedAtLaunch)
+			if (!app.IsHeadless() && m_Player && !m_LoadedAtLaunch && !options.Host && options.Join.empty() && !options.Lan)
 				m_Screens->OpenTitle();
 		}
 	}
@@ -205,8 +210,22 @@ namespace Dingo
 			OptionsToSettings(state, m_SettingsBase).Apply();
 	}
 
+	void HearthvaleLayer::ShutdownCoop()
+	{
+		m_Coop.reset();
+		if (m_Screens)
+			m_Screens->SetFarmActions(nullptr);
+		if (m_Dialogue)
+			m_Dialogue->SetFarmActions(nullptr);
+		if (m_Net)
+			m_Net->Close();
+		m_CoopNet.reset();
+		m_Net = nullptr;
+	}
+
 	void HearthvaleLayer::OnDetach()
 	{
+		ShutdownCoop();
 		m_StaticChecks.reset();
 		m_LifeChecks.reset();
 		m_UiChecks.reset();
@@ -238,6 +257,7 @@ namespace Dingo
 	{
 		if (m_Ghost)
 			m_Ghost->Release();
+		m_RemoteFarmers.reset();
 		m_Fade.reset();
 		m_Lights.reset();
 		m_Vfx.reset();
@@ -359,6 +379,7 @@ namespace Dingo
 		m_Player = std::make_unique<Player>(*m_ValleyScene, feet, options.FarmerModel ? m_FarmerAssets.get() : nullptr);
 		m_Camera = std::make_unique<CameraRig>(*m_ValleyScene, feet);
 		m_VillagerWorld = std::make_unique<VillagerWorld>(*m_ValleyScene, m_FarmerAssets.get());
+		m_RemoteFarmers = std::make_unique<RemoteFarmers>(*m_ValleyScene, m_FarmerAssets.get());
 		if (ANIMALS_ENABLED)
 			m_AnimalWorld = std::make_unique<AnimalWorld>(*m_ValleyScene);
 		m_Ghost = std::make_unique<BuildGhost>(*m_ValleyScene);
@@ -535,6 +556,21 @@ namespace Dingo
 
 	void HearthvaleLayer::RunChecks()
 	{
+		if (GetLaunchOptions().NetLoopback > 0)
+		{
+			if (!m_NetChecks)
+				m_NetChecks = std::make_unique<NetCheckRun>(GetLaunchOptions());
+			if (!m_NetChecks->Tick(m_Report))
+				return;
+
+			m_NetChecks.reset();
+			m_ChecksDone = true;
+			m_Report.LogSummary();
+			if (Application::Get().IsHeadless())
+				Application::Get().Close();
+			return;
+		}
+
 		if (!m_SimChecksDone)
 		{
 			m_SimChecksDone = true;
@@ -600,6 +636,7 @@ namespace Dingo
 				m_Screens->Update(m_Intent, m_Sleep && m_Sleep->BlocksInput());
 			UpdateMouseAim();
 		}
+		UpdateCoopBeforeStep();
 
 		const bool headless = Application::Get().IsHeadless();
 		const bool days = options.Days > 0;
@@ -637,6 +674,7 @@ namespace Dingo
 			perfAdd(PerfMetric::Scene, timer.ElapsedMillis());
 		}
 
+		UpdateCoopAfterStep(animationDt);
 		timer.Reset();
 		if (m_World)
 			m_World->Sync();
@@ -702,6 +740,261 @@ namespace Dingo
 		if (m_Bot)
 			DE_INFO("[Autoplay] {} days: coins {}, {}", m_DaysPlayed, m_State.Pack.GetCoins(), FormatAutoplayStats(m_Bot->GetStats()));
 		Application::Get().Close();
+	}
+
+	void HearthvaleLayer::OnEvent(Event& e)
+	{
+		if (!m_Screens || !m_Screens->IsTextEntry())
+			return;
+		EventDispatcher dispatcher(e);
+		dispatcher.Dispatch<KeyTypedEvent>([this](KeyTypedEvent& typed)
+		{
+			m_Screens->TypeText(typed.GetCodepoint());
+			return true;
+		});
+		dispatcher.Dispatch<KeyPressedEvent>([this](KeyPressedEvent& pressed)
+		{
+			if (pressed.GetKeyCode() != KeyCode::Backspace)
+				return false;
+			m_Screens->EraseText();
+			return true;
+		});
+	}
+
+	CoopServices HearthvaleLayer::MakeCoopServices()
+	{
+		CoopServices coop;
+		coop.Host = [this](std::string& message) { return HostCoop(message); };
+		coop.Join = [this](const std::string& address, uint16_t port, std::string& message) { return JoinCoop(address, port, message); };
+		coop.StartBrowse = [this]
+		{
+			if (!m_Net->IsBrowsing() && !m_Net->StartBrowse())
+				DE_WARN("Hearthvale: LAN browse: {}", m_Net->GetLastError());
+		};
+		coop.StopBrowse = [this] { m_Net->StopBrowse(); };
+		coop.LanGames = [this]
+		{
+			std::vector<LanGameEntry> games;
+			for (const Net::LanHostInfo& host : m_Net->GetLanHosts())
+			{
+				LanGameEntry& game = games.emplace_back();
+				game.Name = host.Name;
+				game.Address = host.Address;
+				game.Port = host.GamePort;
+				game.Seated = host.SeatsTaken;
+				game.MaxSeats = host.SeatsMax;
+				game.Joinable = host.Accepting && host.ProtocolMatches && host.ContentMatches && host.SeatsTaken < host.SeatsMax;
+			}
+			return games;
+		};
+		coop.Lobby = [this]
+		{
+			LobbyView view;
+			view.Hosting = m_Net->IsHost();
+			view.Seated = m_Net->GetLocalSeat() >= 0;
+			const Net::Session& session = m_Net->GetSession();
+			for (int slot = 0; slot < session.MaxSlots(); ++slot)
+			{
+				if (session.SlotTaken(slot))
+					view.Names.push_back(session.NameOf(slot));
+			}
+			view.Players = static_cast<int>(view.Names.size());
+			view.Expected = view.Hosting ? GetLaunchOptions().Players : session.MaxSlots();
+			if (m_Net->GetState() == Networking::NetState::Joining)
+				view.Status = "Connecting to the host...";
+			return view;
+		};
+		coop.StartNow = [this]
+		{
+			if (m_Coop)
+				m_Coop->RequestStart();
+		};
+		coop.Leave = [this] { m_CoopLeaveRequested = true; };
+		coop.InGame = [this] { return m_Coop != nullptr; };
+		coop.IsGuest = [this] { return m_Coop && !m_Coop->IsHost(); };
+		return coop;
+	}
+
+	bool HearthvaleLayer::HostCoop(std::string& message)
+	{
+		if (!m_Net || m_Coop)
+		{
+			message = "Already in a co-op game";
+			return false;
+		}
+		const uint16_t port = GetLaunchOptions().HostPort != 0 ? GetLaunchOptions().HostPort : Networking::NetLayer::DEFAULT_PORT;
+		if (!m_Net->Host(port))
+		{
+			message = m_Net->GetLastError();
+			return false;
+		}
+		StartCoop();
+		return true;
+	}
+
+	bool HearthvaleLayer::JoinCoop(const std::string& address, uint16_t port, std::string& message)
+	{
+		if (!m_Net || m_Coop)
+		{
+			message = "Already in a co-op game";
+			return false;
+		}
+		if (!m_Net->Join(address, port != 0 ? port : Networking::NetLayer::DEFAULT_PORT))
+		{
+			message = m_Net->GetLastError();
+			return false;
+		}
+		StartCoop();
+		return true;
+	}
+
+	void HearthvaleLayer::StartCoop()
+	{
+		CoopParams params;
+		params.ExpectedPlayers = GetLaunchOptions().Players;
+		params.ResumeOnStart = true;
+		m_Coop = std::make_unique<CoopSession>(CoopRefs{ *m_Director, m_State, *m_Sleep, *m_Villagers, *m_Build, *m_Net, *m_CoopNet, m_AnimalSim.get(), nullptr }, params);
+		m_Coop->SetGridDirtyHandler([this](const TileRect& area)
+		{
+			if (m_World)
+				m_World->MarkArea(area.X, area.Y, area.W, area.H);
+			if (m_Villagers)
+				m_Villagers->InvalidatePlans();
+		});
+		m_Coop->SetDayRolledHandler([this]
+		{
+			if (m_World)
+				m_World->OnDayRoll();
+		});
+		m_Coop->SetStartedHandler([this]
+		{
+			if (!m_Coop->IsHost())
+			{
+				// A guest plays the host's world: its own slot must not be overwritten by an autosave.
+				m_Saves->ForgetActiveSlot();
+				OnGameReplaced();
+			}
+			m_Screens->CloseAll();
+		});
+		m_CoopLeaveRequested = false;
+		m_BedWaitingShown = -1;
+		m_SaySeen = 0;
+		m_Screens->SetPausesTime(false);
+		m_Director->SetTimePaused(true);
+	}
+
+	void HearthvaleLayer::EndCoop(std::string message)
+	{
+		DE_INFO("Hearthvale: co-op ended: {}", message);
+		m_Coop.reset();
+		m_Net->Close();
+		m_CoopLeaveRequested = false;
+		if (m_RemoteFarmers)
+			m_RemoteFarmers->Clear();
+		m_Screens->SetFarmActions(nullptr);
+		m_Dialogue->SetFarmActions(nullptr);
+		m_Director->SetTimePaused(false);
+		m_Screens->SetPausesTime(true);
+		m_Screens->ReturnToTitle(std::move(message));
+	}
+
+	void HearthvaleLayer::UpdateCoopBeforeStep()
+	{
+		if (!m_Coop)
+			return;
+		std::string reason;
+		if (m_CoopLeaveRequested)
+			reason = "You left the game";
+		else if (m_Coop->IsHostLost())
+			reason = m_Coop->GetLeaveReason();
+		else if (m_Net->GetState() == Networking::NetState::Offline)
+			reason = m_Net->GetLastError().empty() ? std::string("Lost the connection") : m_Net->GetLastError();
+		if (!reason.empty())
+		{
+			EndCoop(std::move(reason));
+			return;
+		}
+
+		FarmActions& actions = m_Coop->GetFarmActions();
+		m_Screens->SetFarmActions(&actions);
+		m_Dialogue->SetFarmActions(&actions);
+		if (m_Player)
+		{
+			const glm::vec3 feet = m_Player->GetFeet();
+			m_Coop->SetLocalPose(glm::vec2(feet.x, feet.z), m_Player->GetYaw());
+		}
+		if (m_Coop->LocalInBed() && ActiveIntent().Move != glm::vec2(0.0f))
+			m_Coop->LeaveBed();
+	}
+
+	void HearthvaleLayer::UpdateCoopAfterStep(float dt)
+	{
+		if (!m_Coop)
+			return;
+		m_Coop->Update();
+		if (m_RemoteFarmers)
+			m_RemoteFarmers->Sync(m_Coop->GetFarmers(), dt);
+		if (m_Coop->GetSaySerial() != m_SaySeen)
+		{
+			m_SaySeen = m_Coop->GetSaySerial();
+			m_Screens->Say(m_Coop->GetLastSay());
+		}
+
+		const bool inBed = m_Coop->IsRunning() && m_Coop->LocalInBed() && !m_Sleep->BlocksInput();
+		const int waiting = inBed ? (std::max)(0, m_Net->GetSeatedCount() - m_Coop->BedCount()) : 0;
+		if (waiting > 0 && waiting != m_BedWaitingShown)
+			m_Screens->Say(waiting == 1 ? std::string("Waiting for 1 more player") : "Waiting for " + std::to_string(waiting) + " more players");
+		m_BedWaitingShown = waiting;
+	}
+
+	void HearthvaleLayer::StartCoopFromLaunch()
+	{
+		const LaunchOptions& options = GetLaunchOptions();
+		if (!m_Net)
+			return;
+		std::string message;
+		if (options.Host)
+		{
+			if (HostCoop(message))
+			{
+				m_Screens->CloseAll();
+				m_Screens->OpenLobby();
+				return;
+			}
+		}
+		else if (!options.Join.empty())
+		{
+			std::string address = options.Join;
+			uint16_t port = 0;
+			const size_t colon = address.find(':');
+			if (colon != std::string::npos && address.find(':', colon + 1) == std::string::npos)
+			{
+				const std::string portText = address.substr(colon + 1);
+				const int value = portText.empty() || portText.size() > 5 || portText.find_first_not_of("0123456789") != std::string::npos ? 0 : std::stoi(portText);
+				if (value < 1 || value > 65535)
+					DE_WARN("Hearthvale: --join={} has a bad port; using the default", options.Join);
+				else
+					port = static_cast<uint16_t>(value);
+				address.resize(colon);
+			}
+			if (JoinCoop(address, port, message))
+			{
+				m_Screens->CloseAll();
+				m_Screens->OpenLobby();
+				return;
+			}
+		}
+		else if (options.Lan)
+		{
+			m_Screens->CloseAll();
+			m_Screens->OpenTitle();
+			m_Screens->OpenLanBrowse();
+			return;
+		}
+		else
+			return;
+		DE_WARN("Hearthvale: co-op: {}", message);
+		m_Screens->ReturnToTitle(message);
 	}
 
 }

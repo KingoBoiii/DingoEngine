@@ -293,6 +293,10 @@ namespace Dingo
 		if (!m_Data->Registry.valid(e) || !destroyChildren())
 			return;
 
+		RunDestroyCallbacks(handle);
+		if (!m_Data->Registry.valid(e))
+			return;
+
 		if (m_Data->Registry.all_of<IDComponent>(e))
 			m_Data->EntityMap.erase(m_Data->Registry.get<IDComponent>(e).ID);
 
@@ -329,8 +333,10 @@ namespace Dingo
 
 		Internal::AudioSync::StopAllSources(m_Data->Registry);
 
+		m_Data->Clearing = true;
 		m_Data->Scripts.DetachAll();
 		m_Data->Scripts.FreeDetached();
+		m_Data->Clearing = false;
 
 		m_Data->Registry.clear();
 		m_Data->EntityMap.clear();
@@ -543,6 +549,49 @@ namespace Dingo
 		}
 		m_Data->RunningFixedSystems = false;
 		std::erase_if(systems, [](const Internal::SceneData::FixedSystem& system) { return !system.Run; });
+	}
+
+	DestroyCallbackId Scene::AddDestroyCallback(std::function<void(Scene&, Entity)> callback)
+	{
+		if (!callback)
+		{
+			DE_CORE_WARN("Scene '{}': AddDestroyCallback was given an empty function; nothing was added", m_Name);
+			return 0;
+		}
+		const DestroyCallbackId id = m_Data->NextDestroyCallbackId++;
+		m_Data->DestroyCallbacks.push_back({ id, std::move(callback) });
+		return id;
+	}
+
+	void Scene::RemoveDestroyCallback(DestroyCallbackId id)
+	{
+		std::vector<Internal::SceneData::DestroyCallback>& callbacks = m_Data->DestroyCallbacks;
+		auto it = std::find_if(callbacks.begin(), callbacks.end(), [id](const Internal::SceneData::DestroyCallback& callback) { return callback.Id == id; });
+		if (it == callbacks.end())
+			return;
+		if (m_Data->RunningDestroyCallbacks > 0)
+			it->Run = nullptr;
+		else
+			callbacks.erase(it);
+	}
+
+	void Scene::RunDestroyCallbacks(std::uint32_t handle)
+	{
+		std::vector<Internal::SceneData::DestroyCallback>& callbacks = m_Data->DestroyCallbacks;
+		if (callbacks.empty() || m_Data->Clearing)
+			return;
+
+		++m_Data->RunningDestroyCallbacks;
+		const std::size_t count = callbacks.size();
+		for (std::size_t index = 0; index < count && m_Data->Registry.valid(static_cast<entt::entity>(handle)); ++index)
+		{
+			// Copied out: the callback may add another, which can reallocate the vector.
+			std::function<void(Scene&, Entity)> run = callbacks[index].Run;
+			if (run)
+				run(*this, Wrap(handle));
+		}
+		if (--m_Data->RunningDestroyCallbacks == 0)
+			std::erase_if(callbacks, [](const Internal::SceneData::DestroyCallback& callback) { return !callback.Run; });
 	}
 
 	void Scene::FlushPendingDestroys()

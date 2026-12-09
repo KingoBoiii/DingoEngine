@@ -27,6 +27,9 @@ namespace Dingo::Internal
 	// meanwhile wait for the next call.
 	void DeliverPostedEvents(LayerStack& layers);
 
+	// One frame's layer pass: every OnUpdate, DeliverPostedEvents, then every OnLateUpdate.
+	void UpdateLayers(LayerStack& layers, float deltaTime);
+
 	void ClearPostedEvents();
 	void ClearEventSubscriptions();
 

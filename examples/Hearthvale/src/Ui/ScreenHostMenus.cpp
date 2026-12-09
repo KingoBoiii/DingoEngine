@@ -1,6 +1,7 @@
 #include "Ui/ScreenHost.h"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 
 namespace Dingo
@@ -53,7 +54,8 @@ namespace Dingo
 			return false;
 		CommunityBoard& board = m_Services.State->Board;
 		const int day = m_Director.GetCalendar().GetAbsoluteDay();
-		board.RefreshBuilds(m_Director.GetGrid(), day);
+		if (!(m_Services.Coop.IsGuest && m_Services.Coop.IsGuest()))
+			board.RefreshBuilds(m_Director.GetGrid(), day);
 
 		int pick = (std::max)(0, NthOpenBoard(board, day, 0));
 		for (int i = 0; i < CommunityBoard::BoardCount; ++i)
@@ -66,6 +68,22 @@ namespace Dingo
 		}
 		m_BoardIndex = pick;
 		return Open(ScreenId::Board, std::move(openerLabel));
+	}
+
+	bool ScreenHost::OpenLobby(std::string openerLabel)
+	{
+		return Open(ScreenId::Lobby, std::move(openerLabel));
+	}
+
+	bool ScreenHost::OpenLanBrowse(std::string openerLabel)
+	{
+		return Open(ScreenId::LanBrowse, std::move(openerLabel));
+	}
+
+	bool ScreenHost::OpenJoinAddress(std::string openerLabel)
+	{
+		m_Text.clear();
+		return Open(ScreenId::JoinAddress, std::move(openerLabel));
 	}
 
 	bool ScreenHost::OpenDialogue(DialogueScript script, std::string openerLabel)
@@ -117,6 +135,17 @@ namespace Dingo
 		view.BoardIndex = m_BoardIndex;
 		view.Dialogue = m_Dialogue;
 		view.DialoguePage = m_DialoguePage;
+		const CoopServices& coop = m_Services.Coop;
+		view.CoopHost = static_cast<bool>(coop.Host);
+		view.CoopJoin = static_cast<bool>(coop.Join);
+		view.CoopBrowse = static_cast<bool>(coop.StartBrowse);
+		view.CoopInGame = coop.InGame && coop.InGame();
+		view.CoopGuest = coop.IsGuest && coop.IsGuest();
+		view.Text = m_Text;
+		if (Top() == ScreenId::Lobby && coop.Lobby)
+			view.Lobby = coop.Lobby();
+		if (Top() == ScreenId::LanBrowse && coop.LanGames)
+			view.LanGames = coop.LanGames();
 		return view;
 	}
 
@@ -225,6 +254,18 @@ namespace Dingo
 				SyncHeld();
 			}
 			break;
+		case ScreenId::Lobby:
+			if (action == PageAction::LobbyStart && m_Services.Coop.StartNow)
+				m_Services.Coop.StartNow();
+			break;
+		case ScreenId::LanBrowse:
+			if (action == PageAction::LanJoin)
+				ActLanJoin(arg, label);
+			break;
+		case ScreenId::JoinAddress:
+			if (action == PageAction::AddressJoin)
+				ActAddressJoin();
+			break;
 		case ScreenId::None:
 		case ScreenId::Inventory:
 		case ScreenId::BuildPalette:
@@ -258,6 +299,22 @@ namespace Dingo
 		case PageAction::PauseSave:
 			OpenSlots(SlotMode::Save, label);
 			break;
+		case PageAction::TitleHost:
+			if (m_Services.Coop.Host)
+				OpenSlots(SlotMode::Host, label);
+			break;
+		case PageAction::TitleJoinLan:
+			if (m_Services.Coop.Join && m_Services.Coop.StartBrowse)
+				OpenLanBrowse(label);
+			break;
+		case PageAction::TitleJoinAddress:
+			if (m_Services.Coop.Join)
+				OpenJoinAddress(label);
+			break;
+		case PageAction::PauseLeave:
+			if (m_Services.Coop.Leave)
+				m_Services.Coop.Leave();
+			break;
 		case PageAction::OpenOptions:
 			Open(ScreenId::Options, label);
 			break;
@@ -284,7 +341,7 @@ namespace Dingo
 			return;
 		}
 		const SlotInfo info = m_Services.Slots->Describe(slot);
-		if (m_SlotsMode != SlotMode::Load && (info.Occupied || info.Damaged) && m_SlotConfirm != slot)
+		if (m_SlotsMode != SlotMode::Load && m_SlotsMode != SlotMode::Host && (info.Occupied || info.Damaged) && m_SlotConfirm != slot)
 		{
 			m_SlotConfirm = slot;
 			SetStatus(std::format("Slot {} is in use. Press it again to overwrite.", slot + 1));
@@ -299,15 +356,93 @@ namespace Dingo
 		case SlotMode::NewGame: ok = m_Services.Slots->StartNew(slot, message); break;
 		case SlotMode::Load: ok = m_Services.Slots->Load(slot, message); break;
 		case SlotMode::Save: ok = m_Services.Slots->Save(slot, message); break;
+		case SlotMode::Host:
+			if (info.Damaged)
+			{
+				SetStatus("That slot cannot be read");
+				return;
+			}
+			ok = info.Occupied ? m_Services.Slots->Load(slot, message) : m_Services.Slots->StartNew(slot, message);
+			break;
 		}
 		if (!ok)
 		{
 			SetStatus(message.empty() ? "That did not work" : message);
 			return;
 		}
+		if (m_SlotsMode == SlotMode::Host)
+		{
+			std::string hostMessage;
+			if (!m_Services.Coop.Host || !m_Services.Coop.Host(hostMessage))
+			{
+				SetStatus(hostMessage.empty() ? "Could not host the game" : hostMessage);
+				return;
+			}
+			CloseAll();
+			OpenLobby();
+			return;
+		}
 		if (!message.empty())
 			Say(message);
 		CloseAll();
+	}
+
+	void ScreenHost::ActLanJoin(int index, const std::string& label)
+	{
+		if (!m_Services.Coop.Join || !m_Services.Coop.LanGames)
+			return;
+		const std::vector<LanGameEntry> games = m_Services.Coop.LanGames();
+		if (index < 0 || index >= static_cast<int>((std::min)(games.size(), static_cast<size_t>(MenuMetrics::LIST_ROWS))))
+			return;
+		const LanGameEntry& entry = games[static_cast<size_t>(index)];
+		if (!entry.Joinable || LanGameLabel(entry, static_cast<size_t>(index)) != label)
+		{
+			SetStatus("That game changed, pick it again");
+			return;
+		}
+		std::string message;
+		if (!m_Services.Coop.Join(entry.Address, entry.Port, message))
+		{
+			SetStatus(message.empty() ? "Could not join that game" : message);
+			return;
+		}
+		CloseAll();
+		OpenLobby();
+	}
+
+	void ScreenHost::ActAddressJoin()
+	{
+		if (!m_Services.Coop.Join)
+			return;
+		std::string host = m_Text;
+		uint16_t port = 0;
+		if (std::count(host.begin(), host.end(), ':') == 1)
+		{
+			const size_t colon = host.find(':');
+			const std::string digits = host.substr(colon + 1);
+			unsigned value = 0;
+			const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+			if (digits.empty() || parsed.ec != std::errc() || parsed.ptr != digits.data() + digits.size() || value < 1 || value > 65535)
+			{
+				SetStatus("Bad port");
+				return;
+			}
+			port = static_cast<uint16_t>(value);
+			host.resize(colon);
+		}
+		if (host.empty())
+		{
+			SetStatus("Type an address");
+			return;
+		}
+		std::string message;
+		if (!m_Services.Coop.Join(host, port, message))
+		{
+			SetStatus(message.empty() ? "Could not join that game" : message);
+			return;
+		}
+		CloseAll();
+		OpenLobby();
 	}
 
 	void ScreenHost::ActSlotDelete(int slot)
@@ -399,12 +534,12 @@ namespace Dingo
 			const ShopOffer& offer = offers[static_cast<size_t>(arg)];
 			if (offer.Kind == OfferKind::Item)
 			{
-				const TradeResult result = ShopBuyItem(m_Inventory, offer.Item, quantity);
+				const TradeResult result = m_Actions ? m_Actions->BuyItem(offer.Item, quantity) : ShopBuyItem(m_Inventory, offer.Item, quantity);
 				SetStatus(result == TradeResult::Ok ? std::format("Bought {} {}", quantity, GetItemDef(offer.Item).Name) : std::string(ToString(result)));
 			}
 			else
 			{
-				const TradeResult result = ShopBuyPlan(m_Inventory, offer.Build);
+				const TradeResult result = m_Actions ? m_Actions->BuyPlan(offer.Build) : ShopBuyPlan(m_Inventory, offer.Build);
 				SetStatus(result == TradeResult::Ok ? std::format("Bought the {} plan", GetBuildDef(offer.Build).Name) : std::string(ToString(result)));
 			}
 			return;
@@ -421,7 +556,7 @@ namespace Dingo
 		}
 		const int count = (std::min)(quantity, held);
 		const int price = ShopSellBackPrice(item);
-		const TradeResult result = ShopSellItem(m_Inventory, item, count);
+		const TradeResult result = m_Actions ? m_Actions->SellItem(item, count) : ShopSellItem(m_Inventory, item, count);
 		SetStatus(result == TradeResult::Ok ? std::format("Sold {} {} for {} coins", count, GetItemDef(item).Name, price * count) : std::string(ToString(result)));
 	}
 
@@ -463,7 +598,7 @@ namespace Dingo
 				return;
 			}
 			const int count = (std::min)(quantity, held);
-			const TradeResult result = bin.Ship(m_Inventory, item, count);
+			const TradeResult result = m_Actions ? m_Actions->Ship(item, count) : bin.Ship(m_Inventory, item, count);
 			SetStatus(result == TradeResult::Ok ? std::format("Put {} {} in the bin", count, GetItemDef(item).Name) : std::string(ToString(result)));
 		}
 		else
@@ -475,7 +610,7 @@ namespace Dingo
 				return;
 			}
 			const int count = (std::min)(quantity, held);
-			const TradeResult result = bin.Retrieve(m_Inventory, item, count);
+			const TradeResult result = m_Actions ? m_Actions->Retrieve(item, count) : bin.Retrieve(m_Inventory, item, count);
 			SetStatus(result == TradeResult::Ok ? std::format("Took {} {} back", count, GetItemDef(item).Name) : std::string(ToString(result)));
 		}
 	}
@@ -505,7 +640,7 @@ namespace Dingo
 			if (arg < 0 || arg >= BOARD_REQUESTS)
 				return;
 			const BoardRequest& request = GetBoardDef(static_cast<Season>(m_BoardIndex)).Requests[static_cast<size_t>(arg)];
-			const TradeResult result = GiveGift(m_Inventory, board, request.Villager, request.Item, day);
+			const TradeResult result = m_Actions ? m_Actions->BoardGive(request.Villager, request.Item) : GiveGift(m_Inventory, board, request.Villager, request.Item, day);
 			SetStatus(result == TradeResult::Ok ? std::format("Gave {} one {}", GetVillagerDef(request.Villager).Name, GetItemDef(request.Item).Name) : std::string(ToString(result)));
 			return;
 		}
@@ -519,9 +654,13 @@ namespace Dingo
 
 	void ScreenHost::FinishDialogue()
 	{
-		if (m_Dialogue.End == DialogueEnd::AcknowledgeFestival && m_Services.State
-			&& m_Services.State->Board.AcknowledgeFestival(m_Director.GetGrid()))
-			Say("The festival begins. The boards ask for more now.");
+		if (m_Dialogue.End == DialogueEnd::AcknowledgeFestival)
+		{
+			const bool begun = m_Actions ? m_Actions->AcknowledgeFestival()
+				: m_Services.State && m_Services.State->Board.AcknowledgeFestival(m_Director.GetGrid());
+			if (begun)
+				Say("The festival begins. The boards ask for more now.");
+		}
 		Back();
 	}
 

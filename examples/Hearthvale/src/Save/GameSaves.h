@@ -44,6 +44,8 @@ namespace Dingo
 		double GetPlaySeconds() const { return m_PlaySeconds; }
 
 		int GetActiveSlot() const { return m_Active; }
+		// A co-op guest plays the host's world: no slot of its own takes the autosaves.
+		void ForgetActiveSlot() { m_Active = -1; }
 		const SaveStore& GetStore() const { return m_Store; }
 		int GetAutosaveCount() const { return m_Autosaves; }
 

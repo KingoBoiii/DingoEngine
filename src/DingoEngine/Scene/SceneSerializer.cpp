@@ -2498,6 +2498,16 @@ namespace Dingo
 
 	namespace
 	{
+		// splitmix64's finaliser over both ids: fixed forever, since peers and saves rely on it.
+		UUID DerivePrefabEntityId(UUID rootId, UUID fileId)
+		{
+			std::uint64_t x = static_cast<std::uint64_t>(rootId) ^ (static_cast<std::uint64_t>(fileId) * 0x9E3779B97F4A7C15ull);
+			x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+			x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+			x ^= x >> 31;
+			return UUID(x != 0 ? x : 1);
+		}
+
 		// Resolve misses a file that only has its .tmp or .bak left; ReadFile recovers from those, but
 		// only if it starts from the VFS root's path and not the working directory's.
 		std::filesystem::path RecoverableRootedPath(const std::filesystem::path& path)
@@ -2580,6 +2590,8 @@ namespace Dingo
 		ctx.Component = "Prefab";
 		ctx.Shared = &Internal::PrefabAccess::Warned(prefab);
 
+		const bool fixedIds = static_cast<uint64_t>(placement.RootId) != 0;
+		bool rootSeen = false;
 		for (size_t i = 0; i < list->Size(); i++)
 		{
 			const SaveData& source = list->At(i);
@@ -2589,12 +2601,34 @@ namespace Dingo
 			UUID fileId;
 			if (const SaveData* idValue = source.Find("UUID"))
 				ParseUuid(*idValue, fileId);
+			const bool isRoot = !rootSeen;
+			rootSeen = true;
 			if (static_cast<uint64_t>(fileId) == 0 || ctx.Remap.contains(fileId))
+			{
+				if (fixedIds)
+				{
+					DE_CORE_ERROR("SceneSerializer: cannot instantiate prefab '{}' with a RootId: an entity in the file has no UUID or a duplicate one", prefab.GetName());
+					return {};
+				}
 				continue;
+			}
 
-			UUID fresh = UUID::Generate();
-			while (GetEntityByUUID(fresh))
+			UUID fresh;
+			if (fixedIds)
+			{
+				fresh = isRoot ? placement.RootId : DerivePrefabEntityId(placement.RootId, fileId);
+				if (GetEntityByUUID(fresh))
+				{
+					DE_CORE_ERROR("SceneSerializer: cannot instantiate prefab '{}' with RootId {}: UUID {} is already in use in the scene", prefab.GetName(), static_cast<uint64_t>(placement.RootId), static_cast<uint64_t>(fresh));
+					return {};
+				}
+			}
+			else
+			{
 				fresh = UUID::Generate();
+				while (GetEntityByUUID(fresh))
+					fresh = UUID::Generate();
+			}
 			ctx.Remap.emplace(fileId, fresh);
 		}
 

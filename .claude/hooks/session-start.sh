@@ -34,6 +34,24 @@ toolchain=$("$REPO/scripts/build-linux-toolchain.sh" | tail -1) || fail "scripts
 mkdir -p "$REPO/vendor/assimp/lib/linux-x86_64"
 cp -u "$toolchain/assimp/libassimp.a" "$REPO/vendor/assimp/lib/linux-x86_64/"
 
+# Release assets can be unreachable from a cloud session: build the pinned tag from source instead.
+# DN_BUILD_NUMBER keeps the build number the pin names, which a shallow clone's commit count would not.
+net_note="DingoNet in vendor/DingoNet"
+if ! bash "$REPO/scripts/fetch-dingonet.sh"; then
+	pin_value() { sed -n "s/^$1=//p" "$REPO/modules/Networking/DingoNet.pin" | tr -d '[:space:]'; }
+	net_version=$(pin_value version)
+	net_src="$(dirname "$toolchain")/DingoNet-$net_version"
+	if [[ ! -d $net_src ]]; then
+		git clone --depth 1 --branch "v$net_version" --recurse-submodules https://github.com/KingoBoiii/DingoNet.git "$net_src" ||
+			rm -rf "$net_src"
+	fi
+	if [[ -d $net_src ]] && DN_BUILD_NUMBER=$(pin_value build) bash "$REPO/scripts/fetch-dingonet.sh" --source "$net_src"; then
+		net_note="DingoNet built from source in vendor/DingoNet"
+	else
+		net_note="no DingoNet (the networking module is left out; see $LOG)"
+	fi
+fi
+
 icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1 || true)
 if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
 	echo "export VULKAN_SDK=$toolchain/vulkan" >>"$CLAUDE_ENV_FILE"
@@ -42,4 +60,4 @@ if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
 	fi
 fi
 
-echo "Linux toolchain ready: VULKAN_SDK=$toolchain/vulkan, assimp in vendor/assimp/lib/linux-x86_64, llvmpipe via VK_DRIVER_FILES. Run ./Generate-Linux.sh, then make." >&3
+echo "Linux toolchain ready: VULKAN_SDK=$toolchain/vulkan, assimp in vendor/assimp/lib/linux-x86_64, llvmpipe via VK_DRIVER_FILES, $net_note. Run ./Generate-Linux.sh, then make." >&3

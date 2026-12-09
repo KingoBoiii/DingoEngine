@@ -31,7 +31,7 @@ diags=$out/diagnostics-$os.tsv
 is_source() { [[ $1 == *.c || $1 == *.cpp ]]; }
 
 git rev-parse --verify -q "$base^{commit}" > /dev/null || { echo "Unknown base commit: $base"; exit 1; }
-mapfile -t changed < <(git -c core.quotepath=false diff --no-renames --name-only "$base"...HEAD -- include src test examples tools \
+mapfile -t changed < <(git -c core.quotepath=false diff --no-renames --name-only "$base"...HEAD -- include src test examples tools modules \
     | grep -E '\.(c|cpp|h|hpp|inl)$')
 
 declare -A selected=() seen=() is_changed=()
@@ -54,7 +54,7 @@ while ((${#queue[@]})); do
     pattern="#[[:space:]]*include[[:space:]]*[\"<]([^\">]*/)?${name//./\\.}[\">]"
     while IFS= read -r f; do
         if is_source "$f"; then selected[$f]=1; else queue+=("$f"); fi
-    done < <(git grep -lE "$pattern" -- include src test examples tools | grep -E '\.(c|cpp|h|hpp|inl)$')
+    done < <(git grep -lE "$pattern" -- include src test examples tools modules | grep -E '\.(c|cpp|h|hpp|inl)$')
 done
 
 if ((${#selected[@]} == 0)); then

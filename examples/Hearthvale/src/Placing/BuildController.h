@@ -38,6 +38,7 @@ namespace Dingo
 		using InteractFn = std::function<bool(Landmark)>;
 		using TileInteractFn = std::function<bool(int, int)>;
 		using FeedbackFn = std::function<void(ActionFeedback, int, int)>;
+		using ActionSink = std::function<void(const PlayerIntent&, const AimInput&)>;
 
 		BuildController(TileGrid& grid, Inventory& inventory, DirtyFn onDirty);
 
@@ -74,6 +75,9 @@ namespace Dingo
 		void SetTileInteractHandler(TileInteractFn onInteract) { m_OnTileInteract = std::move(onInteract); }
 		// In build mode, holding Use after a placing press places on each new tile the aim reaches.
 		void SetHoldToPlace(bool enabled);
+		// A co-op client hands Use, Interact and hold-to-place presses to the sink instead of acting on its mirror;
+		// the selection pulses and an interact that opens a landmark still run here.
+		void SetActionSink(ActionSink sink) { m_ActionSink = std::move(sink); }
 		bool GetHoldToPlace() const { return m_HoldToPlace; }
 		void SelectSeed(CropId crop) { m_Seed = crop; }
 		void CycleSeed();
@@ -95,6 +99,7 @@ namespace Dingo
 
 	private:
 		void Refresh(const AimInput& aim);
+		void SinkActions(const PlayerIntent& intent, const AimInput& aim);
 		void CycleSelection(int direction);
 		void SyncSeedToHeld();
 		void Say(std::string text);
@@ -112,6 +117,7 @@ namespace Dingo
 		InteractFn m_OnInteract;
 		TileInteractFn m_OnTileInteract;
 		FeedbackFn m_OnFeedback;
+		ActionSink m_ActionSink;
 		bool m_HoldToPlace = false;
 		bool m_HoldArmed = false;
 		int m_HoldX = -1;

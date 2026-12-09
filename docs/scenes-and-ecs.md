@@ -591,6 +591,13 @@ the entity's body handle from `Scene::GetRuntimeBody3D(entity)` — `k_InvalidBo
 no live body. `GetRuntimeBody2D` and `GetRuntimeSound` (an `AudioSourceComponent`'s playing
 sound) work the same way.
 
+`Physics3D::SetBodyType(body, type)` (v1.6) switches a live body between Dynamic and Kinematic and
+wakes it: made Kinematic it keeps its position and stops; made Dynamic it starts from rest. Static
+bodies, a Static target and a triangle-mesh body made Dynamic are refused. The scene still treats
+the body as its component's type, so switch only bodies whose motion you drive yourself (a network
+proxy driven with `MoveKinematic`, say). A body created Kinematic and made Dynamic gets the mass
+its shape gives, not its component's `Mass`.
+
 The components hold settings only. The engine keeps each entity's live body, character
 controller and sound itself, so copying or assigning a component between entities
 (`b.GetComponent<RigidBody3DComponent>() = a.GetComponent<RigidBody3DComponent>()`,
@@ -972,6 +979,7 @@ scene.Each<Listener, Queue>([](Entity entity, Listener& listener, Queue& queue)
 | `scene.SortComponents<A>(less)` | Reorders the storage of `A` by `less(const A&, const A&)`; views led by `A` follow it. |
 | `scene.GetComponentCount<A>()` | How many entities hold an `A`. |
 | `scene.AddFixedSystem(fn)` / `RemoveFixedSystem(id)` | Run `fn(Scene&, float fixedStep)` on every fixed step. |
+| `scene.AddDestroyCallback(fn)` / `RemoveDestroyCallback(id)` (v1.6) | Run `fn(Scene&, Entity)` once for each entity the scene destroys, children before their parent, after its script `OnDestroy` and while its components can still be read. `Clear` and the scene's destructor don't call it, and `fn` must not create or destroy entities. |
 
 - **Cost.** A view walks the entities holding its first type and skips those missing the others,
   so put the rarest type first. Nothing else in the scene is visited, and there is no

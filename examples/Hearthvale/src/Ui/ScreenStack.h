@@ -9,7 +9,8 @@ namespace Dingo
 	enum class ScreenId : uint8_t
 	{
 		None, Inventory, BuildPalette,
-		Title, Slots, Pause, Options, Credits, Shop, ShippingBin, Board, Dialogue
+		Title, Slots, Pause, Options, Credits, Shop, ShippingBin, Board, Dialogue,
+		Lobby, LanBrowse, JoinAddress
 	};
 
 	const char* ToString(ScreenId id);

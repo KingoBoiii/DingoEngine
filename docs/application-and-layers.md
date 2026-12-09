@@ -346,7 +346,10 @@ Once running, each frame the `Application`:
 5. Calls `OnUpdate(deltaTime)` on every layer, bottom to top, between the start and the end of
    the game UI's frame (DingoUI, not with `GraphicsAPI::Headless`). Events posted with
    `PostEvent` are delivered just before and just after this step
-   ([Your own event types](#your-own-event-types-v14)).
+   ([Your own event types](#your-own-event-types-v14)). Then calls `OnLateUpdate(deltaTime)` on
+   every layer in the same order (v1.6), for work that needs the whole frame's updates done, such
+   as sending network state. An event posted from `OnLateUpdate` arrives at the next frame's
+   first delivery.
 6. If ImGui is enabled, calls `OnImGuiRender()` on every layer.
 7. Ends the frame: hands the command list to the render thread, which submits and presents it.
 
@@ -359,7 +362,7 @@ height; an alt-tab out of exclusive fullscreen minimizes it too) or unfocused. W
 set by `ApplicationParams::UpdateInBackground`, which `Application::SetUpdateInBackground` changes
 at runtime (v0.7.2; v0.7.0 and v0.7.1 always paused while minimized, and never while unfocused):
 
-- **Off (the default): the app pauses.** No `OnUpdate`, no `OnImGuiRender`, nothing renders, and
+- **Off (the default): the app pauses.** No `OnUpdate`, no `OnLateUpdate`, no `OnImGuiRender`, nothing renders, and
   `AssetManager` loads and hot-reload wait; an unfocused window keeps showing its last frame. The
   loop sleeps on window events, the paused time is left out of the `deltaTime`s after it, and audio
   keeps playing. The first frame runs even without focus, so a window that opens unfocused is not
@@ -437,6 +440,7 @@ public:
     void OnAttach() override {}                 // pushed onto the stack
     void OnDetach() override {}                 // removed / app shutting down
     void OnUpdate(float deltaTime) override {}  // once per frame
+    void OnLateUpdate(float deltaTime) override {} // after every layer's OnUpdate
     void OnEvent(Event& e) override {}          // input/window events
     void OnImGuiRender() override {}            // only if EnableImGui == true
 };

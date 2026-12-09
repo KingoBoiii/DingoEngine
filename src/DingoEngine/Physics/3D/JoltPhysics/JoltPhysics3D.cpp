@@ -970,6 +970,30 @@ namespace Dingo
 		bodyInterface.MoveKinematic(ToBodyId(body), ToJolt(targetPosition), ToJolt(targetRotation), deltaTime);
 	}
 
+	void JoltPhysics3D::SetBodyType(PhysicsBodyId3D body, BodyType3D type)
+	{
+		if (!m_Data || body == k_InvalidBody3D)
+			return;
+		JPH::BodyInterface& bodyInterface = m_Data->PhysicsSystem.GetBodyInterface();
+		const JPH::BodyID id = ToBodyId(body);
+		if (!bodyInterface.IsAdded(id))
+			return;
+
+		const JPH::EMotionType current = bodyInterface.GetMotionType(id);
+		const bool refused = type == BodyType3D::Static || current == JPH::EMotionType::Static
+			|| (type == BodyType3D::Dynamic && bodyInterface.GetShape(id)->MustBeStatic());
+		if (refused)
+		{
+#if !DE_RELEASE
+			DE_CORE_WARN("SetBodyType: body {} can only switch between Dynamic and Kinematic (and a triangle mesh can't be Dynamic); ignored.", body);
+#endif
+			return;
+		}
+
+		bodyInterface.SetMotionType(id, ToMotionType(type), JPH::EActivation::Activate);
+		bodyInterface.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+	}
+
 	void JoltPhysics3D::SetAngularVelocity(PhysicsBodyId3D body, const glm::vec3& angularVelocity)
 	{
 		if (!m_Data || body == k_InvalidBody3D)

@@ -89,9 +89,14 @@ namespace Dingo
 			const bool canContinue = AnySlotOccupied(view.Slots);
 			page.Rows.push_back(MenuButtonRow("New game##title", PageAction::TitleNew));
 			page.Rows.push_back(MenuButtonRow("Continue##title", PageAction::TitleContinue, 0, canContinue));
+			page.Rows.push_back(MenuButtonRow("Host co-op##title", PageAction::TitleHost, 0, view.CoopHost));
+			page.Rows.push_back(MenuButtonRow("Join LAN game##title", PageAction::TitleJoinLan, 0, view.CoopJoin && view.CoopBrowse));
+			page.Rows.push_back(MenuButtonRow("Join by address##title", PageAction::TitleJoinAddress, 0, view.CoopJoin));
 			page.Rows.push_back(MenuButtonRow("Options##title", PageAction::OpenOptions));
 			page.Rows.push_back(MenuButtonRow("Credits##title", PageAction::OpenCredits));
 			page.Rows.push_back(MenuButtonRow("Quit##title", PageAction::QuitGame));
+			if (!view.Status.empty())
+				page.Rows.push_back(StatusRow(view, MENU_W));
 			page.DefaultFocus = canContinue ? "Continue##title" : "New game##title";
 			return page;
 		}
@@ -106,12 +111,13 @@ namespace Dingo
 			case SlotMode::NewGame: page.Title = "New game"; page.Header = "Pick a slot to start in"; break;
 			case SlotMode::Load: page.Title = "Load game"; page.Header = "Pick a slot to load"; break;
 			case SlotMode::Save: page.Title = "Save game"; page.Header = "Pick a slot to save to"; break;
+			case SlotMode::Host: page.Title = "Host co-op"; page.Header = "Pick a game to host"; break;
 			}
 
 			for (int slot = 0; slot < SlotProvider::SLOT_COUNT; ++slot)
 			{
 				const SlotInfo info = static_cast<size_t>(slot) < view.Slots.size() ? view.Slots[static_cast<size_t>(slot)] : SlotInfo{};
-				const bool enabled = view.SlotsMode != SlotMode::Load || info.Occupied;
+				const bool enabled = view.SlotsMode == SlotMode::Host ? !info.Damaged : (view.SlotsMode != SlotMode::Load || info.Occupied);
 				const bool confirming = view.SlotConfirm == slot;
 				const std::string name = confirming ? "Overwrite?" : std::format("Slot {}", slot + 1);
 				PageCell button = ButtonCell(std::format("{}##slot{}", name, slot), SAVE_SLOT_W, SAVE_SLOT_H, 18.0f, PageAction::SlotPick, slot, enabled);
@@ -132,17 +138,85 @@ namespace Dingo
 			return page;
 		}
 
-		PageSpec BuildPause()
+		PageSpec BuildPause(const MenuView& view)
 		{
 			PageSpec page;
 			page.Id = ScreenId::Pause;
 			page.Title = "Paused";
 			page.ContentW = MENU_W;
 			page.Rows.push_back(MenuButtonRow("Resume##pause", PageAction::PauseResume));
-			page.Rows.push_back(MenuButtonRow("Save game##pause", PageAction::PauseSave));
+			page.Rows.push_back(MenuButtonRow("Save game##pause", PageAction::PauseSave, 0, !view.CoopGuest));
 			page.Rows.push_back(MenuButtonRow("Options##pause", PageAction::OpenOptions));
+			if (view.CoopInGame)
+				page.Rows.push_back(MenuButtonRow("Leave game##pause", PageAction::PauseLeave));
 			page.Rows.push_back(MenuButtonRow("Quit game##pause", PageAction::QuitGame));
 			page.DefaultFocus = "Resume##pause";
+			return page;
+		}
+
+		PageSpec BuildLobby(const MenuView& view)
+		{
+			const LobbyView& lobby = view.Lobby;
+			PageSpec page;
+			page.Id = ScreenId::Lobby;
+			page.Title = "Co-op lobby";
+			page.ContentW = MENU_W;
+			std::string line = lobby.Status;
+			if (line.empty())
+			{
+				if (lobby.Hosting)
+					line = std::format("Waiting for players: {} of {}", lobby.Players, lobby.Expected);
+				else if (lobby.Seated)
+					line = std::format("Waiting for the host to start ({} of {})", lobby.Players, lobby.Expected);
+				else
+					line = "Connecting...";
+			}
+			page.Rows.push_back(MakeRow({ TextCell(line, MENU_W, STATUS_H, ROW_SIZE, PageTone::Normal, true) }));
+			const size_t names = (std::min)(lobby.Names.size(), static_cast<size_t>(4));
+			for (size_t i = 0; i < names; ++i)
+				page.Rows.push_back(MakeRow({ TextCell(lobby.Names[i], MENU_W, ROW_H, ROW_SIZE, PageTone::Dim, true) }));
+			const bool canStart = lobby.Hosting && lobby.Players >= 2;
+			if (lobby.Hosting)
+				page.Rows.push_back(MenuButtonRow("Start now##lobby", PageAction::LobbyStart, 0, canStart));
+			page.Rows.push_back(MenuButtonRow("Leave##lobby", PageAction::Back));
+			page.DefaultFocus = canStart ? "Start now##lobby" : "Leave##lobby";
+			return page;
+		}
+
+		PageSpec BuildLanBrowse(const MenuView& view)
+		{
+			PageSpec page;
+			page.Id = ScreenId::LanBrowse;
+			page.Title = "LAN games";
+			page.ContentW = SLOTS_W;
+			const size_t shown = (std::min)(view.LanGames.size(), static_cast<size_t>(LIST_ROWS));
+			if (shown == 0)
+				page.Rows.push_back(MakeRow({ TextCell("Looking for games...", SLOTS_W, ITEM_H, ROW_SIZE, PageTone::Dim) }));
+			for (size_t i = 0; i < shown; ++i)
+			{
+				const LanGameEntry& game = view.LanGames[i];
+				page.Rows.push_back(MakeRow({ ButtonCell(LanGameLabel(game, i), SLOTS_W, ITEM_H, ROW_SIZE,
+					PageAction::LanJoin, static_cast<int>(i), game.Joinable) }));
+			}
+			page.Rows.push_back(StatusRow(view, SLOTS_W));
+			page.Rows.push_back(BackRow("Back##lan"));
+			const std::string first = FirstEnabledButton(page, PageAction::LanJoin);
+			page.DefaultFocus = first.empty() ? "Back##lan" : first;
+			return page;
+		}
+
+		PageSpec BuildJoinAddress(const MenuView& view)
+		{
+			PageSpec page;
+			page.Id = ScreenId::JoinAddress;
+			page.Title = "Join by address";
+			page.ContentW = SLOTS_W;
+			page.Rows.push_back(MakeRow({ TextCell("Type the host's address, e.g. 192.168.1.5 or 192.168.1.5:27960", SLOTS_W, STATUS_H, NOTE_SIZE, PageTone::Dim, true) }));
+			page.Rows.push_back(MakeRow({ TextCell(view.Text + "_", SLOTS_W, STATUS_H, ROW_SIZE, PageTone::Pick, true) }));
+			page.Rows.push_back(MenuButtonRow("Join##address", PageAction::AddressJoin, 0, !view.Text.empty()));
+			page.Rows.push_back(StatusRow(view, SLOTS_W));
+			page.Rows.push_back(BackRow("Back##address"));
+			page.DefaultFocus = view.Text.empty() ? "Back##address" : "Join##address";
 			return page;
 		}
 
@@ -502,6 +576,11 @@ namespace Dingo
 		return items;
 	}
 
+	std::string LanGameLabel(const LanGameEntry& game, size_t row)
+	{
+		return std::format("{} ({}/{})##lan{}", game.Name, game.Seated, game.MaxSeats, row);
+	}
+
 	std::vector<ItemId> ShippableItems(const Inventory& pack)
 	{
 		std::vector<ItemId> items;
@@ -531,13 +610,16 @@ namespace Dingo
 		{
 		case ScreenId::Title: return BuildTitle(view);
 		case ScreenId::Slots: return BuildSlots(view);
-		case ScreenId::Pause: return BuildPause();
+		case ScreenId::Pause: return BuildPause(view);
 		case ScreenId::Options: return BuildOptions(view);
 		case ScreenId::Credits: return BuildCredits(view);
 		case ScreenId::Shop: return BuildShop(view);
 		case ScreenId::ShippingBin: return BuildBin(view);
 		case ScreenId::Board: return BuildBoard(view);
 		case ScreenId::Dialogue: return BuildDialogue(view);
+		case ScreenId::Lobby: return BuildLobby(view);
+		case ScreenId::LanBrowse: return BuildLanBrowse(view);
+		case ScreenId::JoinAddress: return BuildJoinAddress(view);
 		case ScreenId::None:
 		case ScreenId::Inventory:
 		case ScreenId::BuildPalette:

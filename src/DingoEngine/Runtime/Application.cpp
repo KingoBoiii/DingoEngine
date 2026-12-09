@@ -494,12 +494,7 @@ namespace Dingo
 			}
 			Internal::DeliverPostedEvents(m_LayerStack);
 
-			for (Layer* layer : m_LayerStack)
-			{
-				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
-				layer->OnUpdate(m_DeltaTime);
-			}
-			Internal::DeliverPostedEvents(m_LayerStack);
+			Internal::UpdateLayers(m_LayerStack, m_DeltaTime);
 
 			m_FrameTimings = {};
 			m_FrameTimings.FrameMs = m_DeltaTime * 1000.0f;
@@ -639,12 +634,7 @@ namespace Dingo
 			BeginDingoUIFrame();
 			const float dingoUIBeginMs = (timer.Elapsed() - dingoUIBeginStart) * 1000.0f;
 
-			for (Layer* layer : m_LayerStack)
-			{
-				DE_PROFILE_SCOPE_TEXT("Layer::OnUpdate", layer->GetName());
-				layer->OnUpdate(m_DeltaTime);
-			}
-			Internal::DeliverPostedEvents(m_LayerStack);
+			Internal::UpdateLayers(m_LayerStack, m_DeltaTime);
 
 			const float dingoUIStart = timer.Elapsed();
 			if (m_DingoUIContext)
