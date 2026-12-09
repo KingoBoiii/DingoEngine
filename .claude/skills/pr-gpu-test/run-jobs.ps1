@@ -48,7 +48,7 @@ public static class JobDesk {
     try {
       var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(si); si.lpDesktop = "WinSta0\\" + name;
       PROCESS_INFORMATION pi;
-      if (!CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, 0,
+      if (!CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, 0x08000000,
                           IntPtr.Zero, cwd, ref si, out pi))
         throw new Exception("CreateProcess failed: " + Marshal.GetLastWin32Error());
       uint code = 1;
@@ -194,7 +194,8 @@ foreach ($line in Get-Content $Jobs) {
     if ($envs -and $envs -ne "-") {
         foreach ($kv in $envs -split ';') { $k, $v = $kv -split '=', 2; $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $v) }
     }
-    $start = @{ FilePath = $exe; WorkingDirectory = $cwd; PassThru = $true
+    # -NoNewWindow keeps the exe on the runner's windowless console; a new console would open in Windows Terminal on the owner's screen.
+    $start = @{ FilePath = $exe; WorkingDirectory = $cwd; PassThru = $true; NoNewWindow = $true
                 RedirectStandardOutput = (Join-Path $OutDir "$name.stdout"); RedirectStandardError = (Join-Path $OutDir "$name.stderr") }
     if ($jobArgs -and $jobArgs -ne "-") { $start.ArgumentList = $jobArgs }
     $t0 = Get-Date

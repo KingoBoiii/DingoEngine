@@ -62,6 +62,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/pr-gpu-test/g
 - **Actions:**
   - `keys:<vk hex,…>` posts keys 10 s after launch. Useful codes: F3 = `72` and up, one per Debug window tab (see `Application.cpp`), Space = `20`. Extended keys (arrows, Home, End, Insert, Delete) arrive as numpad keys.
   - `min` minimizes the window at 8 s and closes it while it is minimized. It takes no PNG.
+- **Sound:** every job gets `--mute`, and the script refuses an exe built without it. The hidden desktop hides windows, not sound: never launch a job any other way.
 - **Backends:** Vulkan with validation, DX11 and DX12 with the debug layer read through OutputDebugString. Use `-Apis "vulkan"` to narrow them. The D3D12 listener is one per machine, so run only one DX12 job at a time on the machine (another session's run, or DebugView, would take its messages).
 - **How jobs run:** the backends run in parallel, and each backend runs its jobs one after another. Each test app process gets its own `%TEMP%\<name>-<pid>` folders, so the backends don't share files. Pack Test is the exception: its `pack-test` folder sits in the shared cache, so run `--test=pack` on one backend at a time.
 - **Output:** `build/gpu-test/<Tag>/out/<api>/`. Each job leaves its `Dingo.log` copy, stdout, stderr, a PNG of the window just before it closes, and its D3D12 messages. Re-running with the same tag replaces the output, so retry under a new tag (`prN-retry`) to keep the first run's logs. `-ReportOnly` prints the report again.

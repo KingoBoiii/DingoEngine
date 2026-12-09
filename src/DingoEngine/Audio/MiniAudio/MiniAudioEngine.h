@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DingoEngine/Audio/AudioEngine.h"
+#include "DingoEngine/Audio/AudioAccess.h"
 
 namespace Dingo
 {
@@ -114,6 +115,8 @@ namespace Dingo
 		void ApplyBusVolume(std::uint32_t index);
 
 	private:
+		friend void Internal::MuteAudioOutput(AudioEngine& engine);
+
 		Internal::MiniAudioData* m_Data = nullptr;
 		SoundAttenuation m_DefaultAttenuation;
 	};
