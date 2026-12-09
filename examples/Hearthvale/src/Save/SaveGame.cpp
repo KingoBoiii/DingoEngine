@@ -3,6 +3,7 @@
 #include "Defs/DecorDefs.h"
 #include "Defs/ItemDefs.h"
 #include "Farm/Crops.h"
+#include "World/GridRules.h"
 #include "World/Valley.h"
 #include "World/ValleyLayout.h"
 
@@ -26,6 +27,7 @@ namespace Dingo
 		constexpr int64_t COUNT_LIMIT = 1'000'000'000;
 		constexpr int64_t INT_LIMIT = (std::numeric_limits<int32_t>::max)();
 		constexpr int64_t U32_LIMIT = (std::numeric_limits<uint32_t>::max)();
+		constexpr size_t GUEST_NAME_LIMIT = 64;
 		constexpr std::array<char, 6> k_GroundChars = { 'g', 't', 'w', 'p', '~', '#' };
 		static_assert(k_GroundChars.size() == static_cast<size_t>(Ground::Blocked) + 1);
 
@@ -143,17 +145,6 @@ namespace Dingo
 
 		bool InRange(int64_t value, int64_t min, int64_t max) { return value >= min && value <= max; }
 
-		int DefLimit(OccupantKind kind)
-		{
-			switch (kind)
-			{
-				case OccupantKind::Decoration: return DECOR_KIND_COUNT;
-				case OccupantKind::Building:   return BUILD_COUNT;
-				case OccupantKind::Landmark:   return LANDMARK_COUNT;
-			}
-			return 0;
-		}
-
 		SaveData EncodeGrid(const TileGrid& grid)
 		{
 			SaveData out = SaveData::MakeObject();
@@ -229,7 +220,7 @@ namespace Dingo
 			{
 				std::array<int64_t, 6> v{};
 				if (!ParseInts(crops[i], v) || !InRange(v[0], 0, grid.GetWidth() - 1) || !InRange(v[1], 0, grid.GetHeight() - 1)
-					|| !InRange(v[2], 0, CROP_COUNT - 1) || !InRange(v[3], 0, CROP_STAGES - 1) || !InRange(v[4], 0, 255) || !InRange(v[5], -DAY_LIMIT, DAY_LIMIT))
+					|| !GridRules::CropFieldsValid(v[2], v[3]) || !InRange(v[4], 0, 255) || !InRange(v[5], -DAY_LIMIT, DAY_LIMIT))
 					return Fail(error, std::format("grid: crop entry {} is malformed", i));
 				Tile& cropTile = grid.At(static_cast<int>(v[0]), static_cast<int>(v[1]));
 				if (cropTile.GroundState != Ground::Tilled && cropTile.GroundState != Ground::Watered)
@@ -249,13 +240,11 @@ namespace Dingo
 			for (size_t i = 0; i < occupants.Size(); ++i)
 			{
 				std::array<int64_t, 9> v{};
-				if (!ParseInts(occupants[i], v) || !InRange(v[0], 1, U32_LIMIT - 1) || !InRange(v[1], 0, static_cast<int64_t>(OccupantKind::Landmark))
-					|| !InRange(v[3], 0, grid.GetWidth() - 1) || !InRange(v[4], 0, grid.GetHeight() - 1) || !InRange(v[5], 1, 255) || !InRange(v[6], 1, 255)
-					|| !InRange(v[7], 0, 3) || !InRange(v[8], 0, 255))
+				if (!ParseInts(occupants[i], v) || !InRange(v[0], 1, U32_LIMIT - 1) || !InRange(v[3], 0, grid.GetWidth() - 1) || !InRange(v[4], 0, grid.GetHeight() - 1) || !InRange(v[8], 0, 255))
 					return Fail(error, std::format("grid: occupant entry {} is malformed", i));
 				const OccupantKind kind = static_cast<OccupantKind>(v[1]);
-				if (!InRange(v[2], 0, DefLimit(kind) - 1))
-					return Fail(error, std::format("grid: occupant entry {} names an unknown def", i));
+				if (!GridRules::OccupantFieldsValid(v[1], v[2], v[5], v[6], v[7]))
+					return Fail(error, std::format("grid: occupant entry {} names an unknown def or has a size or rotation its def does not allow (footprint)", i));
 
 				Occupant occupant;
 				occupant.Id = static_cast<uint32_t>(v[0]);
@@ -267,12 +256,6 @@ namespace Dingo
 				occupant.H = static_cast<uint8_t>(v[6]);
 				occupant.Rotation = static_cast<uint8_t>(v[7]);
 				occupant.Variant = static_cast<uint8_t>(v[8]);
-				if (kind == OccupantKind::Building)
-				{
-					const Footprint footprint = RotatedFootprint(GetBuildDef(static_cast<BuildId>(occupant.DefId)), occupant.Rotation);
-					if (occupant.W != footprint.W || occupant.H != footprint.H)
-						return Fail(error, std::format("grid: occupant {} does not match its building's footprint", occupant.Id));
-				}
 				if (!grid.RestoreOccupant(occupant))
 					return Fail(error, std::format("grid: occupant {} overlaps another, leaves the valley or is out of order", occupant.Id));
 			}
@@ -378,9 +361,17 @@ namespace Dingo
 			return true;
 		}
 
+		// v1 predates co-op: no guests.
+		bool MigrateFromV1(SaveData& save, std::string&)
+		{
+			if (!save.Contains("guests"))
+				save["guests"] = SaveData::MakeObject();
+			return true;
+		}
+
 		using MigrationStep = bool (*)(SaveData&, std::string&);
 		// Entry N turns schema N into N + 1.
-		constexpr std::array<MigrationStep, SAVE_SCHEMA> k_Migrations = { &MigrateFromV0 };
+		constexpr std::array<MigrationStep, SAVE_SCHEMA> k_Migrations = { &MigrateFromV0, &MigrateFromV1 };
 	}
 
 	struct SaveCodec
@@ -595,7 +586,113 @@ namespace Dingo
 			}
 			return true;
 		}
+
+		static SaveData EncodeWallet(const Inventory& pack)
+		{
+			SaveData out = SaveData::MakeObject();
+			out["coins"] = pack.m_Coins;
+			SaveData& plans = out["plans"] = SaveData::MakeArray();
+			for (size_t i = 0; i < pack.m_Plans.size(); ++i)
+			{
+				if (pack.m_Plans[i])
+					plans.Push(i);
+			}
+			return out;
+		}
+
+		static bool DecodeWallet(const SaveData& in, Inventory& pack, std::string& error)
+		{
+			pack = Inventory();
+			if (!ReadField(in, "coins", 0, INT_LIMIT, pack.m_Coins))
+				return Fail(error, "wallet: coins is missing or out of range");
+			const SaveData& plans = in["plans"];
+			if (!plans.IsArray())
+				return Fail(error, "wallet: plans is not a list");
+			for (size_t i = 0; i < plans.Size(); ++i)
+			{
+				int64_t id = 0;
+				if (!ReadInt(plans[i], 0, BUILD_COUNT - 1, id))
+					return Fail(error, std::format("wallet: plan entry {} is not a buildable", i));
+				pack.m_Plans[static_cast<size_t>(id)] = true;
+			}
+			return true;
+		}
+
+		static void CopySlots(const Inventory& from, Inventory& to) { to.m_Slots = from.m_Slots; }
+		static void CopyWallet(const Inventory& from, Inventory& to)
+		{
+			to.m_Coins = from.m_Coins;
+			to.m_Plans = from.m_Plans;
+		}
 	};
+
+	SaveData EncodeStatePart(StatePart part, const GameState& state, const Inventory& pack)
+	{
+		switch (part)
+		{
+			case StatePart::Slots: return SaveCodec::EncodePack(pack);
+			case StatePart::Wallet: return SaveCodec::EncodeWallet(state.Pack);
+			case StatePart::Bin: return SaveCodec::EncodeBin(state.Bin);
+			case StatePart::Board: return SaveCodec::EncodeBoard(state.Board);
+			case StatePart::Bonds: return SaveCodec::EncodeBonds(state.Bonds);
+			case StatePart::Herd: return SaveCodec::EncodeHerd(state.Animals);
+			default: return SaveData();
+		}
+	}
+
+	bool DecodeStatePart(StatePart part, const SaveData& in, GameState& state, Inventory& pack, std::string& error)
+	{
+		switch (part)
+		{
+			case StatePart::Slots:
+			case StatePart::Wallet:
+			{
+				Inventory decoded;
+				const bool ok = part == StatePart::Slots ? SaveCodec::DecodePack(in, decoded, error) : SaveCodec::DecodeWallet(in, decoded, error);
+				if (!ok)
+					return false;
+				if (part == StatePart::Slots)
+					SaveCodec::CopySlots(decoded, pack);
+				else
+					SaveCodec::CopyWallet(decoded, state.Pack);
+				return true;
+			}
+			case StatePart::Bin:
+			{
+				ShippingBin decoded;
+				if (!SaveCodec::DecodeBin(in, decoded, error))
+					return false;
+				state.Bin = std::move(decoded);
+				return true;
+			}
+			case StatePart::Board:
+			{
+				CommunityBoard decoded;
+				if (!SaveCodec::DecodeBoard(in, decoded, error))
+					return false;
+				state.Board = std::move(decoded);
+				return true;
+			}
+			case StatePart::Bonds:
+			{
+				Friendship decoded;
+				if (!SaveCodec::DecodeBonds(in, decoded, error))
+					return false;
+				state.Bonds = std::move(decoded);
+				return true;
+			}
+			case StatePart::Herd:
+			{
+				Herd decoded;
+				if (!SaveCodec::DecodeHerd(in, decoded, error))
+					return false;
+				state.Animals = std::move(decoded);
+				return true;
+			}
+			default:
+				return Fail(error, "unknown state part");
+		}
+	}
 
 	SaveData WriteSave(const ValleyDirector& director, const GameState& state, const SaveMeta& meta)
 	{
@@ -610,6 +707,9 @@ namespace Dingo
 		save["board"] = SaveCodec::EncodeBoard(state.Board);
 		save["bonds"] = SaveCodec::EncodeBonds(state.Bonds);
 		save["animals"] = SaveCodec::EncodeHerd(state.Animals);
+		SaveData& guests = save["guests"] = SaveData::MakeObject();
+		for (const auto& [name, pack] : state.Guests)
+			guests[name] = SaveCodec::EncodePack(pack);
 		return save;
 	}
 
@@ -665,6 +765,19 @@ namespace Dingo
 			|| !SaveCodec::DecodeBoard(in["board"], game.State.Board, error) || !SaveCodec::DecodeBonds(in["bonds"], game.State.Bonds, error)
 			|| !SaveCodec::DecodeHerd(in["animals"], game.State.Animals, error))
 			return false;
+
+		const SaveData& guests = in["guests"];
+		if (!guests.IsObject() || guests.Size() > SAVE_GUEST_LIMIT)
+			return Fail(error, std::format("guests is not an object of at most {} packs", SAVE_GUEST_LIMIT));
+		for (size_t i = 0; i < guests.Size(); ++i)
+		{
+			const std::string name(guests.GetKey(i));
+			if (name.empty() || name.size() > GUEST_NAME_LIMIT)
+				return Fail(error, std::format("guests: entry {} has no name or one over {} bytes", i, GUEST_NAME_LIMIT));
+			std::string packError;
+			if (!SaveCodec::DecodePack(guests.At(i), game.State.Guests[name], packError))
+				return Fail(error, std::format("guests: '{}': {}", name, packError));
+		}
 
 		out = std::move(game);
 		return true;

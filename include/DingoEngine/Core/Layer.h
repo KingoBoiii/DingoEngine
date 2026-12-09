@@ -27,6 +27,11 @@ namespace Dingo
 		/// Called once per frame with the seconds since the previous frame. Not called while the
 		/// app is paused in the background (see ApplicationParams::UpdateInBackground).
 		virtual void OnUpdate(float deltaTime) {}
+		/// Called once per frame after every layer's and overlay's OnUpdate, in the same order, with
+		/// the same deltaTime. Use it for work that needs this frame's updates done, such as flushing
+		/// network sends (layers pushed after the flushing one send from OnUpdate, or they leave a frame
+		/// late). Not called while the app is paused in the background.
+		virtual void OnLateUpdate(float deltaTime) {}
 		/// Receives window, key, mouse and gamepad events, and the events handed to PostEvent. Set
 		/// e.Handled to stop a window or input event from reaching the layers below (posted events
 		/// reach every layer); EventDispatcher routes by type.

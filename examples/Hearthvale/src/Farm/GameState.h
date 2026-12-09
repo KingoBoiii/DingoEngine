@@ -7,6 +7,8 @@
 #include "ValleyDirector.h"
 
 #include <cstdint>
+#include <map>
+#include <string>
 
 namespace Dingo
 {
@@ -19,6 +21,8 @@ namespace Dingo
 		CommunityBoard Board;
 		Friendship Bonds;
 		Herd Animals;
+		// Co-op guests' packs by their cleaned player name, so a guest who rejoins a hosted save gets theirs back.
+		std::map<std::string, Inventory> Guests;
 	};
 
 	struct GameStateDigest

@@ -254,4 +254,30 @@ namespace Dingo
 		return hash.Value();
 	}
 
+	uint64_t Inventory::HashSlots() const
+	{
+		Fnv1a hash;
+		for (const ItemStack& slot : m_Slots)
+		{
+			hash.U16(slot.Empty() ? static_cast<uint16_t>(k_NoItem) : static_cast<uint16_t>(slot.Item));
+			hash.I32(slot.Empty() ? 0 : slot.Count);
+		}
+		return hash.Value();
+	}
+
+	uint64_t Inventory::HashWallet() const
+	{
+		Fnv1a hash;
+		hash.I32(m_Coins);
+		for (const bool known : m_Plans)
+			hash.Byte(known ? 1 : 0);
+		return hash.Value();
+	}
+
+	void Inventory::SwapContents(Inventory& other)
+	{
+		std::swap(m_Slots, other.m_Slots);
+		std::swap(m_Selected, other.m_Selected);
+	}
+
 }

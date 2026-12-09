@@ -79,6 +79,12 @@ namespace Dingo
 		// Replaces the valley and the clock with a saved or new game's. Handlers, the step count and the time pause stay.
 		void Restore(uint32_t seed, TileGrid grid, int absoluteDay, int tickOfDay, Weather weather);
 
+		// A co-op client mirrors the host's clock: it never rolls a day and drops sleep requests, and only ticks
+		// between the host's clock updates.
+		void SetMirror(bool mirror) { m_Mirror = mirror; m_SleepRequested = false; }
+		bool IsMirror() const { return m_Mirror; }
+		void SyncClock(int absoluteDay, int tickOfDay, Weather weather);
+
 		uint32_t GetSeed() const { return m_Seed; }
 		TileGrid& GetGrid() { return m_Grid; }
 		const TileGrid& GetGrid() const { return m_Grid; }
@@ -103,6 +109,7 @@ namespace Dingo
 		bool m_SleepRequested = false;
 		bool m_TimePaused = false;
 		bool m_Frozen = false;
+		bool m_Mirror = false;
 	};
 
 }

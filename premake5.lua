@@ -40,6 +40,17 @@ newoption {
 }
 
 newoption {
+    trigger = "steam-sdk",
+    value = "PATH",
+    description = "The Steamworks SDK root (public/ and redistributable_bin/) for games calling useDingoNetworking{ steam = true }; default vendor/steam"
+}
+
+newoption {
+    trigger = "no-steam",
+    description = "Build networked games without Steam even when a Steamworks SDK is found"
+}
+
+newoption {
     trigger = "lint",
     description = "Syntax-only compiles with extra warnings and no PCH, for scripts/ci/lint-changed.sh"
 }
@@ -215,6 +226,126 @@ function copyAssimpRuntime()
 
     filter { "system:linux", "kind:ConsoleApp or WindowedApp", CrashReportingConfigs }
         links { "sentry", "curl" }
+
+    filter {}
+end
+
+-- DingoEngine-Networking (modules/Networking) builds against the DingoNet release pinned in
+-- modules/Networking/DingoNet.pin, which scripts/fetch-dingonet.ps1 / .sh vendor into vendor/DingoNet.
+-- Without that package the module is left out of the workspace and nothing else changes.
+DingoNetPackageDir = path.join(_MAIN_SCRIPT_DIR, "vendor/DingoNet")
+DingoNetPin = {}
+for line in io.lines(path.join(_MAIN_SCRIPT_DIR, "modules/Networking/DingoNet.pin")) do
+    local key, value = line:match("^%s*([^#=%s][^=]-)%s*=%s*(%S+)")
+    if key then DingoNetPin[key] = value end
+end
+
+-- Debug-ASan links the Debug package: DingoNet ships no ASan build.
+DingoNetPackageConfigs = { ["Debug"] = "Debug", ["Debug-ASan"] = "Debug", ["Release"] = "Release", ["Distribution"] = "Distribution" }
+DingoNetLibName = os.istarget("windows") and "DingoNet.lib" or "libDingoNet.a"
+
+local function findDingoNetProblem()
+    local versionText = io.readfile(path.join(DingoNetPackageDir, "VERSION.txt"))
+    if not versionText then
+        return "vendor/DingoNet has no DingoNet package"
+    end
+    local vendored = versionText:match("^%s*(%S+)") or ""
+    if vendored:match("^(%d+%.%d+%.%d+)") ~= DingoNetPin.version then
+        return "vendor/DingoNet holds DingoNet " .. vendored .. ", the pin is " .. DingoNetPin.version
+    end
+    for _, config in ipairs({ "Debug", "Release", "Distribution" }) do
+        if not os.isfile(path.join(DingoNetPackageDir, "lib", config, DingoNetLibName)) then
+            return "vendor/DingoNet has no lib/" .. config .. "/" .. DingoNetLibName
+        end
+    end
+    return nil
+end
+
+DingoNetProblem = findDingoNetProblem()
+DingoNetFetchHint = "run scripts/fetch-dingonet.ps1 (Windows) or scripts/fetch-dingonet.sh (Linux), then premake again"
+
+-- The merged module lib (N8: DingoNet is inside it), the one file a networked game links.
+DingoNetworkingLibDir = path.join(_MAIN_SCRIPT_DIR, "build/bin") .. "/" .. outputdir .. "/DingoEngine-Networking"
+
+-- The Steamworks SDK the owner places (its licence forbids redistributing it, so no script fetches it).
+SteamSdkDir = _OPTIONS["steam-sdk"] and path.getabsolute(_OPTIONS["steam-sdk"]) or path.join(_MAIN_SCRIPT_DIR, "vendor/steam")
+
+local function findSteamProblem()
+    if _OPTIONS["no-steam"] then
+        return "--no-steam"
+    end
+    if not os.isfile(path.join(SteamSdkDir, "public/steam/steam_api.h")) then
+        return "no SDK at " .. path.getrelative(_MAIN_SCRIPT_DIR, SteamSdkDir)
+    end
+    local redist = os.istarget("windows") and "redistributable_bin/win64/steam_api64.lib" or "redistributable_bin/linux64/libsteam_api.so"
+    if not os.isfile(path.join(SteamSdkDir, redist)) then
+        return "the SDK has no " .. redist
+    end
+    return nil
+end
+
+local steamReported = false
+
+-- Call once in a game's project to link the networking module. It errors at premake time when the
+-- DingoNet package is missing, so a networked game never generates without it: include such a game
+-- only when DingoNetProblem is nil, as Hearthvale is, or the whole workspace stops.
+-- useDingoNetworking{ steam = true } also builds DingoNet's Steam transports (OnlineTransport.h)
+-- into the game when a Steamworks SDK is found, and defines DE_NET_STEAM to 1 or 0.
+function useDingoNetworking(options)
+    options = options or {}
+    filter {}
+    if DingoNetProblem then
+        local prj = premake.api.scope.project
+        error((prj and prj.name or "A project") .. " uses the networking module, but " .. DingoNetProblem .. ": " .. DingoNetFetchHint, 0)
+    end
+
+    includedirs {
+        path.join(_MAIN_SCRIPT_DIR, "modules/Networking/include"),
+        path.join(DingoNetPackageDir, "include"),
+    }
+
+    links { "DingoEngine-Networking" }
+
+    local steamProblem = options.steam and findSteamProblem() or "not asked for"
+    if options.steam and _OPTIONS["steam-sdk"] and steamProblem and not _OPTIONS["no-steam"] then
+        error("--steam-sdk=" .. _OPTIONS["steam-sdk"] .. " is not a usable Steamworks SDK: " .. steamProblem, 0)
+    end
+    if options.steam and not steamReported then
+        steamReported = true
+        print("Steam: " .. (steamProblem and ("off (" .. steamProblem .. ")") or ("on (" .. SteamSdkDir .. ")")))
+    end
+
+    if steamProblem then
+        defines { "DE_NET_STEAM=0" }
+    else
+        defines { "DE_NET_STEAM=1" }
+        includedirs {
+            path.join(DingoNetPackageDir, "steam"),
+            path.join(SteamSdkDir, "public")
+        }
+        files { path.join(DingoNetPackageDir, "steam/*.cpp") }
+
+        filter "system:windows"
+            links { path.join(SteamSdkDir, "redistributable_bin/win64/steam_api64.lib") }
+            postbuildcommands { '{COPYFILE} "' .. path.join(SteamSdkDir, "redistributable_bin/win64/steam_api64.dll") .. '" "%{cfg.targetdir}"' }
+
+        -- The .so ships beside the executable, which finds it through $ORIGIN.
+        filter "system:linux"
+            links { "steam_api" }
+            libdirs { path.join(SteamSdkDir, "redistributable_bin/linux64") }
+            linkoptions { "-Wl,-rpath,'$$ORIGIN'" }
+            postbuildcommands { '{COPYFILE} "' .. path.join(SteamSdkDir, "redistributable_bin/linux64/libsteam_api.so") .. '" "%{cfg.targetdir}"' }
+
+        filter {}
+    end
+
+    filter "system:windows"
+        links { "%{Library.WinSock}", "%{Library.WinMM}" }
+
+    -- The module calls into DingoEngine, which a game usually lists first; a group lets ld resolve
+    -- static libs in any order.
+    filter "system:linux"
+        linkgroups "On"
 
     filter {}
 end
@@ -721,6 +852,14 @@ group "Engine"
 
 group ""
 
+group "Modules"
+    if not DingoNetProblem then
+        include "modules/Networking"
+    elseif _ACTION then
+        print("DingoEngine-Networking skipped: " .. DingoNetProblem .. "; " .. DingoNetFetchHint)
+    end
+group ""
+
 include "test"
 include "test/UnitTests"
 
@@ -740,5 +879,9 @@ group "Examples"
     include "examples/Candlewick"
     include "examples/Dustlight"
     include "examples/Marionette"
-    include "examples/Hearthvale"
+    if not DingoNetProblem then
+        include "examples/Hearthvale"
+    elseif _ACTION then
+        print("Hearthvale skipped: it uses the networking module; " .. DingoNetFetchHint)
+    end
 group ""

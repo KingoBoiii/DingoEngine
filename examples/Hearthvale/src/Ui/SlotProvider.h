@@ -5,7 +5,7 @@
 namespace Dingo
 {
 
-	enum class SlotMode : uint8_t { NewGame, Load, Save };
+	enum class SlotMode : uint8_t { NewGame, Load, Save, Host };
 
 	struct SlotInfo
 	{

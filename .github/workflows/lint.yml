@@ -12,6 +12,8 @@ on:
       - 'scripts/ci/lint-changed.sh'
       - 'scripts/embed.lua'
       - 'scripts/check-layers.py'
+      - 'scripts/fetch-dingonet.*'
+      - 'modules/Networking/DingoNet.pin'
       - 'scripts/layer-exceptions.txt'
       - '.github/workflows/lint.yml'
       - '.github/actions/**'
@@ -47,6 +49,14 @@ jobs:
 
     - uses: ./.github/actions/setup-linux
 
+    - uses: actions/cache@v4
+      with:
+        path: vendor/cache
+        key: dingonet-${{ runner.os }}-${{ hashFiles('modules/Networking/DingoNet.pin') }}
+
+    - name: Fetch DingoNet
+      run: bash scripts/fetch-dingonet.sh
+
     - name: Premake
       run: premake5 --lint gmake
 
@@ -72,6 +82,14 @@ jobs:
         fetch-depth: 2
 
     - uses: ./.github/actions/setup-windows
+
+    - uses: actions/cache@v4
+      with:
+        path: vendor/cache
+        key: dingonet-${{ runner.os }}-${{ hashFiles('modules/Networking/DingoNet.pin') }}
+
+    - name: Fetch DingoNet
+      run: ./scripts/fetch-dingonet.ps1
 
     - name: Premake
       run: premake5 --lint vs2026

@@ -1,4 +1,5 @@
 #pragma once
+#include "Farm/FarmActions.h"
 #include "Farm/GameState.h"
 #include "Farm/SleepFlow.h"
 #include "Life/PlayerIntent.h"
@@ -57,6 +58,8 @@ namespace Dingo
 		// The world (x, z) direction the last step walked, or zero.
 		glm::vec2 GetHeading() const { return m_Heading; }
 		const AutoplayStats& GetStats() const { return m_Stats; }
+		// Where the shop, bin and gift calls go; nullptr is this farmer's own LocalFarmActions.
+		void SetFarmActions(FarmActions* actions) { m_Actions = actions; }
 
 	private:
 		enum class StopKind : uint8_t { Field, Shop, Bin, BuildRun, Fence, Lamp, Gift, Bed };
@@ -105,6 +108,7 @@ namespace Dingo
 		SeedBuy PlanSeeds() const;
 		bool FindGiftRequest(VillagerId& who, ItemId& item) const;
 		ItemId KeptForGift() const;
+		FarmActions& Actions() { return m_Actions ? *m_Actions : m_LocalActions; }
 
 	private:
 		ValleyDirector& m_Director;
@@ -112,6 +116,8 @@ namespace Dingo
 		BuildController& m_Build;
 		SleepFlow& m_Sleep;
 		const VillagerSim* m_Villagers;
+		LocalFarmActions m_LocalActions;
+		FarmActions* m_Actions = nullptr;
 
 		glm::vec2 m_Feet{ 0.0f };
 		float m_Yaw = 0.0f;

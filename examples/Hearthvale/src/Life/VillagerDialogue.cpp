@@ -5,7 +5,7 @@ namespace Dingo
 {
 
 	VillagerDialogue::VillagerDialogue(const ValleyDirector& director, GameState& state)
-		: m_Director(director), m_State(state)
+		: m_Director(director), m_State(state), m_LocalActions(director, state)
 	{
 	}
 
@@ -25,7 +25,7 @@ namespace Dingo
 		context.Hearts = m_State.Bonds.GetHearts(villager);
 		context.Day = day;
 		context.Talk = m_Talks[static_cast<size_t>(villager)]++;
-		m_State.Bonds.Talk(villager, day);
+		(m_Actions ? *m_Actions : m_LocalActions).Talk(villager);
 
 		DialogueScript script;
 		script.Speaker = GetVillagerDef(villager).Name;
@@ -36,7 +36,6 @@ namespace Dingo
 
 	DialogueScript VillagerDialogue::Gift(VillagerId villager)
 	{
-		const int day = m_Director.GetCalendar().GetAbsoluteDay();
 		const ItemStack held = m_State.Pack.GetSelected();
 
 		DialogueScript script;
@@ -47,12 +46,7 @@ namespace Dingo
 			return script;
 		}
 
-		const GiftOutcome outcome = m_State.Bonds.Evaluate(villager, held.Item, day);
-		if (outcome == GiftOutcome::Loved || outcome == GiftOutcome::Fine)
-		{
-			GiveGift(m_State.Pack, m_State.Board, villager, held.Item, day);
-			m_State.Bonds.Give(villager, held.Item, day);
-		}
+		const GiftOutcome outcome = (m_Actions ? *m_Actions : m_LocalActions).Gift(villager, held.Item);
 		script.Text = GiftReaction(villager, outcome);
 		return script;
 	}

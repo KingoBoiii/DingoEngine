@@ -8,6 +8,7 @@
 #include "Farm/FarmSim.h"
 #include "Farm/GameState.h"
 #include "Life/VillagerSim.h"
+#include "Net/CoopMessages.h"
 #include "Placing/Placement.h"
 #include "Save/GameSaves.h"
 #include "Save/SaveGame.h"
@@ -311,6 +312,96 @@ namespace Dingo
 			report.Check(SaveSchemaOf(odd) == -1 && !ReadSave(odd, ignored, error), "Save: a schema that is not a number is refused");
 		}
 
+		void WireChecks(CheckReport& report)
+		{
+			const auto readDelta = [](const WorldDeltaMsg& msg)
+			{
+				Net::ByteWriter writer;
+				msg.Write(writer);
+				Net::ByteReader reader(writer.Data());
+				WorldDeltaMsg out;
+				return out.Read(reader);
+			};
+			const auto readChunk = [](uint16_t index, uint16_t count)
+			{
+				StartChunkMsg msg;
+				msg.Index = index;
+				msg.Count = count;
+				msg.Blob = "x";
+				Net::ByteWriter writer;
+				msg.Write(writer);
+				Net::ByteReader reader(writer.Data());
+				StartChunkMsg out;
+				return out.Read(reader);
+			};
+
+			WorldDeltaMsg good;
+			TileWrite write;
+			write.Value.Crop.Def = 0;
+			write.Value.Crop.Stage = 0;
+			good.Tiles.push_back(write);
+			Occupant occupant;
+			occupant.Id = 1;
+			occupant.Kind = OccupantKind::Decoration;
+			occupant.W = 1;
+			occupant.H = 1;
+			good.Added.push_back(occupant);
+			report.Check(readDelta(good), "Wire: a well-formed world delta reads");
+
+			WorldDeltaMsg badCrop = good;
+			badCrop.Tiles[0].Value.Crop.Def = static_cast<uint8_t>(CROP_COUNT);
+			WorldDeltaMsg badStage = good;
+			badStage.Tiles[0].Value.Crop.Stage = static_cast<uint8_t>(CROP_STAGES);
+			WorldDeltaMsg badDef = good;
+			badDef.Added[0].Kind = OccupantKind::Building;
+			badDef.Added[0].DefId = static_cast<uint16_t>(BUILD_COUNT);
+			WorldDeltaMsg badRotation = good;
+			badRotation.Added[0].Rotation = 4;
+			WorldDeltaMsg badBuilt = good;
+			badBuilt.Tiles[0].Value.Built = static_cast<uint8_t>(BUILD_COUNT + 1);
+			report.Check(!readDelta(badCrop) && !readDelta(badStage) && !readDelta(badDef) && !readDelta(badRotation) && !readDelta(badBuilt),
+				"Wire: a world delta with an out-of-range crop, building def, rotation or built id fails to read");
+
+			report.Check(readChunk(0, COOP_MAX_START_CHUNKS) && !readChunk(0, COOP_MAX_START_CHUNKS + 1) && !readChunk(0, 0) && !readChunk(1, 1),
+				"Wire: a start chunk count above the cap, or an index past the count, fails to read");
+		}
+
+		void GuestChecks(CheckReport& report)
+		{
+			SaveRig rig(12);
+			Inventory ada;
+			ada.GiveStarterLoadout();
+			ada.AddCoins(250);
+			Inventory bo;
+			bo.GiveStarterLoadout();
+			rig.State.Guests["Ada"] = ada;
+			rig.State.Guests["Bo"] = bo;
+			const SaveData save = WriteSave(rig.Director, rig.State, SaveMeta{});
+			report.Check(save.Contains("guests") && save["guests"].Size() == 2, "Save: co-op guests' packs are written by name");
+
+			LoadedGame game;
+			std::string error;
+			const bool read = ReadSave(save, game, error);
+			SaveRig other(13);
+			ApplyLoadedGame(std::move(game), other.Director, other.State);
+			const auto found = other.State.Guests.find("Ada");
+			report.Check(read && other.State.Guests.size() == 2 && found != other.State.Guests.end() && found->second.GetCoins() == ada.GetCoins(),
+				"Save: a reloaded hosted save gives each guest its own pack back");
+			report.Check(WriteSave(other.Director, other.State, SaveMeta{})["guests"] == save["guests"], "Save: guests' packs survive a round trip unchanged");
+
+			const auto refused = [&save](auto&& edit)
+			{
+				SaveData broken = save;
+				edit(broken);
+				LoadedGame target;
+				std::string why;
+				return !ReadSave(broken, target, why);
+			};
+			report.Check(refused([](SaveData& s) { s["guests"] = SaveData::MakeArray(); }), "Save: guests that are not an object are refused");
+			report.Check(refused([](SaveData& s) { const SaveData pack = s["guests"]["Bo"]; s["guests"][std::string(65, 'x')] = pack; }), "Save: a guest name over 64 bytes is refused");
+			report.Check(refused([](SaveData& s) { const SaveData pack = s["guests"]["Bo"]; s["guests"][""] = pack; }), "Save: an empty guest name is refused");
+		}
+
 		void StoreChecks(CheckReport& report, const std::filesystem::path& root)
 		{
 			SaveStore store(root / "store");
@@ -540,6 +631,8 @@ namespace Dingo
 
 		ResumeChecks(report, root);
 		RoundTripChecks(report);
+		GuestChecks(report);
+		WireChecks(report);
 		StoreChecks(report, root);
 		MigrationChecks(report);
 		ProviderChecks(report, root);
