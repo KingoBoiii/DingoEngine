@@ -952,7 +952,7 @@ with the second depth layer) and #381. #378 ran its cases on the same three back
 their smoke tests, passed on the release commit. Release assets: 32.
 
 ## v1.5.0 — Global Illumination, Auto Exposure, Colour Grading and HDR Output
-**Status**: planned.
+**Status**: released on 2026-12-07 (tag on `29b0af93`, pushed straight to master).
 
 A minor release. Rooms get baked global illumination from irradiance probe volumes, and the HDR post chain
 gains auto exposure, colour grading with 3D LUTs and opt-in HDR10 and scRGB display output. Every new
@@ -1041,7 +1041,7 @@ every game to carry their dependencies.
   enough dependency to be worth opting into. It targets whichever release is current when it lands,
   and brings its showcase with it: **Tower Defense**, with tower placement, targeting and enemy
   pathfinding written entirely in script.
-- **Networking & multiplayer** *(formerly v0.8)* — a reliable transport layer (UDP or WebSocket-based),
+- **Networking & multiplayer** *(formerly v0.8)* — a reliable transport layer (DingoNet: UDP, TCP, loopback, Steam),
   client-server architecture, lobby and session management, and replicated ECS state, kept
   game-agnostic so any project can opt into online co-op. It leaves the version train for a different
   reason than scripting: not because it is small, but because **every single-player game would
@@ -1049,3 +1049,8 @@ every game to carry their dependencies.
   complete" rather than "still waiting on a transport layer". Replicated state *does* need seams inside
   the scene, so the v1.0 API pass should leave those hooks intact rather than paper over them. It ships
   with the showcase it always had: **2–4 player online co-op** retrofitted onto an existing example.
+  **Status:** built on DingoNet v0.6.0 ([plan](.claude/plans/2026-12-08-networking-module-plan.md),
+  [guide](docs/networking.md)). The module is `modules/Networking/`, versioned on its own (`net-v0.1.0`
+  first, tagged after engine v1.6.0), needs engine ≥ 1.6.0, and is opted into per game in premake.
+  Showcase: Hearthvale LAN co-op (2–4 players; the module's Steam option is for other games). Joining a
+  started game waits for a DingoNet release with snapshot transfer.

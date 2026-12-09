@@ -77,6 +77,17 @@ namespace Dingo
 			std::uint32_t NextFixedSystemId = 1;
 			bool RunningFixedSystems = false;
 
+			// Scene::AddDestroyCallback, emptied in place while any run (a destroy can nest) and erased after.
+			struct DestroyCallback
+			{
+				std::uint32_t Id;
+				std::function<void(Scene&, Entity)> Run;
+			};
+			std::vector<DestroyCallback> DestroyCallbacks;
+			std::uint32_t NextDestroyCallbackId = 1;
+			int RunningDestroyCallbacks = 0;
+			bool Clearing = false;
+
 			// Joined to SceneDebug's live-scene list (the F7 and F9 tabs) at the first OnUpdate, on the main thread, so a scene built on
 			// a loading thread isn't read while it is filled.
 			bool DebugRegistered = false;

@@ -58,6 +58,11 @@ namespace Dingo
 		std::optional<glm::quat> Rotation;
 		/// The root's rotation in degrees in 2D (TransformComponent only; ignored for a 3D root).
 		std::optional<float> Rotation2D;
+		/// Zero (the default) gives the instance fresh random UUIDs. Non-zero gives the root this UUID
+		/// and each other entity a UUID derived from RootId and that entity's UUID in the prefab file,
+		/// so the same prefab with the same RootId gets the same UUIDs in every Scene. If any of them
+		/// is already in use in the scene, the instantiation is refused.
+		UUID RootId;
 	};
 
 	/// The entities of a Scene that hold every one of the game component types Ts, from
@@ -106,6 +111,9 @@ namespace Dingo
 
 	/// Identifies a system added with Scene::AddFixedSystem.
 	using FixedSystemId = std::uint32_t;
+
+	/// Identifies a callback added with Scene::AddDestroyCallback.
+	using DestroyCallbackId = std::uint32_t;
 
 	/// Options fixed when a Scene is made.
 	struct SceneParams
@@ -453,6 +461,15 @@ namespace Dingo
 		/// unknown id does nothing.
 		void RemoveFixedSystem(FixedSystemId id);
 
+		/// Runs `callback(scene, entity)` once for each entity the scene destroys, descendants included
+		/// (children before their parent), after the entity's script OnDestroy and while its components
+		/// can still be read. Clear and the Scene's destructor don't call it. Don't create or destroy
+		/// entities from inside it. Callbacks run in the order they were added. Main thread only.
+		DestroyCallbackId AddDestroyCallback(std::function<void(Scene&, Entity)> callback);
+		/// Stops the callback; it is not called again, even later in the same destroy. An unknown id
+		/// does nothing.
+		void RemoveDestroyCallback(DestroyCallbackId id);
+
 		// --- Animation --------------------------------------------------------
 
 		/// The entity's Animator, for playing clips from a script; created on first use. Null
@@ -663,6 +680,7 @@ namespace Dingo
 		void BeginEach() { ++m_EachDepth; }
 		void EndEach();
 		void RunFixedSystems(float step);
+		void RunDestroyCallbacks(std::uint32_t handle);
 
 	private:
 		Internal::SceneData* m_Data = nullptr;

@@ -95,7 +95,7 @@ namespace Dingo
 	}
 
 	AutoplayFarmer::AutoplayFarmer(ValleyDirector& director, GameState& state, BuildController& build, SleepFlow& sleep, const VillagerSim* villagers)
-		: m_Director(director), m_State(state), m_Build(build), m_Sleep(sleep), m_Villagers(villagers)
+		: m_Director(director), m_State(state), m_Build(build), m_Sleep(sleep), m_Villagers(villagers), m_LocalActions(director, state)
 	{
 		Reset();
 	}
@@ -450,16 +450,16 @@ namespace Dingo
 		Inventory& pack = m_State.Pack;
 		const Materials missing = MissingMaterials();
 		if (missing.Wood > 0)
-			(void)ShopBuyItem(pack, ItemId::Wood, missing.Wood);
+			(void)Actions().BuyItem(ItemId::Wood, missing.Wood);
 		if (missing.Stone > 0)
-			(void)ShopBuyItem(pack, ItemId::Stone, missing.Stone);
+			(void)Actions().BuyItem(ItemId::Stone, missing.Stone);
 
 		const CropId gift = GiftCrop();
 		if (gift != CropId::Count && pack.Count(SeedItem(gift)) == 0)
-			(void)ShopBuyItem(pack, SeedItem(gift), 1);
+			(void)Actions().BuyItem(SeedItem(gift), 1);
 
 		const SeedBuy seeds = PlanSeeds();
-		if (seeds.Crop != CropId::Count && seeds.Count > 0 && ShopBuyItem(pack, SeedItem(seeds.Crop), seeds.Count) == TradeResult::Ok)
+		if (seeds.Crop != CropId::Count && seeds.Count > 0 && Actions().BuyItem(SeedItem(seeds.Crop), seeds.Count) == TradeResult::Ok)
 			m_Stats.SeedsBought += seeds.Count;
 	}
 
@@ -471,7 +471,7 @@ namespace Dingo
 		{
 			const ItemId item = HarvestItem(static_cast<CropId>(i));
 			const int count = pack.Count(item) - (item == kept ? 1 : 0);
-			if (count > 0 && m_State.Bin.Ship(pack, item, count) == TradeResult::Ok)
+			if (count > 0 && Actions().Ship(item, count) == TradeResult::Ok)
 				m_Stats.Shipped += count;
 		}
 	}
@@ -508,14 +508,9 @@ namespace Dingo
 			return true;
 		}
 
-		const int day = m_Director.GetCalendar().GetAbsoluteDay();
-		const GiftOutcome outcome = m_State.Bonds.Evaluate(who, item, day);
+		const GiftOutcome outcome = Actions().Gift(who, item);
 		if (outcome == GiftOutcome::Loved || outcome == GiftOutcome::Fine)
-		{
-			GiveGift(m_State.Pack, m_State.Board, who, item, day);
-			m_State.Bonds.Give(who, item, day);
 			++m_Stats.Gifts;
-		}
 		return true;
 	}
 

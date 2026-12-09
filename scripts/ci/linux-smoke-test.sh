@@ -13,7 +13,8 @@
 # again every 5 s while the app hasn't logged it, then after 30 s through SIGTERM, so teardown runs
 # too; a run that needed either passes with a warning. A run fails on an unexpected exit code, a hang, a [FAIL] self-check, a Vulkan
 # validation error, an AddressSanitizer or LeakSanitizer report or an spdlog LOG ERROR.
-# SMOKE_TOURNAMENT=1 adds Marionette's tournament (about 5 minutes in Release). Needs an X display
+# SMOKE_TOURNAMENT=1 adds Marionette's tournament (about 5 minutes in Release). SMOKE_NET_SOAK=1 adds
+# Hearthvale's 10-minute co-op soak: four loopback peers at 5% loss and 100 +/- 30 ms lag. Needs an X display
 # (DISPLAY) and python3-xlib; logs go to build/smoke/<config>/.
 set -uo pipefail
 
@@ -219,6 +220,18 @@ else
 	grep -E 'ERROR|Status' "$unit_log" | head -20
 fi
 
+net_log=$LOGS/net-tests.log
+if [[ ! -x $BIN/Dingo-NetTests/Dingo-NetTests ]]; then
+	echo "skip  net-tests (not built)"
+elif "$BIN/Dingo-NetTests/Dingo-NetTests" > "$net_log" 2>&1; then
+	echo "ok    net-tests ($(grep -oP 'test cases:\s*\K\d+' "$net_log") cases)"
+else
+	failures=$((failures + 1))
+	echo "::error title=Net tests ($CONFIG)::see $net_log"
+	echo "FAIL  net-tests"
+	grep -E 'ERROR|Status' "$net_log" | head -20
+fi
+
 mapfile -t tests < <(grep -oP '^\s*m_Tests\.push_back\(\{ "\K[^"]+' "$ROOT/test/src/TestLayer.cpp")
 if (( ${#tests[@]} < 20 )); then
 	echo "::error::found ${#tests[@]} test cases in test/src/TestLayer.cpp, expected at least 20"
@@ -251,6 +264,12 @@ RUN_SECONDS=${SMOKE_CHECK_SECONDS:-150} EXPECT_LOG='\[Checks\] [0-9]+ passed, 0 
 if [[ ${SMOKE_TOURNAMENT:-0} == 1 ]]; then
 	RUN_SECONDS=1200 EXPECT_LOG='\[PASS\] tournament' \
 		run "marionette-tournament" "$ROOT/examples/Marionette" "$BIN/Marionette/Marionette" --tournament=10 --seed=1 --player-tier=3
+fi
+
+if [[ ${SMOKE_NET_SOAK:-0} == 1 ]]; then
+	NO_DISPLAY=1 RUN_SECONDS=${SMOKE_NET_SOAK_SECONDS:-900} EXPECT_LOG='\[Checks\] [0-9]+ passed, 0 failed' \
+		run "hearthvale-net-soak" "$ROOT/examples/Hearthvale" "$BIN/Hearthvale/Hearthvale" --check --graphics=headless \
+		--net-loopback=4 --net-loss=5 --net-lag=100 --net-jitter=30 --seconds=600
 fi
 
 NO_DISPLAY=1 EXPECT_LOG='Headless: [0-9]+ updates' \
@@ -316,5 +335,5 @@ EXPECT_LOG="mounted package 'Marionette\\.dpak'" run "packed-marionette-check" "
 EXPECT_LOG="mounted package 'Candlewick\\.dpak'" run "packed-candlewick" "$packed/cwd" "$packed/Candlewick/Candlewick"
 EXPECT_LOG='DUNGEON CHECK: [1-9][0-9]* passed, 0 failed' run "packed-dungeon3d-check" "$packed/cwd" "$packed/DungeonCrawler3D/DungeonCrawler3D" --check
 
-echo "Unit tests, ${#tests[@]} test cases, $(ls -d "$ROOT"/examples/*/ | wc -l) examples, Marionette, DungeonCrawler3D and Hearthvale --check, the headless check, the crash reports, packed Marionette and DungeonCrawler3D --check and Candlewick: $failures failed"
+echo "Unit tests, ${#tests[@]} test cases, $(ls -d "$ROOT"/examples/*/ | wc -l) examples, Marionette, DungeonCrawler3D and Hearthvale --check, the co-op soak if asked, the headless check, the crash reports, packed Marionette and DungeonCrawler3D --check and Candlewick: $failures failed"
 exit $((failures > 0))

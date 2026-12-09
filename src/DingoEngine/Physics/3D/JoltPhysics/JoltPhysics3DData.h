@@ -34,6 +34,7 @@
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 
 #include "DingoEngine/Core/CrashHandler.h"
+#include "DingoEngine/Core/Jobs.h"
 #include "DingoEngine/Physics/3D/PhysicsTypes3D.h"
 
 #include <glm/glm.hpp>
@@ -220,7 +221,11 @@ namespace Dingo::Internal
 		ObjectLayerPairFilterImpl ObjectLayerPairFilter;
 
 		JPH::TempAllocatorImpl TempAllocator;
-		JPH::JobSystemThreadPool JobSystem;
+		// The engine's job pool, or a thread-less pool of the world's own when there are no workers;
+		// declared before PhysicsSystem so it outlives it.
+		std::shared_ptr<JPH::JobSystem> SharedJobs;
+		std::unique_ptr<JPH::JobSystemThreadPool> SerialJobs;
+		JPH::JobSystem* JobSystem = nullptr;
 		JPH::PhysicsSystem PhysicsSystem;
 		// Only catches same-thread misuse in Debug asserts; it is not a synchronisation primitive.
 		bool Stepping = false;
@@ -302,9 +307,14 @@ namespace Dingo::Internal
 		explicit JoltPhysics3DData(JPH::uint maxBodies)
 			: TempAllocator(32 * 1024 * 1024) // per-Update working memory; must cover the limits below
 		{
-			const int threads = (int)std::max(1u, std::thread::hardware_concurrency() - 1u);
-			JobSystem.SetThreadInitFunction([](int) { CrashHandler::PrepareThread(); });
-			JobSystem.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, threads);
+			SharedJobs = Jobs::SharePool();
+			if (SharedJobs)
+				JobSystem = SharedJobs.get();
+			else
+			{
+				SerialJobs = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, 0);
+				JobSystem = SerialJobs.get();
+			}
 
 			// maxBodyPairs / maxContactConstraints are Jolt's documented "real project"
 			// values and are independent of maxBodies. The contact-constraint buffer

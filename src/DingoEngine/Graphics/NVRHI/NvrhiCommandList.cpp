@@ -13,6 +13,8 @@
 
 #include <nvrhi/utils.h>
 
+#include <cstring>
+
 namespace Dingo
 {
 
@@ -42,6 +44,7 @@ namespace Dingo
 		m_LastDrawFramebuffer = nullptr;
 		m_UploadedSinceDraw = false;
 		m_PendingBufferBarriers.clear();
+		m_RequiredStorageSerial = 0;
 	}
 
 	void NvrhiCommandList::Close()
@@ -96,6 +99,7 @@ namespace Dingo
 			nvrhi::utils::ClearDepthStencilAttachment(m_CommandListHandle, nvrhiFB->m_FramebufferHandle, k_DepthClearValue, 0);
 
 		m_LastDrawFramebuffer = nullptr;
+		m_RequiredStorageSerial = 0;
 	}
 
 	void NvrhiCommandList::ClearTexture(Texture* texture, const glm::vec4& value)
@@ -116,6 +120,7 @@ namespace Dingo
 			m_CommandListHandle->commitBarriers();
 		}
 		m_LastDrawFramebuffer = nullptr;
+		m_RequiredStorageSerial = 0;
 	}
 
 	void NvrhiCommandList::UploadBuffer(GraphicsBuffer* buffer, const void* data, uint64_t size, uint64_t offset)
@@ -130,6 +135,7 @@ namespace Dingo
 	void NvrhiCommandList::WriteBuffer(NvrhiGraphicsBuffer* buffer, const void* data, uint64_t size, uint64_t offset)
 	{
 		nvrhi::IBuffer* handle = buffer->m_BufferHandle;
+		m_RequiredStorageSerial = 0;
 		if (std::find(m_PendingBufferBarriers.begin(), m_PendingBufferBarriers.end(), handle) != m_PendingBufferBarriers.end())
 			FlushBufferBarriers();
 
@@ -146,6 +152,7 @@ namespace Dingo
 			return;
 		m_CommandListHandle->commitBarriers();
 		m_PendingBufferBarriers.clear();
+		m_RequiredStorageSerial = 0;
 	}
 
 	void NvrhiCommandList::UploadKeptData(GraphicsBuffer* buffer)
@@ -162,6 +169,7 @@ namespace Dingo
 		nvrhi::ITexture* handle = static_cast<NvrhiTexture*>(texture)->m_Handle;
 		m_CommandListHandle->writeTexture(handle, layer, mip, data, rowPitch, depthPitch);
 		m_UploadedSinceDraw = m_LastDrawFramebuffer != nullptr;
+		m_RequiredStorageSerial = 0;
 
 		// NVRHI requires a binding set's states only when the bound sets change, so a draw that keeps
 		// the set bound before the upload would sample the texture as a copy destination. Committed at
@@ -188,7 +196,9 @@ namespace Dingo
 			"CopyTexture needs textures of the same size, layers, mips, samples and format.");
 
 		// Per subresource, since a mip chain written mip by mip can hold a different state in each.
-		std::vector<nvrhi::ResourceStates> srcBefore(static_cast<size_t>(srcDesc.arraySize) * srcDesc.mipLevels);
+		std::vector<nvrhi::ResourceStates>& srcBefore = m_CopyStateScratch;
+		srcBefore.resize(static_cast<size_t>(srcDesc.arraySize) * srcDesc.mipLevels);
+		m_RequiredStorageSerial = 0;
 		for (uint32_t layer = 0; layer < srcDesc.arraySize; ++layer)
 			for (uint32_t mip = 0; mip < srcDesc.mipLevels; ++mip)
 				srcBefore[layer * srcDesc.mipLevels + mip] = m_CommandListHandle->getTextureSubresourceState(srcHandle, layer, mip);
@@ -256,6 +266,7 @@ namespace Dingo
 
 		// setTextureState is also what makes a Vulkan command buffer hold both textures: NVRHI's
 		// resolveTexture doesn't (see Clear).
+		m_RequiredStorageSerial = 0;
 		m_CommandListHandle->setTextureState(srcHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::ResolveSource);
 		m_CommandListHandle->setTextureState(dstHandle, nvrhi::AllSubresources, nvrhi::ResourceStates::ResolveDest);
 		m_CommandListHandle->commitBarriers();
@@ -283,6 +294,7 @@ namespace Dingo
 			return;
 		}
 		FlushBufferBarriers();
+		m_RequiredStorageSerial = 0;
 		m_CommandListHandle->copyBuffer(dstHandle, 0, srcHandle, 0, size);
 		m_UploadedSinceDraw = m_LastDrawFramebuffer != nullptr;
 
@@ -315,10 +327,9 @@ namespace Dingo
 		DE_CORE_ASSERT(m_HasBegun, "Command list must be begun before setting pipeline.");
 		DE_CORE_ASSERT(pipeline, "Pipeline is null.");
 
-		m_GraphicsState = nvrhi::GraphicsState();
+		ResetGraphicsState();
 		m_RenderPassStorageItems = nullptr;
 		m_PushConstantSize = 0;
-		m_PushConstants.fill(0);
 
 		if (!pipeline)
 			return false;
@@ -352,6 +363,7 @@ namespace Dingo
 		// dies on every resize. Callers must SetFramebuffer() with the current target after this.
 		m_GraphicsState.setPipeline(nvrhiPipeline->m_GraphicsPipelineHandle);
 		m_PushConstantSize = shader ? static_cast<NvrhiShader*>(shader)->m_PushConstantSize : 0;
+		std::memset(m_PushConstants.data(), 0, m_PushConstantSize);
 
 		if (nvrhiPipeline->m_BindingSetHandle)
 		{
@@ -397,7 +409,10 @@ namespace Dingo
 
 		m_GraphicsState.addBindingSet(nvrhiRenderPass->m_BindingSetHandle);
 		if (!nvrhiRenderPass->m_StorageItems.empty())
+		{
 			m_RenderPassStorageItems = &nvrhiRenderPass->m_StorageItems;
+			m_RenderPassStorageSerial = nvrhiRenderPass->m_BakeSerial;
+		}
 
 		return true;
 	}
@@ -439,14 +454,22 @@ namespace Dingo
 	void NvrhiCommandList::SetPushConstants(const void* data, uint32_t size)
 	{
 		DE_CORE_ASSERT(data, "Push-constant data is null.");
-		std::memcpy(m_PushConstants.data(), data, (std::min)(static_cast<size_t>(size), m_PushConstants.size()));
+		DE_CORE_ASSERT(m_GraphicsState.pipeline, "SetPushConstants needs the pipeline set first: only its shader's push-constant size is kept.");
+		std::memcpy(m_PushConstants.data(), data, (std::min)(size, m_PushConstantSize));
 	}
 
 	void NvrhiCommandList::BeginDraw()
 	{
 		FlushBufferBarriers();
-		if (m_RenderPassStorageItems)
-			RequireStorageStates(*m_RenderPassStorageItems);
+		// Requiring a read state a resource is already in places no barrier, so a set required at the
+		// last draw is skipped until anything else could change a state. A UAV still needs its barrier.
+		// Holds only while no vertex, index or indirect binding can be a storage buffer: such a binding
+		// would move it out of the read state without passing through here.
+		if (m_RenderPassStorageItems && (m_RenderPassStorageSerial == 0 || m_RenderPassStorageSerial != m_RequiredStorageSerial || m_RequiredStorageHasUav))
+		{
+			m_RequiredStorageHasUav = RequireStorageStates(*m_RenderPassStorageItems);
+			m_RequiredStorageSerial = m_RenderPassStorageSerial;
+		}
 		m_CommandListHandle->setGraphicsState(m_GraphicsState);
 		if (m_PushConstantSize)
 			m_CommandListHandle->setPushConstants(m_PushConstants.data(), m_PushConstantSize);
@@ -508,6 +531,7 @@ namespace Dingo
 			state.addBindingSet(nvrhiPass->GetBindingSetHandle());
 		FlushBufferBarriers();
 		RequireStorageStates(nvrhiPass->GetStorageItems());
+		m_RequiredStorageSerial = 0;
 		m_CommandListHandle->setComputeState(state);
 		const NvrhiShader* shader = static_cast<const NvrhiShader*>(pass->GetParams().Shader);
 		if (shader->m_PushConstantSize)
@@ -529,8 +553,9 @@ namespace Dingo
 			|| item.type == nvrhi::ResourceType::Texture_UAV;
 	}
 
-	void NvrhiCommandList::RequireStorageStates(const std::vector<nvrhi::BindingSetItem>& items)
+	bool NvrhiCommandList::RequireStorageStates(const std::vector<nvrhi::BindingSetItem>& items)
 	{
+		bool unorderedAccess = false;
 		for (const nvrhi::BindingSetItem& item : items)
 		{
 			switch (item.type)
@@ -540,9 +565,11 @@ namespace Dingo
 					break;
 				case nvrhi::ResourceType::RawBuffer_UAV:
 					m_CommandListHandle->setBufferState(static_cast<nvrhi::IBuffer*>(item.resourceHandle), nvrhi::ResourceStates::UnorderedAccess);
+					unorderedAccess = true;
 					break;
 				case nvrhi::ResourceType::Texture_UAV:
 					m_CommandListHandle->setTextureState(static_cast<nvrhi::ITexture*>(item.resourceHandle), item.subresources, nvrhi::ResourceStates::UnorderedAccess);
+					unorderedAccess = true;
 					break;
 				case nvrhi::ResourceType::Texture_SRV:
 					m_CommandListHandle->setTextureState(static_cast<nvrhi::ITexture*>(item.resourceHandle), item.subresources, nvrhi::ResourceStates::ShaderResource);
@@ -551,6 +578,22 @@ namespace Dingo
 					break;
 			}
 		}
+		return unorderedAccess;
+	}
+
+	void NvrhiCommandList::ResetGraphicsState()
+	{
+		m_GraphicsState.pipeline = nullptr;
+		m_GraphicsState.framebuffer = nullptr;
+		m_GraphicsState.viewport.viewports.resize(0);
+		m_GraphicsState.viewport.scissorRects.resize(0);
+		m_GraphicsState.shadingRateState = nvrhi::VariableRateShadingState();
+		m_GraphicsState.blendConstantColor = nvrhi::Color();
+		m_GraphicsState.dynamicStencilRefValue = 0;
+		m_GraphicsState.bindings.resize(0);
+		m_GraphicsState.vertexBuffers.resize(0);
+		m_GraphicsState.indexBuffer = nvrhi::IndexBufferBinding();
+		m_GraphicsState.indirectParams = nullptr;
 	}
 
 }

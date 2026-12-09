@@ -46,6 +46,14 @@ jobs:
       if: matrix.build-configuration == 'Debug'
       run: scripts/gather-notices.sh --check
 
+    - uses: actions/cache@v4
+      with:
+        path: vendor/cache
+        key: dingonet-${{ runner.os }}-${{ hashFiles('modules/Networking/DingoNet.pin') }}
+
+    - name: Fetch DingoNet
+      run: bash scripts/fetch-dingonet.sh
+
     # CI keeps the symbol table so a hung smoke run's gdb dump names the engine frames; release assets stay stripped.
     - name: Premake
       env:

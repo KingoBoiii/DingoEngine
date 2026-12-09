@@ -145,6 +145,17 @@ namespace
 		return false;
 	}
 
+	void GrowBounds(Dingo::AABB& box, bool& bounded, const Dingo::AABB& add, bool addBounded)
+	{
+		bounded = bounded && addBounded;
+		if (add.IsEmpty())
+			return;
+		if (box.IsEmpty())
+			box = add;
+		else
+			box = Dingo::AABB(glm::min(box.Min, add.Min), glm::max(box.Max, add.Max));
+	}
+
 	// BoxOutsideSides with the four sides in the lanes of one register, each lane in BoxBehindPlane's
 	// arithmetic and order, so both cull the same boxes.
 	class SidePlanes
@@ -786,6 +797,7 @@ namespace Dingo
 		UploadInstanceRecords();
 		ResolveSkinnedBudget();
 		UploadSkinPalette();
+		UploadMaterialUniforms();
 		if (shadows)
 		{
 			DrawShadowPass();
@@ -810,7 +822,9 @@ namespace Dingo
 				// Bind the shared camera/light UBO at binding 0 for this material, then draw. A custom
 				// material also drawn skinned would otherwise keep a skin buffer this renderer may free.
 				const bool instanced = draw.Group != ~0u;
-				Material* material = instanced ? ResolveInstancedMaterial(draw.Key.Material) : draw.Key.Material;
+				Material* material = draw.Bound;
+				if (!material)
+					continue;
 				Internal::MaterialAccess::SetSceneUniformBuffer(material, m_SceneUniformBuffer);
 				Internal::MaterialAccess::SetSkinUniformBuffer(material, nullptr);
 				Internal::MaterialAccess::SetSkinPaletteBuffer(material, nullptr);
@@ -1170,7 +1184,8 @@ namespace Dingo
 
 		// The shadow pass draws depth alone, in any order, so every caster the camera doesn't see
 		// joins one batch per caster mask, whatever its material.
-		std::vector<std::pair<uint32_t, uint32_t>> shadowSlots;
+		std::vector<std::pair<uint32_t, uint32_t>>& shadowSlots = m_ShadowSlotScratch;
+		shadowSlots.clear();
 		auto shadowSlot = [this, &shadowSlots](uint32_t groups)
 		{
 			for (const auto& [slotGroups, slot] : shadowSlots)
@@ -1267,6 +1282,7 @@ namespace Dingo
 				if (group.Instanced)
 				{
 					data.Record = group.FirstRecord + group.Placed++;
+					GrowBounds(group.Bounds, group.Bounded, submission.Bounds, submission.Bounded);
 					++m_Statistics.InstancedMeshes;
 					if (casts)
 						RecordStaticShadowCaster(index, true);
@@ -1286,6 +1302,8 @@ namespace Dingo
 			else if (submission.Shadows == ShadowCasting::Off && RecordsShadowReceivers() && IsShadowReceiverMaterial(submission.Batch->Material))
 				RecordStaticShadowCaster(index, false, true);
 			PlaceInSlot(submission.Slot, submission.Mesh->GetVertexCount(), submission.Mesh->GetIndexCount(), submission.Chunk, data.ChunkVertex, data.ChunkIndex);
+			SceneChunk& placed = m_SceneChunks[submission.Chunk];
+			GrowBounds(placed.Bounds, placed.Bounded, submission.Bounds, submission.Bounded);
 		}
 
 		uint32_t vertexTotal = 0;
@@ -1313,9 +1331,17 @@ namespace Dingo
 			const DrawSlot& drawSlot = m_DrawSlots[slot];
 			m_ChunkDraws.insert(m_ChunkDraws.end(), drawSlot.StaticDraws.begin(), drawSlot.StaticDraws.end());
 			for (const uint32_t chunk : drawSlot.Chunks)
-				m_ChunkDraws.push_back({ drawSlot.Key, m_ArenaIndexBase + m_SceneChunks[chunk].FirstIndex, m_SceneChunks[chunk].IndexCount });
+			{
+				ChunkDraw& draw = m_ChunkDraws.emplace_back(ChunkDraw{ drawSlot.Key, m_ArenaIndexBase + m_SceneChunks[chunk].FirstIndex, m_SceneChunks[chunk].IndexCount });
+				draw.Bounds = m_SceneChunks[chunk].Bounds;
+				draw.Bounded = m_SceneChunks[chunk].Bounded;
+			}
 			for (const uint32_t group : drawSlot.Groups)
-				m_ChunkDraws.push_back({ drawSlot.Key, 0, 0, false, group });
+			{
+				ChunkDraw& draw = m_ChunkDraws.emplace_back(ChunkDraw{ drawSlot.Key, 0, 0, false, group });
+				draw.Bounds = m_InstanceGroups[group].Bounds;
+				draw.Bounded = m_InstanceGroups[group].Bounded;
+			}
 		}
 		m_ChunkDraws.insert(m_ChunkDraws.end(), m_StaticShadowDraws.begin(), m_StaticShadowDraws.end());
 	}
@@ -1604,6 +1630,17 @@ namespace Dingo
 		// A translucent mesh is kept on its own, indexed from its first vertex, until the pass sorts it.
 		m_TranslucentVertices.clear();
 		m_TranslucentIndices.clear();
+		size_t translucentVertexTotal = 0;
+		size_t translucentIndexTotal = 0;
+		for (const TranslucentSubmission& translucent : m_TranslucentSubmissions)
+		{
+			if (translucent.Static < 0 || translucent.Culled)
+				continue;
+			translucentVertexTotal += m_StaticSubmissions[translucent.Static].Mesh->GetVertexCount();
+			translucentIndexTotal += m_StaticSubmissions[translucent.Static].Mesh->GetIndexCount();
+		}
+		m_TranslucentVertices.reserve(translucentVertexTotal);
+		m_TranslucentIndices.reserve(translucentIndexTotal);
 		for (TranslucentSubmission& translucent : m_TranslucentSubmissions)
 		{
 			if (translucent.Static < 0 || translucent.Culled)
@@ -1739,9 +1776,9 @@ namespace Dingo
 		Renderer::Upload(m_InstanceBuffer, m_InstanceRecords.data(), m_InstanceRecords.size() * sizeof(InstanceRecord));
 	}
 
-	void Renderer3D::SetInstanceDraw(Material* material, uint32_t firstRecord, uint32_t views)
+	void Renderer3D::SetInstanceDraw(Material* material, uint32_t firstRecord, uint32_t views, uint32_t viewListBase)
 	{
-		const glm::uvec4 draw(firstRecord, views, 0u, 0u);
+		const glm::uvec4 draw(firstRecord, views, viewListBase, 0u);
 		if (PushesInstanceDraw(material->GetShader()))
 			Internal::MaterialAccess::SetDrawConstants(material, draw);
 		else
@@ -1926,16 +1963,12 @@ namespace Dingo
 
 		// Depth-only, so the casters need no order: chunks apart from the lit ones, one run of chunks
 		// per caster mask, since each mask draws with its own shadow material.
-		struct CasterRun
-		{
-			uint32_t ShadowGroups = 1;
-			uint32_t FirstChunk = 0;
-			uint32_t ChunkEnd = 0;
-		};
-		std::vector<CasterRun> casterRuns;
+		std::vector<TranslucentCasterRun>& casterRuns = m_TranslucentCasterRuns;
+		casterRuns.clear();
 		if (shadows)
 		{
-			std::vector<uint32_t> groups;
+			std::vector<uint32_t>& groups = m_TranslucentCasterGroups;
+			groups.clear();
 			for (const TranslucentSubmission& submission : m_TranslucentSubmissions)
 			{
 				if (submission.Skinned < 0 && submission.Shadows == ShadowCasting::On && submission.IndexCount > 0 &&
@@ -1944,7 +1977,7 @@ namespace Dingo
 			}
 			for (const uint32_t group : groups)
 			{
-				CasterRun run;
+				TranslucentCasterRun run;
 				run.ShadowGroups = group;
 				for (const TranslucentSubmission& submission : m_TranslucentSubmissions)
 				{
@@ -1959,7 +1992,15 @@ namespace Dingo
 					uint32_t firstIndex = 0;
 					append(submission, firstIndex, false);
 					if (submission.Static >= 0)
+					{
 						RecordStaticShadowCaster(static_cast<uint32_t>(submission.Static), false);
+						const StaticSubmission& caster = m_StaticSubmissions[static_cast<uint32_t>(submission.Static)];
+						GrowBounds(run.Bounds, run.Bounded, caster.Bounds, caster.Bounded);
+					}
+					else
+					{
+						run.Bounded = false;
+					}
 					run.ChunkEnd = chunksInUse;
 				}
 				if (run.ChunkEnd > 0)
@@ -1999,19 +2040,24 @@ namespace Dingo
 			m_TranslucentDraws.push_back({ submission.Material, -1, chunk, firstIndex, submission.IndexCount, 1 });
 		}
 
-		std::vector<uint32_t> chunkStarts(chunksInUse, 0);
+		std::vector<uint32_t>& chunkStarts = m_TranslucentChunkStarts;
+		chunkStarts.assign(chunksInUse, 0);
 		for (uint32_t chunk = 0; chunk < chunksInUse; ++chunk)
 		{
 			if (!m_TranslucentChunks[chunk].Indices.empty())
 				chunkStarts[chunk] = AppendToScene(m_TranslucentChunks[chunk]);
 		}
-		for (const CasterRun& run : casterRuns)
+		for (const TranslucentCasterRun& run : casterRuns)
 		{
 			for (uint32_t chunk = run.FirstChunk; chunk < run.ChunkEnd; ++chunk)
 			{
 				const MeshChunk& casters = m_TranslucentChunks[chunk];
 				if (!casters.Indices.empty())
-					m_ChunkDraws.push_back({ BatchKey{ nullptr, ShadowCasting::On, run.ShadowGroups }, chunkStarts[chunk], static_cast<uint32_t>(casters.Indices.size()), true });
+				{
+					ChunkDraw& draw = m_ChunkDraws.emplace_back(ChunkDraw{ BatchKey{ nullptr, ShadowCasting::On, run.ShadowGroups }, chunkStarts[chunk], static_cast<uint32_t>(casters.Indices.size()), true });
+					draw.Bounds = run.Bounds;
+					draw.Bounded = run.Bounded;
+				}
 			}
 		}
 		for (TranslucentDraw& draw : m_TranslucentDraws)
@@ -2536,6 +2582,35 @@ namespace Dingo
 		Renderer::Upload(mesh->m_SkinIndexBuffer, indices.data(), indices.size() * sizeof(uint32_t));
 	}
 
+	void Renderer3D::UploadMaterialUniforms()
+	{
+		for (ChunkDraw& draw : m_ChunkDraws)
+		{
+			if (draw.Translucent || draw.Key.Shadows == ShadowCasting::ShadowsOnly)
+				continue;
+			draw.Bound = draw.Group != ~0u ? ResolveInstancedMaterial(draw.Key.Material) : draw.Key.Material;
+			Internal::MaterialAccess::UploadUniforms(draw.Bound);
+		}
+
+		for (const TranslucentDraw& draw : m_TranslucentDraws)
+		{
+			if (draw.Skinned < 0)
+				Internal::MaterialAccess::UploadUniforms(draw.Material);
+		}
+
+		for (SkinnedSubmission& submission : m_SkinnedSubmissions)
+		{
+			if (submission.CameraCulled || m_SkinnedInstanceDropped[submission.Instance] || submission.Shadows == ShadowCasting::ShadowsOnly)
+				continue;
+			const Material* requested = submission.Material ? submission.Material : m_Material;
+			if (IsLitShader(requested->GetShader()) && BindsPastItsSlots(*requested))
+				continue;
+			EnsureSkinningResources();
+			submission.Bound = ResolveSkinnedMaterial(submission.Material);
+			Internal::MaterialAccess::UploadUniforms(submission.Bound);
+		}
+	}
+
 	void Renderer3D::DrawSkinnedSubmissions()
 	{
 		if (m_SkinnedSubmissions.empty())
@@ -2575,8 +2650,9 @@ namespace Dingo
 			return 0;
 		}
 
-		EnsureSkinningResources();
-		Material* material = ResolveSkinnedMaterial(submission.Material);
+		Material* material = submission.Bound;
+		if (!material)
+			return 0;
 		BindSkinInstance(material, submission.Instance, uploads);
 		const Mesh* mesh = submission.Mesh;
 		EnsureSkinBuffers(mesh);
@@ -3734,6 +3810,8 @@ namespace Dingo
 					ChunkDraw draw{ key, range.FirstIndex, range.IndexCount };
 					draw.VertexBuffer = cell.VertexBuffer;
 					draw.IndexBuffer = cell.IndexBuffer;
+					draw.Bounds = range.Bounds;
+					draw.Bounded = true;
 					const bool casts = shadows && range.Shadows != ShadowCasting::Off;
 					auto recordCaster = [&]()
 					{
@@ -4402,6 +4480,7 @@ namespace Dingo
 	{
 		DE_PROFILE_SCOPE("Renderer3D::DrawShadowPass");
 		ResolveShadowCache();
+		m_ShadowInstancesDrawn = 0;
 		Renderer::BeginGpuTimer("Shadows");
 
 		if (m_DrawViewCount == 0)
@@ -4413,6 +4492,7 @@ namespace Dingo
 		}
 
 		Internal::RenderTargetScope scope(m_ShadowAtlas);
+		BuildShadowViewLists();
 		Renderer::Upload(m_ShadowViewsBuffer, &m_ShadowDrawViews, sizeof(ShadowViews));
 		if (m_DrawViewCount == m_ShadowViewCount)
 		{
@@ -4425,9 +4505,11 @@ namespace Dingo
 		}
 
 		bool drawn = m_ShadowClearMaterial == nullptr || m_ShadowClearMaterial->GetShader()->IsValid();
-		for (const ChunkDraw& draw : m_ChunkDraws)
+		for (size_t index = 0; index < m_ChunkDraws.size(); ++index)
 		{
-			if (draw.Key.Shadows == ShadowCasting::Off)
+			const ChunkDraw& draw = m_ChunkDraws[index];
+			const ShadowViewList list = m_ChunkViewLists[index];
+			if (draw.Key.Shadows == ShadowCasting::Off || list.Count == 0)
 				continue;
 
 			if (draw.Group != ~0u)
@@ -4441,9 +4523,10 @@ namespace Dingo
 				EnsureStaticBuffers(group.Mesh);
 				Material* shadowMaterial = GetShadowMaterial(ShadowVariant::Instanced, draw.Key.ShadowGroups);
 				drawn = drawn && shadowMaterial->GetShader()->IsValid();
-				SetInstanceDraw(shadowMaterial, group.FirstRecord, m_DrawViewCount);
+				SetInstanceDraw(shadowMaterial, group.FirstRecord, list.Count, list.Base);
 				Renderer::DrawIndexed(shadowMaterial, m_MeshShadowLayout, group.Mesh->m_StaticVertexBuffer, group.Mesh->m_StaticIndexBuffer,
-					group.Mesh->GetIndexCount(), group.Count * m_DrawViewCount);
+					group.Mesh->GetIndexCount(), group.Count * list.Count);
+				m_ShadowInstancesDrawn += group.Count * list.Count;
 				++m_Statistics.ShadowDrawCalls;
 				++m_Statistics.InstancedShadowDraws;
 				continue;
@@ -4451,8 +4534,10 @@ namespace Dingo
 
 			Material* staticMaterial = GetShadowMaterial(ShadowVariant::Static, draw.Key.ShadowGroups);
 			drawn = drawn && staticMaterial->GetShader()->IsValid();
+			Internal::MaterialAccess::SetDrawConstants(staticMaterial, glm::uvec4(list.Base, 0u, 0u, 0u));
 			Renderer::DrawIndexed(staticMaterial, m_Layout, draw.VertexBuffer ? draw.VertexBuffer : m_ArenaVertexBuffer,
-				draw.IndexBuffer ? draw.IndexBuffer : m_ArenaIndexBuffer, draw.IndexCount, m_DrawViewCount, draw.FirstIndex);
+				draw.IndexBuffer ? draw.IndexBuffer : m_ArenaIndexBuffer, draw.IndexCount, list.Count, draw.FirstIndex);
+			m_ShadowInstancesDrawn += list.Count;
 			++m_Statistics.ShadowDrawCalls;
 		}
 
@@ -4468,18 +4553,23 @@ namespace Dingo
 				m_SkinnedShadowShader = Internal::CreateEngineShader(ShaderParams().SetName("Renderer3DSkinnedShadow").AddDefine("DE_SKINNED"), "Renderer3D_Shadow.glsl");
 				Internal::WatchUnmanagedShader(m_SkinnedShadowShader);
 			}
-			for (const SkinnedSubmission& submission : m_SkinnedSubmissions)
+			for (size_t index = 0; index < m_SkinnedSubmissions.size(); ++index)
 			{
+				const SkinnedSubmission& submission = m_SkinnedSubmissions[index];
 				if (!SkinnedShadowDrawn(submission))
 					continue;
 
+				++m_Statistics.ShadowCasters;
+				const ShadowViewList list = m_SkinnedViewLists[index];
+				if (list.Count == 0)
+					continue;
 				EnsureSkinBuffers(submission.Mesh);
 				Material* shadowMaterial = GetShadowMaterial(ShadowVariant::Skinned, submission.ShadowGroups);
 				drawn = drawn && shadowMaterial->GetShader()->IsValid();
-				Internal::MaterialAccess::SetDrawConstants(shadowMaterial, glm::uvec4(m_SkinnedInstances[submission.Instance].PaletteBase, 0u, 0u, 0u));
-				Renderer::DrawIndexed(shadowMaterial, m_SkinnedShadowLayout, submission.Mesh->m_SkinVertexBuffer, submission.Mesh->m_SkinIndexBuffer, submission.Mesh->GetIndexCount(), m_DrawViewCount);
+				Internal::MaterialAccess::SetDrawConstants(shadowMaterial, glm::uvec4(m_SkinnedInstances[submission.Instance].PaletteBase, list.Base, 0u, 0u));
+				Renderer::DrawIndexed(shadowMaterial, m_SkinnedShadowLayout, submission.Mesh->m_SkinVertexBuffer, submission.Mesh->m_SkinIndexBuffer, submission.Mesh->GetIndexCount(), list.Count);
+				m_ShadowInstancesDrawn += list.Count;
 				++m_Statistics.ShadowDrawCalls;
-				++m_Statistics.ShadowCasters;
 			}
 		}
 
@@ -4503,6 +4593,100 @@ namespace Dingo
 		}
 
 		Renderer::EndGpuTimer();
+	}
+
+	// Bytes 0 to m_DrawViewCount - 1 list every dirty slot; a draw that reaches fewer gets its own run after them, shared
+	// with every draw reaching the same slots. A slot is dropped only where the draw's box lies outside the view's sides,
+	// where the tile-edge clip distances would discard every vertex anyway, so the atlas is unchanged.
+	void Renderer3D::BuildShadowViewLists()
+	{
+		m_ShadowViewListLookup.clear();
+		m_ShadowViewListBytes = m_DrawViewCount;
+		auto writeByte = [this](uint32_t entry, uint32_t slot)
+		{
+			uint32_t& word = m_ShadowDrawViews.ViewLists[entry >> 4][(entry >> 2) & 3];
+			const uint32_t shift = (entry & 3) * 8;
+			word = (word & ~(0xFFu << shift)) | (slot << shift);
+		};
+		for (uint32_t slot = 0; slot < m_DrawViewCount; ++slot)
+		{
+			writeByte(slot, slot);
+			const uint32_t view = m_ShadowDrawSource[slot];
+			m_ShadowSlotLights[slot] = ~0u;
+			for (uint32_t light = 0; light < m_ShadowCullLights.size(); ++light)
+			{
+				if (view >= m_ShadowCullLights[light].FirstView && view < m_ShadowCullLights[light].FirstView + m_ShadowCullLights[light].ViewCount)
+				{
+					m_ShadowSlotLights[slot] = light;
+					break;
+				}
+			}
+		}
+
+		m_ChunkViewLists.resize(m_ChunkDraws.size());
+		for (size_t index = 0; index < m_ChunkDraws.size(); ++index)
+		{
+			const ChunkDraw& draw = m_ChunkDraws[index];
+			m_ChunkViewLists[index] = draw.Key.Shadows == ShadowCasting::Off ? ShadowViewList{} : ShadowViewListFor(draw.Bounds, draw.Bounded, draw.Key.ShadowGroups);
+		}
+		m_SkinnedViewLists.resize(m_SkinnedSubmissions.size());
+		for (size_t index = 0; index < m_SkinnedSubmissions.size(); ++index)
+		{
+			const SkinnedSubmission& submission = m_SkinnedSubmissions[index];
+			m_SkinnedViewLists[index] = SkinnedShadowDrawn(submission) ? ShadowViewListFor(SkinnedShadowBounds(submission), submission.Bounded, submission.ShadowGroups) : ShadowViewList{};
+		}
+
+		for (const auto& [mask, base] : m_ShadowViewListLookup)
+		{
+			uint32_t entry = base;
+			for (uint32_t slot = 0; slot < m_DrawViewCount; ++slot)
+			{
+				if ((mask[slot >> 6] >> (slot & 63)) & 1u)
+					writeByte(entry++, slot);
+			}
+		}
+	}
+
+	Renderer3D::ShadowViewList Renderer3D::ShadowViewListFor(const AABB& bounds, bool bounded, uint32_t casterGroups)
+	{
+		const ShadowViewList all{ 0, m_DrawViewCount };
+		if (!m_ShadowViewListsEnabled)
+			return all;
+
+		const bool culled = m_CullingEnabled && bounded;
+		std::array<uint64_t, 2> mask{};
+		uint32_t count = 0;
+		for (uint32_t slot = 0; slot < m_DrawViewCount; ++slot)
+		{
+			if ((m_ShadowDrawViews.Views[slot].Casters.x & casterGroups) == 0)
+				continue;
+			if (culled && m_ShadowSlotLights[slot] != ~0u)
+			{
+				const ShadowCullLight& light = m_ShadowCullLights[m_ShadowSlotLights[slot]];
+				if (light.Reach > 0.0f && (glm::any(glm::greaterThan(bounds.Min, light.Position + light.Reach)) || glm::any(glm::lessThan(bounds.Max, light.Position - light.Reach))))
+					continue;
+				if (BoxOutsideSides(m_ShadowCullViews[m_ShadowDrawSource[slot]].GetPlanes(), bounds))
+					continue;
+			}
+			mask[slot >> 6] |= uint64_t(1) << (slot & 63);
+			++count;
+		}
+
+		if (count == m_DrawViewCount)
+			return all;
+		if (count == 0)
+			return {};
+		for (const auto& [known, base] : m_ShadowViewListLookup)
+		{
+			if (known == mask)
+				return { base, count };
+		}
+		if (m_ShadowViewListBytes + count > k_ShadowViewListVec4s * 16)
+			return all;
+		m_ShadowViewListLookup.emplace_back(mask, m_ShadowViewListBytes);
+		const ShadowViewList list{ m_ShadowViewListBytes, count };
+		m_ShadowViewListBytes += count;
+		return list;
 	}
 
 	// The dirty cascades again, with the casters layer 1 just drew: into the far target, then into the layer, which reads
@@ -4637,10 +4821,15 @@ namespace Dingo
 			}
 			uint64_t key = Internal::ShadowCombine(pose, submission.Mesh->GetId());
 			key = Internal::ShadowCombine(key, submission.ShadowGroups);
-			// The draw isn't clipped to these bounds, so a pose that swings past the culling guess must still reach the tile's key.
-			const glm::vec3 margin = (submission.CullBounds.Max - submission.CullBounds.Min) * 0.5f;
-			AddShadowCaster(AABB(submission.CullBounds.Min - margin, submission.CullBounds.Max + margin), submission.Bounded, submission.ShadowGroups, key);
+			AddShadowCaster(SkinnedShadowBounds(submission), submission.Bounded, submission.ShadowGroups, key);
 		}
+	}
+
+	// The draw isn't clipped to these bounds, so a pose that swings past the culling guess must still reach the tile's key.
+	AABB Renderer3D::SkinnedShadowBounds(const SkinnedSubmission& submission)
+	{
+		const glm::vec3 margin = (submission.CullBounds.Max - submission.CullBounds.Min) * 0.5f;
+		return AABB(submission.CullBounds.Min - margin, submission.CullBounds.Max + margin);
 	}
 
 	void Renderer3D::ResolveShadowCache()

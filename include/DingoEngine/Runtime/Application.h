@@ -166,8 +166,8 @@ namespace Dingo
 	struct FrameTimings
 	{
 		float FrameMs = 0.0f;    ///< The frame's delta, in milliseconds.
-		/// Milliseconds Renderer::BeginFrame spent waiting for the render thread to finish the
-		/// frame before.
+		/// Milliseconds the main thread spent waiting for the render thread to finish the frame
+		/// before, which it does before polling the window's input events.
 		float WaitMs = 0.0f;
 		/// Milliseconds in AssetManager::Update and every layer's OnUpdate, which record the draws.
 		float UpdateMs = 0.0f;

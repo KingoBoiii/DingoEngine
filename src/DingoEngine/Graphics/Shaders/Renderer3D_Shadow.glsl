@@ -1,11 +1,11 @@
-// Renderer3D's shadow-atlas pass: depth only, every shadow view of a scene (the cascades, then each
-// shadowed local light's one or six) in one instanced draw per batch. Instance i takes view i: its
-// matrix, orthographic or perspective, then a move into its tile of the atlas, with clip distances at
-// the tile's edges so nothing spills into a neighbour. A view whose light leaves out the batch's
-// caster groups clips every vertex away. Static vertices are in world
-// space already; with DE_SKINNED they are skinned like the lit shader's (Skinning.glsl), and with
-// DE_INSTANCED each copy of a mesh is placed from its record (Instancing.glsl), every copy drawn
-// once per view. Mirrors Renderer3D::ShadowViews.
+// Renderer3D's shadow-atlas pass: depth only, every dirty shadow view of a scene (the cascades, then
+// each shadowed local light's one or six) in one instanced draw per batch. Instance i takes the i-th
+// view of the draw's run of ViewLists, the views its casters can reach: its matrix, orthographic or
+// perspective, then a move into its tile of the atlas, with clip distances at the tile's edges so
+// nothing spills into a neighbour. A view whose light leaves out the batch's caster groups clips every
+// vertex away. Static vertices are in world space already; with DE_SKINNED they are skinned like the
+// lit shader's (Skinning.glsl), and with DE_INSTANCED each copy of a mesh is placed from its record
+// (Instancing.glsl), every copy drawn once per view of the run. Mirrors Renderer3D::ShadowViews.
 
 #type vertex
 #version 450
@@ -45,6 +45,11 @@ layout(location = 2) in vec4 a_Weights;
 #elif defined(DE_INSTANCED)
 #define DE_INSTANCE_DRAW_PUSH
 #include <DingoEngine/Instancing.glsl>
+#else
+layout(push_constant) uniform DE_ShadowDraw
+{
+	uvec4 ShadowDraw; // x = the draw's first ViewLists entry
+};
 #endif
 
 out gl_PerVertex
@@ -57,14 +62,14 @@ void main()
 {
 #ifdef DE_SKINNED
 	vec4 worldPosition = SkinModel() * (SkinMatrix(a_Joints, a_Weights) * vec4(a_Position, 1.0));
-	uint viewIndex = uint(gl_InstanceIndex);
+	uint viewIndex = ShadowListView(SkinDraw.y + uint(gl_InstanceIndex));
 #elif defined(DE_INSTANCED)
 	uint views = InstanceBase.y;
 	vec4 worldPosition = vec4(InstanceWorldPosition(GetInstance(uint(gl_InstanceIndex) / views), a_Position), 1.0);
-	uint viewIndex = uint(gl_InstanceIndex) % views;
+	uint viewIndex = ShadowListView(InstanceBase.z + uint(gl_InstanceIndex) % views);
 #else
 	vec4 worldPosition = vec4(a_Position, 1.0);
-	uint viewIndex = uint(gl_InstanceIndex);
+	uint viewIndex = ShadowListView(ShadowDraw.x + uint(gl_InstanceIndex));
 #endif
 
 	ShadowView view = Views[viewIndex];

@@ -203,15 +203,6 @@ namespace Dingo
 
 		DestroySwapChain();
 
-		for (auto& semaphore : m_PresentSemaphores)
-		{
-			if (semaphore)
-			{
-				graphicsContext.m_VulkanDevice.destroySemaphore(semaphore);
-				semaphore = nullptr;
-			}
-		}
-
 		for (auto& semaphore : m_AcquireSemaphores)
 		{
 			if (semaphore)
@@ -230,7 +221,6 @@ namespace Dingo
 			}
 		}
 
-		m_PresentSemaphores.clear();
 		m_AcquireSemaphores.clear();
 		m_InFlightFences.clear();
 
@@ -423,15 +413,15 @@ namespace Dingo
 				.setWaitSemaphoreCount(1)
 				.setPWaitSemaphores(&m_AcquireSemaphores[m_AcquireSemaphoreIndex])
 				.setSignalSemaphoreCount(1)
-				.setPSignalSemaphores(&m_PresentSemaphores[m_PresentSemaphoreIndex]);
+				.setPSignalSemaphores(&m_PresentSemaphores[m_SwapChainIndex]);
 
 			// Reset the fence immediately before the submit that signals it (paired with the
 			// waitForFences in AcquireNextImage), so the fence is only ever cleared when this
 			// submit is guaranteed to re-signal it.
-			const vk::Result resetResult = graphicsContext.m_VulkanDevice.resetFences(1, &m_InFlightFences[m_PresentSemaphoreIndex]);
+			const vk::Result resetResult = graphicsContext.m_VulkanDevice.resetFences(1, &m_InFlightFences[m_AcquireSemaphoreIndex]);
 			DE_CORE_ASSERT(resetResult == vk::Result::eSuccess, "Failed to reset fence.");
 
-			const vk::Result result = graphicsContext.m_GraphicsQueue.submit(1, &submitInfo, m_InFlightFences[m_PresentSemaphoreIndex]);
+			const vk::Result result = graphicsContext.m_GraphicsQueue.submit(1, &submitInfo, m_InFlightFences[m_AcquireSemaphoreIndex]);
 			DE_CORE_ASSERT(result == vk::Result::eSuccess);
 			m_AcquireSignalPending = false;
 		}
@@ -439,7 +429,7 @@ namespace Dingo
 		{
 			vk::PresentInfoKHR presentInfo = vk::PresentInfoKHR()
 				.setWaitSemaphoreCount(1)
-				.setPWaitSemaphores(&m_PresentSemaphores[m_PresentSemaphoreIndex])
+				.setPWaitSemaphores(&m_PresentSemaphores[m_SwapChainIndex])
 				.setSwapchainCount(1)
 				.setPSwapchains(&m_SwapChain)
 				.setPImageIndices(&m_SwapChainIndex);
@@ -460,7 +450,6 @@ namespace Dingo
 			}
 		}
 
-		m_PresentSemaphoreIndex = (m_PresentSemaphoreIndex + 1) % m_PresentSemaphores.size();
 		m_AcquireSemaphoreIndex = (m_AcquireSemaphoreIndex + 1) % m_AcquireSemaphores.size();
 	}
 
@@ -611,6 +600,7 @@ namespace Dingo
 		}
 
 		m_SwapChainIndex = 0;
+		CreatePresentSemaphores();
 
 		m_HdrMetadataKey.reset();
 		UpdateHdrMetadata();
@@ -637,18 +627,29 @@ namespace Dingo
 
 		const uint32_t maxFramesInFlight = 2;
 
-		m_PresentSemaphores.reserve(maxFramesInFlight + 1);
 		m_AcquireSemaphores.reserve(maxFramesInFlight + 1);
 		m_InFlightFences.resize(maxFramesInFlight + 1);
 		for (uint32_t i = 0; i < maxFramesInFlight + 1; ++i)
 		{
-			m_PresentSemaphores.push_back(graphicsContext.m_VulkanDevice.createSemaphore(vk::SemaphoreCreateInfo()));
 			m_AcquireSemaphores.push_back(graphicsContext.m_VulkanDevice.createSemaphore(vk::SemaphoreCreateInfo()));
 			m_InFlightFences[i] = graphicsContext.m_VulkanDevice.createFence(vk::FenceCreateInfo(vk::FenceCreateFlagBits::eSignaled));
 		}
 
 		m_AcquireSemaphoreIndex = 0;
-		m_PresentSemaphoreIndex = 0;
+	}
+
+	void VulkanSwapChain::CreatePresentSemaphores()
+	{
+		VulkanGraphicsContext& graphicsContext = (VulkanGraphicsContext&)GraphicsContext::Get();
+
+		// One per swap-chain image: an image's semaphore is signalled again only after that image
+		// is re-acquired, which a per-frame-slot ring cannot promise under mailbox, immediate, or
+		// FIFO with more images than slots.
+		m_PresentSemaphores.reserve(m_SwapChainImages.size());
+		for (size_t index = 0; index < m_SwapChainImages.size(); index++)
+		{
+			m_PresentSemaphores.push_back(graphicsContext.m_VulkanDevice.createSemaphore(vk::SemaphoreCreateInfo()));
+		}
 	}
 
 	void VulkanSwapChain::DestroySwapChain()
@@ -675,6 +676,13 @@ namespace Dingo
 			graphicsContext.m_VulkanDevice.destroySwapchainKHR(m_SwapChain);
 			m_SwapChain = nullptr;
 		}
+
+		// The device idle and the chain's destruction above retire the old presents' waits.
+		for (vk::Semaphore semaphore : m_PresentSemaphores)
+		{
+			graphicsContext.m_VulkanDevice.destroySemaphore(semaphore);
+		}
+		m_PresentSemaphores.clear();
 
 		m_SwapChainImages.clear();
 	}

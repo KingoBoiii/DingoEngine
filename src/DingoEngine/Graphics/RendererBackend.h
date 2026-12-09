@@ -18,6 +18,7 @@ namespace Dingo::Internal
 		static void Shutdown() { Renderer::Shutdown(); }
 		static void Destroy() { Renderer::Destroy(); }
 
+		static void WaitForFrame() { Renderer::WaitForFrame(); }
 		static void BeginFrame() { Renderer::BeginFrame(); }
 		static void EndFrame() { Renderer::EndFrame(); }
 		static void SkipFrame() { Renderer::SkipFrame(); }

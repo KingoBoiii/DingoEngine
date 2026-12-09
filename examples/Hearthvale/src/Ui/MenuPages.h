@@ -48,6 +48,30 @@ namespace Dingo
 		inline constexpr float DIALOGUE_H = 112.0f;
 	}
 
+	struct LanGameEntry
+	{
+		std::string Name;
+		std::string Address;
+		uint16_t Port = 0;
+		int Seated = 0;
+		int MaxSeats = 0;
+		bool Joinable = false;
+	};
+
+	struct LobbyView
+	{
+		// We host; false means a client.
+		bool Hosting = false;
+		// Client: the host has seated us (false while connecting).
+		bool Seated = false;
+		// Seats taken, ours included.
+		int Players = 0;
+		// Seats the host waits for.
+		int Expected = 0;
+		std::vector<std::string> Names;
+		std::string Status;
+	};
+
 	enum class DialogueEnd : uint8_t { None, AcknowledgeFestival };
 
 	// What a villager says. The pages are cut from `Text` to fit the box, so a line may be as long as the writer likes.
@@ -93,6 +117,15 @@ namespace Dingo
 
 		DialogueScript Dialogue;
 		int DialoguePage = 0;
+
+		bool CoopHost = false;
+		bool CoopJoin = false;
+		bool CoopBrowse = false;
+		bool CoopInGame = false;
+		bool CoopGuest = false;
+		LobbyView Lobby;
+		std::vector<LanGameEntry> LanGames;
+		std::string Text;
 	};
 
 	// The screens of this file as data. `PageIndex` and `PageCount` of the spec say where a paged list ended up, so the
@@ -109,5 +142,7 @@ namespace Dingo
 	std::vector<ItemId> SellableItems(const Inventory& pack);
 	std::vector<ItemId> ShippableItems(const Inventory& pack);
 	std::vector<ItemId> BinItems(const ShippingBin& bin);
+	// The LAN list button for the game in that row; a press joins only if the row still shows the same game.
+	std::string LanGameLabel(const LanGameEntry& game, size_t row);
 
 }

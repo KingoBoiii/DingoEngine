@@ -1306,6 +1306,8 @@ namespace Dingo
 			uint32_t FirstIndex = 0;
 			uint32_t VertexCount = 0;
 			uint32_t IndexCount = 0;
+			AABB Bounds;
+			bool Bounded = true;
 		};
 		// The scene's draws, from the upload arena, a static batch cell's buffers or, instanced, from a
 		// mesh's own buffers: the shadow pass needs them before the lit pass does.
@@ -1318,6 +1320,9 @@ namespace Dingo
 			uint32_t Group = ~0u;     // an instanced draw: its m_InstanceGroups entry
 			GraphicsBuffer* VertexBuffer = nullptr; // a static batch cell's; null = the arena
 			GraphicsBuffer* IndexBuffer = nullptr;
+			Dingo::Material* Bound = nullptr; // what the lit pass binds: the material or its instanced twin (UploadMaterialUniforms)
+			AABB Bounds;          // every caster it draws, for the shadow views it reaches
+			bool Bounded = false;
 		};
 		std::vector<ChunkDraw> m_ChunkDraws;
 
@@ -1363,6 +1368,8 @@ namespace Dingo
 			uint32_t Count = 0;
 			uint32_t FirstRecord = 0;
 			uint32_t Placed = 0;
+			AABB Bounds;
+			bool Bounded = true;
 			bool Instanced = false;
 			bool Dropped = false; // a forced material's lit slot, past the frame's instanced draws: there is no CPU path
 		};
@@ -1493,7 +1500,7 @@ namespace Dingo
 		// Sets the draw's base in the material's push constants when its shader takes DE_InstanceDraw as
 		// one, else writes it to the uniform block; GroupInstances keeps the frame's draws within
 		// k_MaxInstancedDrawsPerFrame.
-		void SetInstanceDraw(Material* material, uint32_t firstRecord, uint32_t views);
+		void SetInstanceDraw(Material* material, uint32_t firstRecord, uint32_t views, uint32_t viewListBase = 0);
 		Material* ResolveInstancedMaterial(Material* material);
 
 		std::vector<InstanceGroup> m_InstanceGroups;
@@ -1553,6 +1560,7 @@ namespace Dingo
 		std::shared_ptr<Internal::StaticBatchShared> m_StaticShared;
 		std::vector<std::shared_ptr<StaticBatch>> m_SceneStaticBatches;
 		std::vector<ChunkDraw> m_StaticShadowDraws;
+		std::vector<std::pair<uint32_t, uint32_t>> m_ShadowSlotScratch; // caster mask -> draw slot, rebuilt each scene
 		uint64_t m_StaticRecordsUploaded = ~0ull; // the shared records' revision in m_ObjectBuffer
 		bool m_StaticOwnerWarned = false;
 
@@ -1634,6 +1642,18 @@ namespace Dingo
 		std::vector<TranslucentDraw> m_TranslucentDraws;
 		std::vector<std::pair<Dingo::Material*, bool>> m_TranslucentMaterials; // checked this scene: drawable or not
 		std::vector<uint32_t> m_TranslucentNearIndices; // PrepareTranslucentPass' scratch: a mesh's triangles facing the camera
+		// PrepareTranslucentPass' scratch: one run of caster chunks per shadow mask, and each chunk's first arena index.
+		struct TranslucentCasterRun
+		{
+			uint32_t ShadowGroups = 1;
+			uint32_t FirstChunk = 0;
+			uint32_t ChunkEnd = 0;
+			AABB Bounds;
+			bool Bounded = true;
+		};
+		std::vector<TranslucentCasterRun> m_TranslucentCasterRuns;
+		std::vector<uint32_t> m_TranslucentCasterGroups;
+		std::vector<uint32_t> m_TranslucentChunkStarts;
 
 		Mesh* m_BoxMesh = nullptr;
 		Mesh* m_SphereMesh = nullptr;
@@ -1690,6 +1710,7 @@ namespace Dingo
 			bool PastDistance = false;
 			bool CameraCulled = false;
 			bool ShadowDrawn = false;
+			Dingo::Material* Bound = nullptr; // what its lit draw binds, null if it draws none (UploadMaterialUniforms)
 		};
 
 		// A lit material's copy on the skinned or instanced shader, synced from it before every draw.
@@ -1754,6 +1775,7 @@ namespace Dingo
 		bool m_SkinDataWarned = false;
 
 		void UploadSkinPalette();
+		void UploadMaterialUniforms();
 		void UploadSkinData(const SkinnedInstance& instance);
 		void EnsureSkinBuffers(const Mesh* mesh);
 
@@ -1793,11 +1815,33 @@ namespace Dingo
 			glm::vec4 Tile{ 0.0f }; // xy = the tile's centre in atlas clip space, zw = its scale
 			glm::uvec4 Casters{ 0xFFFFFFFFu, 0u, 0u, 0u }; // x = the light's ShadowCasterGroups, y = the atlas's size over the second layer's (cascade draw copies)
 		};
+		// Byte e of ViewLists is a slot of m_ShadowDrawViews; an atlas draw's instances read their views from its run.
+		static constexpr uint32_t k_ShadowViewListVec4s = 256;
 		struct ShadowViews
 		{
 			ShadowViewData Views[k_MaxShadowTiles];
+			glm::uvec4 ViewLists[k_ShadowViewListVec4s];
 		};
 		static_assert(sizeof(ShadowViewData) == 96, "ShadowViews must match the std140 block in Renderer3D_Shadow.glsl");
+		static_assert(offsetof(ShadowViews, ViewLists) == 100 * sizeof(ShadowViewData), "ShadowViews.ViewLists follows MAX_SHADOW_VIEWS (100) views in Renderer3D_ShadowView.glsl");
+		static_assert(sizeof(ShadowViews) <= 16384, "ShadowViews must fit Vulkan's smallest maxUniformBufferRange");
+		static_assert(k_MaxShadowTiles <= 128, "a view list is a 128-bit mask of slots, one byte per entry");
+
+		struct ShadowViewList
+		{
+			uint32_t Base = 0;
+			uint32_t Count = 0;
+		};
+		ShadowViewList ShadowViewListFor(const AABB& bounds, bool bounded, uint32_t casterGroups);
+		void BuildShadowViewLists();
+		std::vector<ShadowViewList> m_ChunkViewLists;   // parallel to m_ChunkDraws
+		std::vector<ShadowViewList> m_SkinnedViewLists; // parallel to m_SkinnedSubmissions
+		std::array<uint32_t, k_MaxShadowTiles> m_ShadowSlotLights{}; // a dirty slot's m_ShadowCullLights entry, ~0u for none
+		std::vector<std::pair<std::array<uint64_t, 2>, uint32_t>> m_ShadowViewListLookup; // a list's slots as bits, and its base
+		uint32_t m_ShadowViewListBytes = 0;
+		uint32_t m_ShadowInstancesDrawn = 0;
+		bool m_ShadowViewListsEnabled = true;
+		static AABB SkinnedShadowBounds(const SkinnedSubmission& submission);
 
 		bool PrepareCascades(Internal::ShadowAtlasAllocator& allocator);
 		void PrepareLocalShadows(Internal::ShadowAtlasAllocator& allocator);
