@@ -256,6 +256,28 @@ NetId id = replication.Replicate(crateEntity, Kinds::Crate, payloadBytes);
 - **Counters.** `GetReplicator()` exposes DingoNet's sync state and drop counters
   (`DroppedStaleOwner`, `DroppedNotOwner`, ...).
 
+## Example: Hearthvale co-op
+
+Hearthvale (`examples/Hearthvale/src/Net/`) is the module's showcase: LAN co-op for two to four farmers, with
+the host as the only authority. It does not use NetScene, because its valley steps its own 60 Hz clock
+rather than the Scene's fixed tick:
+
+- `main.cpp` pushes a `NetLayer` before the game layer, with `NetParams::Protocol` set to the game's message
+  version, so a peer on another version is turned away.
+- `CoopSession` takes the layer's event handler and router ids 0x40–0x4A. The host runs the whole sim and
+  sends the world as deltas; a client mirrors it, sends its actions and trades as commands, and checks a
+  state digest the host sends every 600 ticks.
+- The menus browse with `StartBrowse`/`GetLanHosts` and list a host as joinable only while it is accepting,
+  runs the same protocol and has a free seat. The lobby reads seats from `GetSession()` (`SlotTaken`,
+  `NameOf`).
+- The game tears the session down in its own `OnUpdate`, never inside an event callback: it destroys the
+  `CoopSession` (which gives the event handler back), then calls `Close()`.
+- At quit the layer stack deletes layers in push order, so the NetLayer goes before the game layer's
+  `OnDetach`. The game ends co-op from `Application::OnDestroy()`, while every layer is still alive.
+
+`Hearthvale --check --net-loopback=4` runs four peers in one process on a simulated clock; see the game's
+README for its flags.
+
 ## Tests
 
 `Dingo-NetTests` (`modules/Networking/test/`) is a doctest program, generated only when the DingoNet

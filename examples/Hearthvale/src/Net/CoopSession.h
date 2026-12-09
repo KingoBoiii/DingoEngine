@@ -41,6 +41,8 @@ namespace Dingo
 	{
 		// Seats, the host's included, the host waits for before it starts the game.
 		int ExpectedPlayers = 2;
+		// Time runs once every guest is ready, even if it was paused before the start (a lobby that held it).
+		bool ResumeOnStart = false;
 	};
 
 	struct CoopCounters
@@ -72,6 +74,8 @@ namespace Dingo
 		// Started, and on a client the host is still there.
 		bool IsRunning() const { return m_Started && !m_HostLost; }
 		bool IsHostLost() const { return m_HostLost; }
+		// Host: start with the seats taken now, once at least one guest is seated.
+		void RequestStart() { m_StartRequested = true; }
 		// "Host left" or "Connection lost (timeout)" once the host is lost.
 		const std::string& GetLeaveReason() const { return m_LeaveReason; }
 		const CoopCounters& GetCounters() const { return m_Counters; }
@@ -99,6 +103,8 @@ namespace Dingo
 		struct GuestSeat
 		{
 			int Slot = -1;
+			// The key of its pack in GameState::Guests; empty when another seat already holds that name.
+			std::string Name;
 			Inventory Pack;
 			std::unique_ptr<BuildController> Build;
 			glm::vec2 Feet{ 0.0f };
@@ -140,6 +146,7 @@ namespace Dingo
 
 		void HostUpdate();
 		void StartHost();
+		void StoreGuestPack(const GuestSeat& seat);
 		GuestSeat* FindSeat(int slot);
 		bool AllReady() const;
 		bool AllInBed() const;
@@ -194,6 +201,7 @@ namespace Dingo
 
 		// Host.
 		std::map<int, std::unique_ptr<GuestSeat>> m_Seats;
+		bool m_StartRequested = false;
 		bool m_WaitingReady = false;
 		bool m_PausedBeforeStart = false;
 		uint32_t m_ForceParts = 0;

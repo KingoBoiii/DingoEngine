@@ -235,8 +235,15 @@ namespace Dingo
 		using Kind = Net::Session::Event::Kind;
 		if (m_IsHost)
 		{
-			if (event.Type == Kind::Left && m_Seats.erase(event.Slot) > 0)
-				DE_INFO_TAG("Net", "co-op: seat {} left", event.Slot);
+			if (event.Type == Kind::Left)
+			{
+				if (const GuestSeat* seat = FindSeat(event.Slot))
+				{
+					StoreGuestPack(*seat);
+					m_Seats.erase(event.Slot);
+					DE_INFO_TAG("Net", "co-op: seat {} left", event.Slot);
+				}
+			}
 			else if (event.Type == Kind::Joined && m_Started && !FindSeat(event.Slot))
 			{
 				DE_WARN_TAG("Net", "co-op: seat {} joined after the start; turned away", event.Slot);
@@ -392,7 +399,10 @@ namespace Dingo
 
 		if (!m_Started)
 		{
-			if (m_Refs.Layer.GetSeatedCount() < m_Params.ExpectedPlayers)
+			const int seated = m_Refs.Layer.GetSeatedCount();
+			if (seated < 2)
+				m_StartRequested = false;
+			if (seated < m_Params.ExpectedPlayers && !(m_StartRequested && seated >= 2))
 				return;
 			StartHost();
 			return;
@@ -401,7 +411,7 @@ namespace Dingo
 		if (m_WaitingReady && AllReady())
 		{
 			m_WaitingReady = false;
-			director.SetTimePaused(m_PausedBeforeStart);
+			director.SetTimePaused(m_Params.ResumeOnStart ? false : m_PausedBeforeStart);
 			DE_INFO_TAG("Net", "co-op: every seat is ready");
 		}
 
@@ -434,6 +444,8 @@ namespace Dingo
 				continue;
 			PackDeltaMsg msg;
 			msg.Json = EncodeStatePart(StatePart::Slots, m_Refs.State, seat->Pack).ToJson(false);
+			if (hash != seat->SentPackHash)
+				StoreGuestPack(*seat);
 			if (session.Send(slot, msg))
 			{
 				seat->SentPackHash = hash;
@@ -459,14 +471,29 @@ namespace Dingo
 		m_Started = true;
 		Net::Session& session = m_Refs.Layer.GetSession();
 		session.SetAccepting(false);
-		const SaveData save = WriteSave(m_Refs.Director, m_Refs.State, SaveMeta{});
+		SaveData save = WriteSave(m_Refs.Director, m_Refs.State, SaveMeta{});
+		save["guests"] = SaveData::MakeObject();
 		for (int slot = 1; slot < session.MaxSlots(); ++slot)
 		{
 			if (!session.SlotTaken(slot))
 				continue;
 			auto seat = std::make_unique<GuestSeat>();
 			seat->Slot = slot;
-			seat->Pack.GiveStarterLoadout();
+			seat->Name = session.NameOf(slot);
+			const bool nameTaken = std::any_of(m_Seats.begin(), m_Seats.end(), [&](const auto& entry) { return entry.second->Name == seat->Name; });
+			const auto saved = m_Refs.State.Guests.find(seat->Name);
+			const bool full = saved == m_Refs.State.Guests.end() && m_Refs.State.Guests.size() >= SAVE_GUEST_LIMIT;
+			if (nameTaken || seat->Name.empty() || full)
+			{
+				DE_WARN_TAG("Net", "co-op: seat {} ('{}') plays unsaved: {}", slot, seat->Name, full ? "the save holds no more guests" : "another seat has that name");
+				seat->Name.clear();
+				seat->Pack.GiveStarterLoadout();
+			}
+			else if (saved != m_Refs.State.Guests.end())
+				seat->Pack = saved->second;
+			else
+				seat->Pack.GiveStarterLoadout();
+			StoreGuestPack(*seat);
 			GuestSeat* raw = seat.get();
 			seat->Build = std::make_unique<BuildController>(m_Refs.Director.GetGrid(), m_Refs.State.Pack, [this](const TileRect& rect)
 			{
@@ -513,9 +540,17 @@ namespace Dingo
 			m_PausedBeforeStart = m_Refs.Director.IsTimePaused();
 			m_Refs.Director.SetTimePaused(true);
 		}
+		else if (m_Params.ResumeOnStart)
+			m_Refs.Director.SetTimePaused(false);
 		DE_INFO_TAG("Net", "co-op: started with {} guest(s)", m_Seats.size());
 		if (m_OnStarted)
 			m_OnStarted();
+	}
+
+	void CoopSession::StoreGuestPack(const GuestSeat& seat)
+	{
+		if (!seat.Name.empty())
+			m_Refs.State.Guests[seat.Name] = seat.Pack;
 	}
 
 	void CoopSession::SnapshotShadow()
@@ -705,6 +740,7 @@ namespace Dingo
 			const PackSwap swap(m_Refs.State.Pack, seat->Pack);
 			build.Step(intent, msg.Aim);
 		}
+		StoreGuestPack(*seat);
 		if (build.GetMessageSerial() != serial)
 			SendSay(slot, build.GetMessage());
 	}
@@ -718,6 +754,7 @@ namespace Dingo
 			const PackSwap swap(m_Refs.State.Pack, seat->Pack);
 			ApplyFarmCmd(msg);
 		}
+		StoreGuestPack(*seat);
 		++seat->FarmCmdsApplied;
 		// The client predicted the trade; resend what it touched even when the host's result changed nothing.
 		m_ForceParts |= FarmOpParts(msg.Op);

@@ -311,6 +311,42 @@ namespace Dingo
 			report.Check(SaveSchemaOf(odd) == -1 && !ReadSave(odd, ignored, error), "Save: a schema that is not a number is refused");
 		}
 
+		void GuestChecks(CheckReport& report)
+		{
+			SaveRig rig(12);
+			Inventory ada;
+			ada.GiveStarterLoadout();
+			ada.AddCoins(250);
+			Inventory bo;
+			bo.GiveStarterLoadout();
+			rig.State.Guests["Ada"] = ada;
+			rig.State.Guests["Bo"] = bo;
+			const SaveData save = WriteSave(rig.Director, rig.State, SaveMeta{});
+			report.Check(save.Contains("guests") && save["guests"].Size() == 2, "Save: co-op guests' packs are written by name");
+
+			LoadedGame game;
+			std::string error;
+			const bool read = ReadSave(save, game, error);
+			SaveRig other(13);
+			ApplyLoadedGame(std::move(game), other.Director, other.State);
+			const auto found = other.State.Guests.find("Ada");
+			report.Check(read && other.State.Guests.size() == 2 && found != other.State.Guests.end() && found->second.GetCoins() == ada.GetCoins(),
+				"Save: a reloaded hosted save gives each guest its own pack back");
+			report.Check(WriteSave(other.Director, other.State, SaveMeta{})["guests"] == save["guests"], "Save: guests' packs survive a round trip unchanged");
+
+			const auto refused = [&save](auto&& edit)
+			{
+				SaveData broken = save;
+				edit(broken);
+				LoadedGame target;
+				std::string why;
+				return !ReadSave(broken, target, why);
+			};
+			report.Check(refused([](SaveData& s) { s["guests"] = SaveData::MakeArray(); }), "Save: guests that are not an object are refused");
+			report.Check(refused([](SaveData& s) { const SaveData pack = s["guests"]["Bo"]; s["guests"][std::string(65, 'x')] = pack; }), "Save: a guest name over 64 bytes is refused");
+			report.Check(refused([](SaveData& s) { const SaveData pack = s["guests"]["Bo"]; s["guests"][""] = pack; }), "Save: an empty guest name is refused");
+		}
+
 		void StoreChecks(CheckReport& report, const std::filesystem::path& root)
 		{
 			SaveStore store(root / "store");
@@ -540,6 +576,7 @@ namespace Dingo
 
 		ResumeChecks(report, root);
 		RoundTripChecks(report);
+		GuestChecks(report);
 		StoreChecks(report, root);
 		MigrationChecks(report);
 		ProviderChecks(report, root);

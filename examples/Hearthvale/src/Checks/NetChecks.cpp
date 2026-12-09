@@ -96,7 +96,7 @@ namespace Dingo
 			Networking::NetParams params;
 			params.MaxPlayers = m_Count;
 			params.PlayerName = std::format("Peer{}", i);
-			params.Protocol = 1;
+			params.Protocol = COOP_PROTOCOL;
 			params.LanPort = 0;
 			params.LagMs = options.NetLagMs;
 			params.JitterMs = options.NetJitterMs;

@@ -23,11 +23,13 @@
 #include "Life/VillagerDialogue.h"
 #include "Life/VillagerSim.h"
 #include "Life/VillagerWorld.h"
+#include "Net/CoopSession.h"
 #include "Look/BuildGhost.h"
 #include "Look/CameraRig.h"
 #include "Look/FadeOverlay.h"
 #include "Look/FarmerAssets.h"
 #include "Look/NightLights.h"
+#include "Look/RemoteFarmers.h"
 #include "Look/Sky.h"
 #include "Look/Vfx.h"
 #include "Look/WeatherFx.h"
@@ -47,12 +49,17 @@ namespace Dingo
 	class HearthvaleLayer : public Layer
 	{
 	public:
-		HearthvaleLayer();
+		// With a NetLayer (pushed before this one) the menus and --host, --join and --lan play LAN co-op.
+		explicit HearthvaleLayer(Networking::NetLayer* net = nullptr);
 		virtual ~HearthvaleLayer();
 
 		void OnAttach() override;
 		void OnDetach() override;
 		void OnUpdate(float deltaTime) override;
+		void OnEvent(Event& e) override;
+		// Ends co-op and drops the NetLayer. The application calls it from OnDestroy, because the layer
+		// stack deletes the NetLayer before this layer's OnDetach runs.
+		void ShutdownCoop();
 
 	private:
 		void BuildValleyScene();
@@ -71,8 +78,22 @@ namespace Dingo
 		void PollUiSounds();
 		void RecordPerf(const PerfSample& sample);
 		void FinishAutoplay();
+		CoopServices MakeCoopServices();
+		bool HostCoop(std::string& message);
+		bool JoinCoop(const std::string& address, uint16_t port, std::string& message);
+		void StartCoop();
+		void EndCoop(std::string message);
+		void UpdateCoopBeforeStep();
+		void UpdateCoopAfterStep(float dt);
+		void StartCoopFromLaunch();
 
 	private:
+		Networking::NetLayer* m_Net = nullptr;
+		std::unique_ptr<CoopSession> m_Coop;
+		std::unique_ptr<RemoteFarmers> m_RemoteFarmers;
+		bool m_CoopLeaveRequested = false;
+		int m_BedWaitingShown = -1;
+		uint32_t m_SaySeen = 0;
 		GameState m_State;
 		std::unique_ptr<ValleyDirector> m_Director;
 		std::unique_ptr<FarmSim> m_Farm;

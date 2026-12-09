@@ -34,6 +34,7 @@ namespace Dingo
 	{
 		None, Back,
 		TitleNew, TitleContinue, OpenOptions, OpenCredits, QuitGame,
+		TitleHost, TitleJoinLan, TitleJoinAddress, LobbyStart, LanJoin, AddressJoin, PauseLeave,
 		SlotPick, SlotDelete,
 		PauseResume, PauseSave,
 		Tab, Row, CycleQuantity, PrevPage, NextPage,

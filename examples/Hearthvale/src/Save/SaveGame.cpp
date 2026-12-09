@@ -26,6 +26,7 @@ namespace Dingo
 		constexpr int64_t COUNT_LIMIT = 1'000'000'000;
 		constexpr int64_t INT_LIMIT = (std::numeric_limits<int32_t>::max)();
 		constexpr int64_t U32_LIMIT = (std::numeric_limits<uint32_t>::max)();
+		constexpr size_t GUEST_NAME_LIMIT = 64;
 		constexpr std::array<char, 6> k_GroundChars = { 'g', 't', 'w', 'p', '~', '#' };
 		static_assert(k_GroundChars.size() == static_cast<size_t>(Ground::Blocked) + 1);
 
@@ -378,9 +379,17 @@ namespace Dingo
 			return true;
 		}
 
+		// v1 predates co-op: no guests.
+		bool MigrateFromV1(SaveData& save, std::string&)
+		{
+			if (!save.Contains("guests"))
+				save["guests"] = SaveData::MakeObject();
+			return true;
+		}
+
 		using MigrationStep = bool (*)(SaveData&, std::string&);
 		// Entry N turns schema N into N + 1.
-		constexpr std::array<MigrationStep, SAVE_SCHEMA> k_Migrations = { &MigrateFromV0 };
+		constexpr std::array<MigrationStep, SAVE_SCHEMA> k_Migrations = { &MigrateFromV0, &MigrateFromV1 };
 	}
 
 	struct SaveCodec
@@ -716,6 +725,9 @@ namespace Dingo
 		save["board"] = SaveCodec::EncodeBoard(state.Board);
 		save["bonds"] = SaveCodec::EncodeBonds(state.Bonds);
 		save["animals"] = SaveCodec::EncodeHerd(state.Animals);
+		SaveData& guests = save["guests"] = SaveData::MakeObject();
+		for (const auto& [name, pack] : state.Guests)
+			guests[name] = SaveCodec::EncodePack(pack);
 		return save;
 	}
 
@@ -771,6 +783,19 @@ namespace Dingo
 			|| !SaveCodec::DecodeBoard(in["board"], game.State.Board, error) || !SaveCodec::DecodeBonds(in["bonds"], game.State.Bonds, error)
 			|| !SaveCodec::DecodeHerd(in["animals"], game.State.Animals, error))
 			return false;
+
+		const SaveData& guests = in["guests"];
+		if (!guests.IsObject() || guests.Size() > SAVE_GUEST_LIMIT)
+			return Fail(error, std::format("guests is not an object of at most {} packs", SAVE_GUEST_LIMIT));
+		for (size_t i = 0; i < guests.Size(); ++i)
+		{
+			const std::string name(guests.GetKey(i));
+			if (name.empty() || name.size() > GUEST_NAME_LIMIT)
+				return Fail(error, std::format("guests: entry {} has no name or one over {} bytes", i, GUEST_NAME_LIMIT));
+			std::string packError;
+			if (!SaveCodec::DecodePack(guests.At(i), game.State.Guests[name], packError))
+				return Fail(error, std::format("guests: '{}': {}", name, packError));
+		}
 
 		out = std::move(game);
 		return true;

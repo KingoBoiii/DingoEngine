@@ -14,7 +14,9 @@ namespace Dingo
 
 	// Bump it, and add a step to MigrateSave, whenever the layout changes or an id table (crops, builds, decor,
 	// landmarks), which saves by number, is reordered. Items save by name.
-	inline constexpr int SAVE_SCHEMA = 1;
+	inline constexpr int SAVE_SCHEMA = 2;
+	// The most guest packs a save holds; a longer list does not load.
+	inline constexpr size_t SAVE_GUEST_LIMIT = 256;
 
 	struct SaveMeta
 	{

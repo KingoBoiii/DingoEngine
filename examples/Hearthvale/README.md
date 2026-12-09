@@ -37,6 +37,29 @@ within reach of the farmer is the target instead. Every screen can be used with 
 The game saves at the start of each day, into the active one of three slots, and the pause menu has
 "Save game". `--save-dir=<path>` points the saves elsewhere.
 
+## Co-op (LAN)
+
+Two to four farmers share one farm over the local network. The title menu has three entries:
+
+- **Host game** picks a slot (an empty one starts a new farm), then opens the lobby. The game starts when
+  `--players` seats are taken (4 by default), or at once with **Start now** when at least one guest is in.
+- **Join LAN game** lists the hosts that answer on the network; a full, started or other-version game is greyed out.
+- **Join by address** takes `host` or `host:port` (the default port is 27960).
+
+The host runs the farm and saves it, guests included: a guest who rejoins a hosted save under the same
+`--name` gets their own pack back (the name defaults to the OS user name). Guests never save. Coins and learned building plans are shared; each
+farmer has their own pack. Screens don't pause time in co-op. The day ends when every farmer is in bed
+(walk away to get up again) or at 2:00. If the host leaves, the guests return to the title with the reason.
+The pause menu's **Leave game** leaves at any time.
+
+```
+Hearthvale --host --players=2 --name=Ada      # host on the default port, start when one guest is in
+Hearthvale --join=192.168.1.20 --name=Bo       # join that host
+Hearthvale --lan                               # open the LAN list
+```
+
+Co-op is LAN only: allow the game through the firewall on UDP 27960 (and 27961 for the LAN list).
+
 ## Flags
 
 | Flag | Effect |
@@ -56,6 +79,11 @@ The game saves at the start of each day, into the active one of three slots, and
 | `--no-post`, `--no-shadows`, `--no-particles`, `--no-fog` | Switch a rendering feature off |
 | `--no-instancing`, `--no-static`, `--no-cull` | Switch a v1.0 throughput feature off |
 | `--vsync=on\|off` | VSync (off by default under `--autoplay` and `--perf`) |
+| `--host[=port]` | Hosts a LAN co-op game of the loaded (or a new) farm and opens the lobby |
+| `--join=<host[:port]>` | Joins a LAN co-op game |
+| `--lan` | Opens the list of LAN games |
+| `--name=<player>`, `--players=N` | The name others see (and the key of a guest's saved pack); the seats a host waits for, 2 to 4 |
+| `--net-loopback=N` | With `--check`: N co-op peers in one process instead of the check suites; with `--seconds=S`, `--net-lag=<ms>`, `--net-jitter=<ms>`, `--net-loss=<percent>`, `--net-close-host-at=<s>` |
 
 The engine's own flags apply too: `--graphics=vulkan|dx11|dx12|headless`, `--window=WxH`, `--save-dir=<path>`,
 `--log-dir=<path>`, `--vulkan-validation`.
