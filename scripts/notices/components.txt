@@ -22,6 +22,8 @@ Jolt Physics | https://github.com/jrouwe/JoltPhysics | MIT | 3D physics | vendor
 miniaudio | https://miniaud.io | MIT-0 or public domain | audio | vendor/miniaudio/miniaudio.h@This software is available as a choice
 stb_vorbis | https://github.com/nothings/stb | MIT or public domain | Ogg Vorbis decoding | vendor/miniaudio/stb_vorbis.c@This software is available under 2 licenses
 nlohmann/json | https://github.com/nlohmann/json | MIT | save data | vendor/json/LICENSE.MIT
+DingoNet | https://github.com/KingoBoiii/DingoNet | MIT | networking (games that link DingoEngine-Networking) | scripts/notices/licenses/dingonet.txt
+ENet (in DingoNet) | https://github.com/lsalzman/enet | MIT | networking (games that link DingoEngine-Networking) | scripts/notices/licenses/enet.txt
 Tracy | https://github.com/wolfpld/tracy | BSD-3-Clause | profiler (profiling builds only) | vendor/tracy/LICENSE
 sentry-native | https://github.com/getsentry/sentry-native | MIT | crash and error reports (Release and Distribution builds, and Debug with --crash-reporting) | vendor/sentry-native/LICENSE
 MPack (in sentry-native) | https://github.com/ludocode/mpack | MIT | crash and error reports (Release and Distribution builds, and Debug with --crash-reporting) | vendor/sentry-native/vendor/mpack.h@The MIT License (MIT)

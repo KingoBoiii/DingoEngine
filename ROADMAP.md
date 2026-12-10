@@ -1033,7 +1033,7 @@ and Build Linux, with their smoke tests, passed on the release commit. Release a
 A minor release. The engine gains the seams the new networking module needs, and a performance pass from
 the 2026-12-07 optimisation audit cuts CPU work in the shadow pass, the material path and 3D physics, lowers
 input latency and lets the CPU and GPU overlap on Vulkan with VSync on. The networking module itself
-(`modules/Networking/`, built on DingoNet v0.6.0) ships alongside it, versioned on its own, with LAN co-op in
+(`modules/Networking/`, built on DingoNet v0.6.0) ships with it, versioned with the engine (in the release packages from v1.6.1), with LAN co-op in
 *Hearthvale* as its showcase.
 
 **Networking** ([#408](https://github.com/KingoBoiii/DingoEngine/pull/408))
@@ -1112,8 +1112,9 @@ every game to carry their dependencies.
   the scene, so the v1.0 API pass should leave those hooks intact rather than paper over them. It ships
   with the showcase it always had: **2–4 player online co-op** retrofitted onto an existing example.
   **Status:** built on DingoNet v0.6.0 ([plan](.claude/plans/done/2026-12-08-networking-module-plan.md),
-  [guide](docs/networking.md)). The module is `modules/Networking/`, versioned on its own (`net-vX.Y.Z`
-  tags, no release assets), needs engine ≥ 1.6.0, and is opted into per game in premake.
+  [guide](docs/networking.md)). The module is `modules/Networking/`, versioned and released with the
+  engine (its lib and headers are in the engine packages from v1.6.1), and is opted into per game.
   Showcase: Hearthvale LAN co-op (2–4 players, late join included; the module's Steam option is for
   other games).
-  **Released:** net-v0.1.0, 2026-12-10 (tag on `623eff06`, the engine v1.6.0 commit).
+  **Released:** with engine v1.6.0 (2026-12-10); in the release packages from v1.6.1. The
+  `net-v0.1.0` tag was withdrawn: a separate version with no binaries gave prebuilt games nothing.

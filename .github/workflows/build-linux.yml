@@ -131,7 +131,10 @@ jobs:
         pkg="build/package/DingoEngine-$config"
         mkdir -p "$pkg/tools" release-assets
         cp "build/dist/$config-linux-x86_64/libDingoEngine.a" "$pkg/"
+        cp "build/bin/$config-linux-x86_64/DingoEngine-Networking/libDingoEngine-Networking.a" "$pkg/"
         cp -r include THIRD-PARTY-NOTICES.md "$pkg/"
+        cp -r modules/Networking/include/. vendor/DingoNet/include/. "$pkg/include/"
+        cp -r vendor/DingoNet/steam "$pkg/DingoNet-steam"
         cp -r vendor/glm "$pkg/glm"
         cp "build/bin/$config-linux-x86_64/DingoPack/DingoPack" "$pkg/tools/"
         tar -czf "release-assets/DingoEngine-${{ inputs.version }}-$config-linux-x86_64.tar.gz" -C "$pkg" .

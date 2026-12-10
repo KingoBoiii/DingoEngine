@@ -161,7 +161,12 @@ glm/                       # GLM math headers       ← public dependency
 assimp-vc145-mt[d].dll     # model-loader runtime   ← copy next to your .exe
 tools/DingoPack/           # the asset packer (see Shipping a Game)
 THIRD-PARTY-NOTICES.md     # the licences of everything the library contains
+DingoEngine-Networking.lib # the opt-in networking module (from v1.6.1)
+DingoNet-steam/            # its Steam transports, as source
 ```
+
+Online play links `DingoEngine-Networking.lib` too: see
+[Networking](networking.md#using-a-prebuilt-package).
 
 ### Compiler / linker settings
 
@@ -198,6 +203,7 @@ The workflow also makes
 libDingoEngine.a           # the engine with every vendor library and assimp merged in
 include/                   # engine public headers  ← add as an include root
 glm/                       # GLM math headers       ← public dependency
+libDingoEngine-Networking.a  # the opt-in networking module (from v1.6.1)
 ```
 
 Build with GCC ≥ 13 and link the archive with the Vulkan SDK's ShaderC and SPIRV-Cross,
@@ -210,6 +216,9 @@ g++ -std=c++20 -O2 -DDE_PLATFORM_LINUX -DDE_RELEASE -DGLM_FORCE_DEPTH_ZERO_TO_ON
     <pkg>/libDingoEngine.a -L"$VULKAN_SDK/lib" \
     -lshaderc_combined -lspirv-cross-hlsl -lspirv-cross-glsl -lspirv-cross-core -lz -ldl -lpthread -lcurl
 ```
+
+For online play put `<pkg>/libDingoEngine-Networking.a` before `libDingoEngine.a`: see
+[Networking](networking.md#using-a-prebuilt-package).
 
 Use the package's own config define (`DE_DEBUG`, `DE_RELEASE` or `DE_DISTRIBUTION`). The
 executable needs only `libz`, the C/C++ runtime, `libvulkan1`, a Vulkan driver and, from a

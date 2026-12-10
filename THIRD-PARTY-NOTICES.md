@@ -26,6 +26,8 @@ edit `scripts/notices/components.txt`, not this file.
 | [miniaudio](https://miniaud.io) | MIT-0 or public domain | audio |
 | [stb_vorbis](https://github.com/nothings/stb) | MIT or public domain | Ogg Vorbis decoding |
 | [nlohmann/json](https://github.com/nlohmann/json) | MIT | save data |
+| [DingoNet](https://github.com/KingoBoiii/DingoNet) | MIT | networking (games that link DingoEngine-Networking) |
+| [ENet (in DingoNet)](https://github.com/lsalzman/enet) | MIT | networking (games that link DingoEngine-Networking) |
 | [Tracy](https://github.com/wolfpld/tracy) | BSD-3-Clause | profiler (profiling builds only) |
 | [sentry-native](https://github.com/getsentry/sentry-native) | MIT | crash and error reports (Release and Distribution builds, and Debug with --crash-reporting) |
 | [MPack (in sentry-native)](https://github.com/ludocode/mpack) | MIT | crash and error reports (Release and Distribution builds, and Debug with --crash-reporting) |
@@ -714,6 +716,48 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## DingoNet
+
+https://github.com/KingoBoiii/DingoNet
+
+```text
+MIT License
+
+Copyright (c) 2026 Victor Hansen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ENet (in DingoNet)
+
+https://github.com/lsalzman/enet
+
+```text
+Copyright (c) 2002-2024 Lee Salzman
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ## Tracy

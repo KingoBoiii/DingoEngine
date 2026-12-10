@@ -4,7 +4,7 @@ The networking module adds online play to a DingoEngine game on top of
 [DingoNet](https://github.com/KingoBoiii/DingoNet). It is opt-in: a game that does not ask for it
 builds, links and ships exactly as before.
 
-**Status:** net-v0.1.0, released 2026-12-10 with engine v1.6.0; it needs engine ≥ 1.6.0. In place: fetching DingoNet, opting a
+**Status:** part of the engine since v1.6.0; the release packages carry it from v1.6.1. In place: fetching DingoNet, opting a
 game in, a `NetLayer` that hosts or joins a session (UDP, loopback, Steam, or any DingoNet transport such as TCP), finds LAN games,
 pumps the session each frame and routes DingoNet's log into the engine log, and a `NetScene` that
 replicates a Scene's entities over it, with late join: a client joining a running game gets the world
@@ -13,8 +13,8 @@ showcase, late join included (`--late-join-at=<s>` tries it headless).
 
 ## Versions
 
-- The module is versioned on its own, in `modules/Networking/VERSION` (0.1.0 for now), with its own
-  `net-vX.Y.Z` tags. It is built from source with the game; the engine release packages don't carry it.
+- The module is versioned and released with the engine. From v1.6.1 every engine release package
+  carries it: see [Using a prebuilt package](#using-a-prebuilt-package).
 - It builds against the DingoNet release pinned in `modules/Networking/DingoNet.pin` (DingoNet 0.6.0,
   build 106 today).
 
@@ -99,6 +99,29 @@ net->Join(Dingo::Net::JoinOnline(SteamNetworkingSockets(), SteamNetworkingUtils(
 ```
 
 Destroy the NetLayer's session (`Close()`) before `SteamAPI_Shutdown()`. Lobbies stay in the game.
+
+## Using a prebuilt package
+
+A game that links a prebuilt engine package ([Option B](getting-started.md#option-b--link-a-prebuilt-release-package))
+needs no DingoNet fetch: from v1.6.1 each `DingoEngine-<version>-<Config>` package holds the module
+built for that config, with DingoNet merged in. Packages exist for Debug, Release and Distribution;
+Debug-ASan builds the module from source.
+
+```
+DingoEngine-Networking.lib           # libDingoEngine-Networking.a on Linux
+include/DingoEngine/Networking/...   # the module's headers
+include/DingoNet/...                 # DingoNet's public headers
+DingoNet-steam/                      # DingoNet's Steam transports, as source
+```
+
+- Link `DingoEngine-Networking` next to `DingoEngine`; on Linux put it first on the command line
+  (`libDingoEngine-Networking.a libDingoEngine.a`). Windows already needs `Ws2_32` and `Winmm` for
+  the engine. The package's `include/` covers every header.
+- For Steam, compile `DingoNet-steam/*.cpp` into the game with that folder and the SDK's `public/` on
+  the include path, define `DE_NET_STEAM=1` and link the SDK's `steam_api`, as in [Steam](#steam).
+  Without it define `DE_NET_STEAM=0`.
+- DingoNet and ENet are in the package's `THIRD-PARTY-NOTICES.md`; a networked game ships those
+  notices too.
 
 ## NetLayer
 

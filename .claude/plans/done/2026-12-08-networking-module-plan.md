@@ -1,4 +1,4 @@
-**Status**: done (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0–P7 done 2026-12-09 (P7 before P6, owner's call; P6 on DingoNet v0.6.0); GPU-verified on 3 APIs and merged in PR #408 (`4358293a`, 2026-12-09), master soak green; the Steamworks SDK build is untested (no SDK); `net-v0.1.0` is tagged after engine v1.6.0
+**Status**: done (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0–P7 done 2026-12-09 (P7 before P6, owner's call; P6 on DingoNet v0.6.0); GPU-verified on 3 APIs and merged in PR #408 (`4358293a`, 2026-12-09), master soak green; the Steamworks SDK build is untested (no SDK); `net-v0.1.0` is tagged after engine v1.6.0 (withdrawn 2026-12-10: N6 reversed, the module ships in the engine packages from v1.6.1)
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 
@@ -125,7 +125,7 @@
 | N3 | **A**: explicit `NetScene::Replicate(entity, kind, payload)` plus per-kind spawn handlers. |
 | N4 | **A**: the game constructs the public `NetLayer` and pushes it before its own layer. |
 | N5 | **B**: all four seams (a)–(d) are added to the engine in v1.6.0, now; the module requires engine ≥ 1.6.0. |
-| N6 | **A**: own `modules/Networking/VERSION` from 0.1.0, `net-vX.Y.Z` tags, no release assets. |
+| N6 | **A**: own `modules/Networking/VERSION` from 0.1.0, `net-vX.Y.Z` tags, no release assets. **Reversed 2026-12-10 (owner):** a games-side consumer like Headstone links the prebuilt engine packages, so A gave it nothing. Now B: versioned with the engine, `VERSION` file and `net-v0.1.0` tag removed, and every engine package carries the module lib, its headers, DingoNet's headers and `DingoNet-steam/` from v1.6.1 (still 32 assets). |
 | N7 | **A**: `Dingo::Networking`, headers in `modules/Networking/include/DingoEngine/Networking/`. |
 | N8 | (2026-12-09) `DingoNet.lib` is merged into `DingoEngine-Networking.lib`, so a networked game links two libraries: `DingoEngine` and `DingoEngine-Networking`. The merged lib sits in the normal `build/bin/<Config>/` output, not under `build/dist`, so games in this repo link it too. |
 
