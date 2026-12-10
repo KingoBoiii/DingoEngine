@@ -4,7 +4,7 @@ The networking module adds online play to a DingoEngine game on top of
 [DingoNet](https://github.com/KingoBoiii/DingoNet). It is opt-in: a game that does not ask for it
 builds, links and ships exactly as before.
 
-**Status:** net-v0.1.0, unreleased; it needs engine 1.6.0. In place: fetching DingoNet, opting a
+**Status:** net-v0.1.0, released 2026-12-10 with engine v1.6.0; it needs engine ≥ 1.6.0. In place: fetching DingoNet, opting a
 game in, a `NetLayer` that hosts or joins a session (UDP, loopback, Steam, or any DingoNet transport such as TCP), finds LAN games,
 pumps the session each frame and routes DingoNet's log into the engine log, and a `NetScene` that
 replicates a Scene's entities over it, with late join: a client joining a running game gets the world

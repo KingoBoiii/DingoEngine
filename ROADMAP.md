@@ -1028,7 +1028,7 @@ a real HDR display (HDR10 and scRGB on Vulkan, DX11 and DX12). #395 has no recor
 and Build Linux, with their smoke tests, passed on the release commit. Release assets: 32.
 
 ## v1.6.0 — Networking Seams and a Frame-Pacing Pass
-**Status**: released.
+**Status**: released on 2026-12-10 (tag on `623eff06`, pushed straight to master).
 
 A minor release. The engine gains the seams the new networking module needs, and a performance pass from
 the 2026-12-07 optimisation audit cuts CPU work in the shadow pass, the material path and 3D physics, lowers
@@ -1112,7 +1112,8 @@ every game to carry their dependencies.
   the scene, so the v1.0 API pass should leave those hooks intact rather than paper over them. It ships
   with the showcase it always had: **2–4 player online co-op** retrofitted onto an existing example.
   **Status:** built on DingoNet v0.6.0 ([plan](.claude/plans/done/2026-12-08-networking-module-plan.md),
-  [guide](docs/networking.md)). The module is `modules/Networking/`, versioned on its own (`net-v0.1.0`
-  first, tagged after engine v1.6.0), needs engine ≥ 1.6.0, and is opted into per game in premake.
+  [guide](docs/networking.md)). The module is `modules/Networking/`, versioned on its own (`net-vX.Y.Z`
+  tags, no release assets), needs engine ≥ 1.6.0, and is opted into per game in premake.
   Showcase: Hearthvale LAN co-op (2–4 players, late join included; the module's Steam option is for
   other games).
+  **Released:** net-v0.1.0, 2026-12-10 (tag on `623eff06`, the engine v1.6.0 commit).
