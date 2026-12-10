@@ -1091,6 +1091,32 @@ Build Linux, with their smoke tests, passed on the release commit.
 
 ---
 
+## v1.6.1 — The Networking Module in the Release Packages
+**Status**: in progress.
+
+A patch release with no engine code change. The engine release packages now carry the networking module,
+so a game that links the prebuilt packages instead of building the engine can use it. The module is
+versioned with the engine; the `net-v0.1.0` tag made with v1.6.0 was withdrawn.
+
+**Packaging** ([#411](https://github.com/KingoBoiii/DingoEngine/pull/411))
+- Every `DingoEngine-<version>-<Config>` package (Windows and Linux, Debug, Release and Distribution) adds
+  `DingoEngine-Networking.lib` (`libDingoEngine-Networking.a` on Linux) with DingoNet merged in, the
+  module's headers under `include/DingoEngine/Networking/`, DingoNet's under `include/DingoNet/`, and
+  DingoNet's Steam transports as source in `DingoNet-steam/`. Still 32 assets.
+- DingoNet and ENet (both MIT) join `THIRD-PARTY-NOTICES.md`.
+- `modules/Networking/VERSION` is gone.
+
+**For games**
+- Link `DingoEngine-Networking` next to `DingoEngine`; on Linux put it first. See
+  [Using a prebuilt package](docs/networking.md#using-a-prebuilt-package).
+- No API or behaviour change from v1.6.0.
+
+**Test**: a `build-release.yml` dry-run on the PR branch built all six packages, and the Windows and Linux
+Release packages were listed for the new files. No game has linked the packaged module yet. Build Windows
+and Build Linux, with their smoke tests, passed on the release commit.
+
+---
+
 ## Modules — shipped out of band
 Not every system earns a slot in the version train. Some ship as optional **modules**: separately
 versioned add-ons that layer onto a released engine, so they neither block a milestone nor force
