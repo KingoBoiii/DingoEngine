@@ -188,7 +188,8 @@ modes are a GLFW fullscreen window, which an alt-tab minimizes: see
 [In the background](#in-the-background). A [`Settings`](saves-and-settings.md#settings) slot saves the
 mode and starts the window in it. The test app's Display Mode Test (`--test=display`) walks every
 mode and checks the window and swap-chain sizes; `--display-exclusive=next` or `=<W>x<H>[@<Hz>]`
-makes its exclusive step change the display mode.
+makes its exclusive step change the display mode. On Windows it does so only on the desktop taking
+input; on a private one, such as the GPU runner's, it logs `[SKIP]` and keeps the desktop's mode.
 
 ### VSync
 
