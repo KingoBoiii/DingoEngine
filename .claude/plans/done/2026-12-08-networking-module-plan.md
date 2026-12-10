@@ -1,4 +1,4 @@
-**Status**: done (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0–P7 done 2026-12-09 (P7 before P6, owner's call; P6 on DingoNet v0.6.0); GPU-verified on 3 APIs and merged in PR #408 (`4358293a`, 2026-12-09), master soak green; the Steamworks SDK build is untested (no SDK); `net-v0.1.0` is tagged after engine v1.6.0
+**Status**: done (decisions N1–N7 by the owner 2026-12-08, N8 on 2026-12-09; seam signatures in §3 to confirm at P1 start); P0–P7 done 2026-12-09 (P7 before P6, owner's call; P6 on DingoNet v0.6.0); GPU-verified on 3 APIs and merged in PR #408 (`4358293a`, 2026-12-09), master soak green; the Steamworks SDK build is untested (no SDK); `net-v0.1.0` is tagged after engine v1.6.0 (withdrawn 2026-12-10: N6 reversed, the module ships in the engine packages from v1.6.1)
 
 # Networking module: DingoNet v0.5.0 in DingoEngine, with Hearthvale online co-op
 

@@ -217,6 +217,9 @@ g++ -std=c++20 -O2 -DDE_PLATFORM_LINUX -DDE_RELEASE -DGLM_FORCE_DEPTH_ZERO_TO_ON
     -lshaderc_combined -lspirv-cross-hlsl -lspirv-cross-glsl -lspirv-cross-core -lz -ldl -lpthread -lcurl
 ```
 
+For online play put `<pkg>/libDingoEngine-Networking.a` before `libDingoEngine.a`: see
+[Networking](networking.md#using-a-prebuilt-package).
+
 Use the package's own config define (`DE_DEBUG`, `DE_RELEASE` or `DE_DISTRIBUTION`). The
 executable needs only `libz`, the C/C++ runtime, `libvulkan1`, a Vulkan driver and, from a
 Release or Distribution package, `libcurl.so.4` at run time.

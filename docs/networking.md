@@ -104,7 +104,8 @@ Destroy the NetLayer's session (`Close()`) before `SteamAPI_Shutdown()`. Lobbies
 
 A game that links a prebuilt engine package ([Option B](getting-started.md#option-b--link-a-prebuilt-release-package))
 needs no DingoNet fetch: from v1.6.1 each `DingoEngine-<version>-<Config>` package holds the module
-built for that config, with DingoNet merged in.
+built for that config, with DingoNet merged in. Packages exist for Debug, Release and Distribution;
+Debug-ASan builds the module from source.
 
 ```
 DingoEngine-Networking.lib           # libDingoEngine-Networking.a on Linux
