@@ -1092,7 +1092,7 @@ Build Linux, with their smoke tests, passed on the release commit.
 ---
 
 ## v1.6.1 — The Networking Module in the Release Packages
-**Status**: in progress.
+**Status**: released on 2026-12-10 (tag on `da00af6f`, pushed straight to master).
 
 A patch release with no engine code change. The engine release packages now carry the networking module,
 so a game that links the prebuilt packages instead of building the engine can use it. The module is
