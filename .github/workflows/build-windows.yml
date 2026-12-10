@@ -164,6 +164,13 @@ jobs:
         Copy-Item .\THIRD-PARTY-NOTICES.md $srcDir
         robocopy .\include "$srcDir\include" /e /z
         if ($lastexitcode -ge 8) { exit 1 }
+        robocopy .\modules\Networking\include "$srcDir\include" /e /z
+        if ($lastexitcode -ge 8) { exit 1 }
+        robocopy .\vendor\DingoNet\include "$srcDir\include" /e /z
+        if ($lastexitcode -ge 8) { exit 1 }
+        robocopy .\vendor\DingoNet\steam "$srcDir\DingoNet-steam" /e /z
+        if ($lastexitcode -ge 8) { exit 1 }
+        Copy-Item ".\build\bin\$config-windows-x86_64\DingoEngine-Networking\DingoEngine-Networking.lib" $srcDir -ErrorAction Stop
         robocopy .\vendor\glm "$srcDir\glm" /e /z
         if ($lastexitcode -ge 8) { exit 1 }
         robocopy ".\build\bin\$config-windows-x86_64\DingoPack" "$srcDir\tools\DingoPack" *.exe *.dll /z
