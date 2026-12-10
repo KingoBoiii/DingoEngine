@@ -119,7 +119,8 @@ DingoNet-steam/                      # DingoNet's Steam transports, as source
   the engine. The package's `include/` covers every header.
 - For Steam, compile `DingoNet-steam/*.cpp` into the game with that folder and the SDK's `public/` on
   the include path, define `DE_NET_STEAM=1` and link the SDK's `steam_api`, as in [Steam](#steam).
-  Without it define `DE_NET_STEAM=0`.
+  Without Steam, leave `DE_NET_STEAM` undefined: the module and the engine never read it, and an
+  undefined macro is 0 in the game's own `#if DE_NET_STEAM`.
 - DingoNet and ENet are in the package's `THIRD-PARTY-NOTICES.md`; a networked game ships those
   notices too.
 
