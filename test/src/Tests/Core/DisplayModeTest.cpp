@@ -8,6 +8,16 @@
 #include <format>
 #include <memory>
 
+#ifdef DE_PLATFORM_WINDOWS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
+
 namespace Dingo
 {
 
@@ -36,6 +46,33 @@ namespace Dingo
 			if (afterHeight != end && *afterHeight == '@')
 				std::from_chars(afterHeight + 1, end, mode.RefreshRate);
 			return mode.IsValid() ? std::optional<DisplayMode>(mode) : std::nullopt;
+		}
+
+#ifdef DE_PLATFORM_WINDOWS
+		std::wstring DesktopName(HDESK desktop)
+		{
+			wchar_t name[256] = {};
+			DWORD needed = 0;
+			if (!desktop || !GetUserObjectInformationW(desktop, UOI_NAME, name, sizeof(name) - sizeof(wchar_t), &needed))
+				return {};
+			return name;
+		}
+#endif
+
+		// Windows switches display modes only for the desktop taking input, never for a private one
+		// such as the GPU runner's.
+		bool CanChangeDisplayMode()
+		{
+#ifdef DE_PLATFORM_WINDOWS
+			const HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+			const std::wstring inputName = DesktopName(input);
+			if (input)
+				CloseDesktop(input);
+			const std::wstring ownName = DesktopName(GetThreadDesktop(GetCurrentThreadId()));
+			return inputName.empty() || ownName.empty() || inputName == ownName;
+#else
+			return true;
+#endif
 		}
 	}
 
@@ -100,6 +137,11 @@ namespace Dingo
 					m_Exclusive = ChooseDisplayMode(m_Modes, *mode);
 				else
 					DE_WARN("Display Mode Test: --display-exclusive={} is not next or <W>x<H>[@<Hz>]; using the desktop's mode", *request);
+			}
+			if (m_Exclusive != m_Desktop && !CanChangeDisplayMode())
+			{
+				DE_WARN("Display Mode Test: [SKIP] the switch to {}: this desktop isn't the one taking input", ToString(m_Exclusive));
+				m_Exclusive = m_Desktop;
 			}
 
 			// The OS clamps a window to the desktop, which on a CI runner can be smaller than the app's.
