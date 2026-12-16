@@ -192,8 +192,13 @@ namespace Dingo
 		const std::filesystem::path clashSource = m_WorkDirectory / "clash-source";
 		WriteDiskFile(clashSource / "textures/Stone.png", "a");
 		WriteDiskFile(clashSource / "textures/stone.png", "b");
-		const PackageResult clash = AssetManager::Package(PackageParams().SetSourceDirectory(clashSource).SetOutputPath(m_WorkDirectory / "clash.dpak"));
-		Check(!clash.Success && clash.Error.find("case") != std::string::npos, "Package refuses two paths that differ only by case");
+		// A case-insensitive file system (macOS's default) keeps one file under both names.
+		const auto clashFiles = std::distance(std::filesystem::directory_iterator(clashSource / "textures", ec), std::filesystem::directory_iterator());
+		if (clashFiles == 2)
+		{
+			const PackageResult clash = AssetManager::Package(PackageParams().SetSourceDirectory(clashSource).SetOutputPath(m_WorkDirectory / "clash.dpak"));
+			Check(!clash.Success && clash.Error.find("case") != std::string::npos, "Package refuses two paths that differ only by case");
+		}
 #endif
 
 		const std::filesystem::path patchSource = m_WorkDirectory / "patch-source";

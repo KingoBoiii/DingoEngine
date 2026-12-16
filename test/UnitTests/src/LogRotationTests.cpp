@@ -24,6 +24,9 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+// macOS's unistd.h leaves it undeclared.
+extern char** environ;
 #endif
 
 using namespace Dingo;

@@ -17,7 +17,7 @@
 #include <DbgHelp.h>
 #include <csignal>
 #pragma comment(lib, "Dbghelp.lib")
-#elif defined(DE_PLATFORM_LINUX)
+#elif defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 #include <csignal>
 #include <execinfo.h>
 #include <fcntl.h>
@@ -522,7 +522,7 @@ namespace Dingo
 			_set_invalid_parameter_handler(OnInvalidParameter);
 		}
 
-#elif defined(DE_PLATFORM_LINUX)
+#elif defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 
 		std::atomic<pthread_t> s_CrashingThread{};
 		std::atomic<bool> s_Crashing = false;

@@ -107,6 +107,11 @@ namespace Dingo
 			io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
 
 		ImGui_ImplGlfw_NewFrame();
+#ifdef DE_PLATFORM_MACOS
+		// GLFW's Cocoa framebuffer size stays in backing pixels with the Retina framebuffer off, but
+		// the swap chain is in window units.
+		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+#endif
 		ImGui::NewFrame();
 	}
 

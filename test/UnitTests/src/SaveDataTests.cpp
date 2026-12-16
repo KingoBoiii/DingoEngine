@@ -23,6 +23,9 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+// macOS's unistd.h leaves it undeclared.
+extern char** environ;
 #endif
 
 using namespace Dingo;
@@ -482,8 +485,13 @@ TEST_SUITE("SaveData")
 		TempDirectory directory("slots");
 #if defined(DE_PLATFORM_WINDOWS)
 		EnvironmentOverride dataHome(L"LOCALAPPDATA", directory.Path);
+		const std::filesystem::path dataRoot = directory.Path;
+#elif defined(DE_PLATFORM_MACOS)
+		EnvironmentOverride dataHome("HOME", directory.Path);
+		const std::filesystem::path dataRoot = directory.Path / "Library" / "Application Support";
 #else
 		EnvironmentOverride dataHome("XDG_DATA_HOME", directory.Path);
+		const std::filesystem::path dataRoot = directory.Path;
 #endif
 
 		CHECK(SaveSlots::IsValidName("slot_1-a"));
@@ -496,7 +504,7 @@ TEST_SUITE("SaveData")
 		CHECK(SaveSlots::IsValidName("console"));
 		CHECK(SaveSlots::IsValidName("com10"));
 		CHECK(SaveSlots::IsValidName("nul_"));
-		CHECK(SaveSlots::GetDirectory().parent_path().parent_path() == directory.Path);
+		CHECK(SaveSlots::GetDirectory().parent_path().parent_path() == dataRoot);
 
 		CHECK(SaveSlots::List().empty());
 		CHECK_FALSE(SaveSlots::Write("bad name", SaveData(1)));
@@ -577,8 +585,13 @@ TEST_SUITE("Platform")
 		TempDirectory directory("userdata");
 #if defined(DE_PLATFORM_WINDOWS)
 		EnvironmentOverride dataHome(L"LOCALAPPDATA", directory.Path);
+		const std::filesystem::path dataRoot = directory.Path;
+#elif defined(DE_PLATFORM_MACOS)
+		EnvironmentOverride dataHome("HOME", directory.Path);
+		const std::filesystem::path dataRoot = directory.Path / "Library" / "Application Support";
 #else
 		EnvironmentOverride dataHome("XDG_DATA_HOME", directory.Path);
+		const std::filesystem::path dataRoot = directory.Path;
 #endif
 		const struct { const char* Name; const char* Folder; } cases[] = {
 			{ "Game: Deluxe?", "Game_ Deluxe_" },
@@ -599,17 +612,17 @@ TEST_SUITE("Platform")
 		{
 			INFO("name: ", name);
 			const std::filesystem::path path = Platform::GetUserDataDir(name);
-			CHECK(path == directory.Path / FileSystem::PathFromUtf8(folder));
+			CHECK(path == dataRoot / FileSystem::PathFromUtf8(folder));
 			CHECK(std::filesystem::is_directory(path));
 		}
 
-		std::filesystem::create_directories(directory.Path / "Studio" / "Game");
-		CHECK(Platform::GetUserDataDir("Studio/Game") == directory.Path / "Studio" / "Game");
-		CHECK(Platform::GetUserDataDir("Studio/Other") == directory.Path / "Studio_Other");
-		CHECK(Platform::GetUserDataDir("../Escape") == directory.Path / ".._Escape");
+		std::filesystem::create_directories(dataRoot / "Studio" / "Game");
+		CHECK(Platform::GetUserDataDir("Studio/Game") == dataRoot / "Studio" / "Game");
+		CHECK(Platform::GetUserDataDir("Studio/Other") == dataRoot / "Studio_Other");
+		CHECK(Platform::GetUserDataDir("../Escape") == dataRoot / ".._Escape");
 #if !defined(DE_PLATFORM_WINDOWS)
-		std::filesystem::create_directories(directory.Path / "Shipped: Game");
-		CHECK(Platform::GetUserDataDir("Shipped: Game") == directory.Path / "Shipped: Game");
+		std::filesystem::create_directories(dataRoot / "Shipped: Game");
+		CHECK(Platform::GetUserDataDir("Shipped: Game") == dataRoot / "Shipped: Game");
 #endif
 	}
 }

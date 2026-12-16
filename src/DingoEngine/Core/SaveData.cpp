@@ -13,7 +13,7 @@
 #include <mutex>
 #include <thread>
 
-#if defined(DE_PLATFORM_LINUX)
+#if defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -195,7 +195,13 @@ namespace Dingo
 				}
 				written += static_cast<size_t>(wrote);
 			}
+#if defined(DE_PLATFORM_MACOS)
+			// fsync leaves the data in the drive's cache on macOS; F_FULLFSYNC flushes it, where the
+			// file system supports it.
+			if (::fcntl(fd, F_FULLFSYNC) != 0 && ::fsync(fd) != 0)
+#else
 			if (::fsync(fd) != 0)
+#endif
 			{
 				error = std::format("fsync failed ({})", std::strerror(errno));
 				::close(fd);
@@ -229,7 +235,7 @@ namespace Dingo
 
 		void SyncDirectory([[maybe_unused]] const std::filesystem::path& directory)
 		{
-#if defined(DE_PLATFORM_LINUX)
+#if defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 			// The renames are only durable once the directory entry is.
 			const int fd = ::open(directory.empty() ? "." : directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 			if (fd >= 0)

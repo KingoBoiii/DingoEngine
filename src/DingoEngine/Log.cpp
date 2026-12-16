@@ -17,7 +17,7 @@
 #include <mutex>
 #include <thread>
 
-#ifdef DE_PLATFORM_LINUX
+#if defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -132,7 +132,7 @@ namespace Dingo
 		{
 #ifdef DE_PLATFORM_WINDOWS
 			return GetCurrentProcessId();
-#elif defined(DE_PLATFORM_LINUX)
+#elif defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 			return static_cast<uint64_t>(getpid());
 #else
 			return 0;
@@ -157,8 +157,8 @@ namespace Dingo
 
 		constexpr std::chrono::milliseconds k_PickLockTimeout{ 2000 };
 
-#ifdef DE_PLATFORM_LINUX
-		// Linux renames a file another process has open, so a running instance holds a lock on its
+#if defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
+		// Linux and macOS rename a file another process has open, so a running instance holds a lock on its
 		// Dingo.log for the others to find. (Windows refuses the rename, which tells them the same.)
 		int s_LockFd = -1;
 
