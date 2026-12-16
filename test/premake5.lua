@@ -45,8 +45,12 @@ project "Dingo-TestFramework"
 		kind "WindowedApp"
 		optimize "On"
 		symbols "Off"
-		vectorextensions "AVX2"
 		defines { "DE_DISTRIBUTION" }
+
+	filter { "configurations:Distribution", "system:not macosx" }
+		vectorextensions "AVX2"
+
+	filter {}
 
 	distributionSymbols()
 	copyAssimpRuntime()
