@@ -1,7 +1,8 @@
 # DingoEngine Documentation
 
 DingoEngine is a C++20 game engine on [NVRHI](https://github.com/NVIDIAGameWorks/nvrhi),
-running on Vulkan, DirectX 11 and DirectX 12 on Windows and Linux. It has a layered application
+running on Vulkan, DirectX 11 and DirectX 12 on Windows and Linux, and on Vulkan through MoltenVK
+on macOS. It has a layered application
 architecture, a batched 2D renderer, a lit 3D renderer with shadows, post-processing, particles
 and skeletal animation, a scene/entity-component system with `ScriptableEntity` behaviours, 2D
 and 3D rigid-body physics, audio, an asset manager with hot-reload and packed assets, and saves

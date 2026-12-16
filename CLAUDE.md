@@ -1,6 +1,6 @@
 # DingoEngine — Claude Context
 
-DingoEngine is a C++20 game engine on NVRHI, targeting Vulkan (primary), DirectX 11 and DirectX 12, on Windows and Linux. User code lives in `Layer` subclasses pushed onto an `Application`-owned `LayerStack`; games are usually thin layers driving Scene/ECS scripts. Everything is in namespace `Dingo`.
+DingoEngine is a C++20 game engine on NVRHI, targeting Vulkan (primary), DirectX 11 and DirectX 12, on Windows and Linux, plus Vulkan through MoltenVK on macOS (Apple silicon). User code lives in `Layer` subclasses pushed onto an `Application`-owned `LayerStack`; games are usually thin layers driving Scene/ECS scripts. Everything is in namespace `Dingo`.
 
 ## How we work
 
@@ -25,6 +25,7 @@ DingoEngine is a C++20 game engine on NVRHI, targeting Vulkan (primary), DirectX
 
 - **Windows**: `./vendor/premake/bin/premake5.exe vs2026` from the repo root, then MSBuild `DingoEngine.slnx` (or one `.vcxproj`) with `/p:Configuration=Debug /p:Platform=x64`. Never run `Generate-Windows.bat` from a non-interactive shell: it ends in `PAUSE`.
 - **Linux** (GCC ≥ 13, x86-64): `./Generate-Linux.sh`, then `make -j"$(nproc)" config=debug [Project]`. Outputs go to `build/bin/<Config>-linux-x86_64/`.
+- **macOS** (Apple silicon, Apple clang, Homebrew): `./Generate-macOS.sh` (sets up the toolchain once, writes `build/macos-env.sh`), then `source build/macos-env.sh` and `make -j"$(sysctl -n hw.ncpu)" config=debug [Project]`. Outputs go to `build/bin/<Config>-macosx-AARCH64/`. Vulkan through MoltenVK; no DirectX or networking module.
 - **Configs**: `Debug`, `Debug-ASan`, `Release`, `Distribution`. `--profile` on premake compiles Tracy in. Crash reporting (sentry-native) is compiled into Release and Distribution; `--crash-reporting` adds it to Debug.
 - **Requirements**: `VULKAN_SDK` set. On Linux it must be LunarG's tarball or `scripts/build-linux-toolchain.sh`'s build of the same pieces (Ubuntu's headers and shaderc are too old), plus the static assimp 6.0.4 in `vendor/assimp/lib/linux-x86_64/`.
 - **Cloud sessions**: the SessionStart hook (`.claude/hooks/session-start.sh`) installs the apt packages, inits the submodules, builds the toolchain once (sdk.lunarg.com is blocked there; the container is cached after the hook), copies assimp into place and sets `VULKAN_SDK` and `VK_DRIVER_FILES` (llvmpipe). Start at `./Generate-Linux.sh`. If its start-up line says the setup failed, read the log it names; don't rebuild the toolchain by hand unless that fails too.

@@ -16,13 +16,13 @@ Either way, your *code* is identical — only the build setup differs.
 
 ## Prerequisites
 
-| Requirement | Windows | Linux |
-|---|---|---|
-| OS | Windows 10/11, x64 | x86-64; verified on Ubuntu 24.04 (X11, or Wayland through XWayland) |
-| [Vulkan SDK](https://vulkan.lunarg.com/) ≥ 1.4 | The installer; it sets `VULKAN_SDK` | LunarG's Linux tarball: `source <sdk>/setup-env.sh` sets `VULKAN_SDK`. Distro packages are too old. |
-| C++20 toolchain | MSVC (Visual Studio 2022/2026, toolset v143+) | GCC ≥ 13 (the engine's `std::format` needs libstdc++ 13) |
-| Packages | — | `build-essential cmake ninja-build python3 zlib1g-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libcurl4-openssl-dev` (Ubuntu/Debian names) |
-| Runtime | A Vulkan 1.3 driver | `libvulkan1`, a Vulkan 1.3 driver and `libcurl.so.4` (Release and Distribution, for crash reports) |
+| Requirement | Windows | Linux | macOS |
+|---|---|---|---|
+| OS | Windows 10/11, x64 | x86-64; verified on Ubuntu 24.04 (X11, or Wayland through XWayland) | Apple silicon (arm64); verified on an M3 Pro |
+| [Vulkan SDK](https://vulkan.lunarg.com/) ≥ 1.4 | The installer; it sets `VULKAN_SDK` | LunarG's Linux tarball: `source <sdk>/setup-env.sh` sets `VULKAN_SDK`. Distro packages are too old. | Homebrew's `vulkan-loader`, `molten-vk`, `shaderc`, `spirv-cross` and `vulkan-validationlayers`, which `Generate-macOS.sh` installs and gathers into a `VULKAN_SDK` of its own |
+| C++20 toolchain | MSVC (Visual Studio 2022/2026, toolset v143+) | GCC ≥ 13 (the engine's `std::format` needs libstdc++ 13) | Apple clang (Xcode or its Command Line Tools) |
+| Packages | — | `build-essential cmake ninja-build python3 zlib1g-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libcurl4-openssl-dev` (Ubuntu/Debian names) | [Homebrew](https://brew.sh); the script adds `cmake` and `ninja` |
+| Runtime | A Vulkan 1.3 driver | `libvulkan1`, a Vulkan 1.3 driver and `libcurl.so.4` (Release and Distribution, for crash reports) | Homebrew's `vulkan-loader` and `molten-vk` |
 
 The engine links **ShaderC** and **SPIRV-Cross** from the SDK and loads Vulkan at runtime.
 Debug builds enable the SDK's validation layer when it is installed, and warn when it isn't.
@@ -72,6 +72,9 @@ project "MyGame"
     filter "system:linux"
         defines { "DE_PLATFORM_LINUX" }
 
+    filter "system:macosx"
+        defines { "DE_PLATFORM_MACOS" }
+
     filter "configurations:Debug"
         symbols "On"
         defines { "DE_DEBUG" }
@@ -92,7 +95,8 @@ project "MyGame"
 link and start. On Windows it copies assimp's DLLs next to the `.exe`, without which it
 dies with `STATUS_DLL_NOT_FOUND` before `main`. On Linux it gives the executable the
 engine's whole dependency list in a link group: `make` links only the libraries a
-project names, where MSBuild also links the engine's own.
+project names, where MSBuild also links the engine's own. On macOS it does the same, plus the
+Cocoa, IOKit and QuartzCore frameworks GLFW needs.
 
 Register it in the root `premake5.lua`:
 
@@ -142,6 +146,26 @@ cd examples/MyGame && ../../build/bin/Debug-linux-x86_64/MyGame/MyGame
 
 Run from the project's own directory, so the default asset root `assets` resolves. Outputs
 follow the Windows layout: `build/bin/<Config>-linux-x86_64/<Project>/`.
+
+*macOS* (Apple silicon): `Generate-macOS.sh` installs what's missing through Homebrew, builds
+premake 5.0.0-beta8 (the repo's premake binaries are for Windows and Linux, and Homebrew's
+premake 5.0.0 rejects the workspace) and the static assimp 6.0.4 once into
+`~/.cache/dingo-toolchain`, copies assimp into the git-ignored `vendor/assimp/lib/macosx-arm64/`,
+writes `build/macos-env.sh` and generates the makefiles:
+
+```bash
+./Generate-macOS.sh
+source build/macos-env.sh
+make -j"$(sysctl -n hw.ncpu)" config=debug MyGame
+cd examples/MyGame && ../../build/bin/Debug-macosx-AARCH64/MyGame/MyGame
+```
+
+`build/macos-env.sh` sets `VULKAN_SDK` for `make` and `VK_ADD_LAYER_PATH` for the validation
+layer, whose Homebrew manifest names its library without a path that macOS would search.
+Without it a Debug run still starts and warns that validation is off. Vulkan runs on Metal
+through MoltenVK, which has no geometry shaders: the engine's own shaders need none, and a game
+shader with a geometry stage fails to load. DirectX and the networking module aren't built on
+macOS, and a game runs as a plain executable rather than an `.app` bundle.
 
 ---
 
@@ -231,7 +255,8 @@ Release or Distribution package, `libcurl.so.4` at run time.
   folder lives** (or anchor `ApplicationParams::Assets` to it, see
   [Asset Pipeline](asset-pipeline.md#setup)): asset paths are relative to that root
   (`"textures/player.png"`). The log file `Dingo.log` goes to the game's per-user folder
-  (`%LOCALAPPDATA%\<name>\logs`, `~/.local/share/<name>/logs`), or to the working
+  (`%LOCALAPPDATA%\<name>\logs`, `~/.local/share/<name>/logs`,
+  `~/Library/Application Support/<name>/logs`), or to the working
   directory with `--log-here`: see [Logs and crashes](application-and-layers.md#logs-and-crashes).
 - To ship, pack the assets into `<YourGame>.dpak` beside the executable: it is mounted
   at start-up, encrypted with your game's key, and the game then runs from any working

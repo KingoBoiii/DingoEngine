@@ -89,8 +89,8 @@ therefore not part of the 1.0 launch.
 ## Getting Started
 
 **Prerequisites**
-- Windows 10/11 with Visual Studio 2026, or Linux (x86-64; verified on Ubuntu 24.04) with GCC 13 or newer
-- [Vulkan SDK](https://vulkan.lunarg.com/) 1.4 installed and the `VULKAN_SDK` environment variable set (on Linux, LunarG's tarball and its `setup-env.sh`; distro packages are too old)
+- Windows 10/11 with Visual Studio 2026, Linux (x86-64; verified on Ubuntu 24.04) with GCC 13 or newer, or macOS on Apple silicon with Apple clang and [Homebrew](https://brew.sh)
+- [Vulkan SDK](https://vulkan.lunarg.com/) 1.4 installed and the `VULKAN_SDK` environment variable set (on Linux, LunarG's tarball and its `setup-env.sh`; distro packages are too old; on macOS, `Generate-macOS.sh` sets up Homebrew's Vulkan loader, MoltenVK and shader tools instead)
 
 **1. Clone the repository**
 
@@ -110,6 +110,8 @@ On Windows, run [Generate-Windows.bat](Generate-Windows.bat) from the root direc
 
 On Linux, first build assimp 6.0.4 as a static library into `vendor/assimp/lib/linux-x86_64/` (see [Getting Started](docs/getting-started.md#option-a--integrate-from-source-recommended)), then run [Generate-Linux.sh](Generate-Linux.sh), which runs the repo's premake (`vendor/premake/bin/premake5 gmake`). VS Code users get Linux build tasks and gdb launch entries in `.vscode`.
 
+On macOS (Apple silicon), run [Generate-macOS.sh](Generate-macOS.sh): it installs the Vulkan loader, MoltenVK and shader tools through Homebrew, builds premake and a static assimp once, writes `build/macos-env.sh` and generates makefiles.
+
 **3. Build & run**
 
 On Windows, open the generated `DingoEngine.slnx` in Visual Studio, set one of the example projects (`FlappyBird`, `Breakout3D`, `DungeonCrawler`, `SpaceInvaders`, `AngryBirds`, `DungeonCrawler3D`, `EchoVault`, `ArenaShooter`, `Candlewick`, `Marionette`, or `Hearthvale`) as the startup project, and build.
@@ -121,6 +123,8 @@ cd examples/FlappyBird && ../../build/bin/Debug-linux-x86_64/FlappyBird/FlappyBi
 ```
 
 Linux has been verified headless on Mesa's software Vulkan driver; real GPUs and desktops are still being validated (see [LINUX-SUPPORT.md](LINUX-SUPPORT.md)).
+
+On macOS, `source build/macos-env.sh`, then `make -j"$(sysctl -n hw.ncpu)" config=debug` and start an example the same way from `build/bin/Debug-macosx-AARCH64/`. Vulkan runs on Metal through MoltenVK; see [Getting Started](docs/getting-started.md#option-a--integrate-from-source-recommended).
 
 **Standard launch flags.** Every app on the engine reads these, and they override what the app set in its `ApplicationParams` ([Application & Layers](docs/application-and-layers.md#command-line-arguments)):
 
