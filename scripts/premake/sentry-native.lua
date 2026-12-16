@@ -1,7 +1,7 @@
 -- sentry-native (vendor/sentry-native, the KingoBoiii fork pinned at upstream 0.17.4) as a premake
 -- project, mirroring its CMake build with SENTRY_BACKEND=none: events, breadcrumbs and attachments
 -- only, no Crashpad/Breakpad/inproc handler, so the engine's own crash handler stays the only one.
--- Transport: WinHTTP on Windows, the system libcurl on Linux. No unwinder (nothing captures stack
+-- Transport: WinHTTP on Windows, the system libcurl on Linux and macOS. No unwinder (nothing captures stack
 -- traces), no screenshots, no WER integration. Kept here, not in the submodule, so vendor/ stays
 -- untouched. Always included: Release and Distribution link it, Debug only with --crash-reporting.
 local root = path.join(_MAIN_SCRIPT_DIR, "vendor/sentry-native")
@@ -114,6 +114,19 @@ project "sentry"
             root .. "/vendor/stb_sprintf.c",
         }
         defines { "SENTRY_LINK_CURL", "SIZEOF_LONG=8", "_GNU_SOURCE" }
+
+    filter "system:macosx"
+        files {
+            src .. "sentry_unix_pageallocator.c",
+            src .. "symbolizer/sentry_symbolizer_unix.c",
+            src .. "path/sentry_path_unix.c",
+            src .. "process/sentry_process_unix.c",
+            src .. "modulefinder/sentry_modulefinder_apple.c",
+            src .. "transports/sentry_http_transport_curl.c",
+            src .. "sentry_thread_stackwalk_mach.c",
+            root .. "/vendor/stb_sprintf.c",
+        }
+        defines { "SENTRY_LINK_CURL", "SIZEOF_LONG=8" }
 
     filter "configurations:Debug or configurations:Debug-ASan"
         runtime "Debug"
