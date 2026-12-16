@@ -28,6 +28,8 @@ namespace Dingo
 	}
 
 	static constexpr const char* k_ValidationLayer = "VK_LAYER_KHRONOS_validation";
+	// vulkan_beta.h names it, and that header needs VK_ENABLE_BETA_EXTENSIONS everywhere.
+	static constexpr const char* k_PortabilitySubset = "VK_KHR_portability_subset";
 
 	static VKAPI_ATTR VkBool32 VKAPI_CALL vulkanDebugCallback(
 			VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -167,6 +169,11 @@ namespace Dingo
 	{
 		if (WantsValidation())
 			optionalExtensions.layers.insert(k_ValidationLayer);
+#ifdef DE_PLATFORM_MACOS
+		// Without it the loader hides portability drivers such as MoltenVK, macOS's only one. Not asked
+		// for elsewhere, where it would also offer layered drivers (Mesa's Dozen on D3D12) to device selection.
+		optionalExtensions.instance.insert(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+#endif
 
 		//PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = m_DynamicLoader->getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
 		PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = m_DynamicLoader.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
@@ -278,7 +285,25 @@ namespace Dingo
 			.setPpEnabledExtensionNames(instanceExtVec.data())
 			.setPApplicationInfo(&applicationInfo);
 
-		const vk::Result result = vk::createInstance(&instanceCreateInfo, nullptr, &m_VulkanInstance);
+		if (enabledExtensions.instance.contains(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
+			instanceCreateInfo.setFlags(vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR);
+
+		vk::Result result = vk::createInstance(&instanceCreateInfo, nullptr, &m_VulkanInstance);
+
+		// A manifest can list the layer while its library fails to load (Homebrew's names it without a
+		// path, which dyld doesn't search): the layer is optional, so run without it.
+		if (result == vk::Result::eErrorLayerNotPresent && enabledExtensions.layers.erase(k_ValidationLayer) > 0)
+		{
+#ifdef DE_PLATFORM_MACOS
+			DE_CORE_WARN("The Vulkan validation layer is listed but failed to load, so Vulkan usage errors go unreported. Source build/macos-env.sh (from Generate-macOS.sh) first.");
+#else
+			DE_CORE_WARN("The Vulkan validation layer is listed but failed to load, so Vulkan usage errors go unreported.");
+#endif
+			layerVec = Utils::stringSetToVector(enabledExtensions.layers);
+			instanceCreateInfo.setEnabledLayerCount(uint32_t(layerVec.size())).setPpEnabledLayerNames(layerVec.data());
+			result = vk::createInstance(&instanceCreateInfo, nullptr, &m_VulkanInstance);
+		}
+
 		if (result != vk::Result::eSuccess)
 		{
 			DE_CORE_ERROR("vkCreateInstance failed, error code = {}", nvrhi::vulkan::resultToString(VkResult(result)));
@@ -544,20 +569,28 @@ namespace Dingo
 									.setPQueuePriorities(&priority));
 		}
 
-		m_SupportsWireframe = m_VulkanPhysicalDevice.getFeatures().fillModeNonSolid == VK_TRUE;
-		m_SupportsClipDistance = m_VulkanPhysicalDevice.getFeatures().shaderClipDistance == VK_TRUE;
+		const vk::PhysicalDeviceFeatures supported = m_VulkanPhysicalDevice.getFeatures();
+		m_SupportsWireframe = supported.fillModeNonSolid == VK_TRUE;
+		m_SupportsClipDistance = supported.shaderClipDistance == VK_TRUE;
+
+		// Engine shaders use no geometry or tessellation stage; a device without them (MoltenVK has no
+		// geometry shaders) still runs everything but a user shader that needs one.
+		if (!supported.geometryShader)
+			DE_CORE_INFO("This Vulkan device has no geometry shaders; a shader with a geometry stage will fail to load.");
+		if (!supported.tessellationShader)
+			DE_CORE_INFO("This Vulkan device has no tessellation shaders; a shader with a tessellation stage will fail to load.");
 
 		vk::PhysicalDeviceFeatures deviceFeatures = vk::PhysicalDeviceFeatures()
-			.setShaderImageGatherExtended(true)
+			.setShaderImageGatherExtended(supported.shaderImageGatherExtended)
 			.setSamplerAnisotropy(true)
-			.setTessellationShader(true)
+			.setTessellationShader(supported.tessellationShader)
 			.setTextureCompressionBC(true)
-			.setGeometryShader(true)
-			.setImageCubeArray(true)
-			.setDualSrcBlend(true)
+			.setGeometryShader(supported.geometryShader)
+			.setImageCubeArray(supported.imageCubeArray)
+			.setDualSrcBlend(supported.dualSrcBlend)
 			.setFillModeNonSolid(m_SupportsWireframe)
 			.setShaderClipDistance(m_SupportsClipDistance)
-			.setShaderStorageImageExtendedFormats(m_VulkanPhysicalDevice.getFeatures().shaderStorageImageExtendedFormats);
+			.setShaderStorageImageExtendedFormats(supported.shaderStorageImageExtendedFormats);
 
 		vk::PhysicalDeviceVulkan13Features vulkan13features = vk::PhysicalDeviceVulkan13Features()
 			.setShaderDemoteToHelperInvocation(true);
@@ -580,6 +613,11 @@ namespace Dingo
 			{
 				enabledExtensions.device.insert(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 				m_HdrMetadataSupported = true;
+			}
+			// A device that lists it must have it enabled (VUID-VkDeviceCreateInfo-pProperties-04451).
+			else if (std::string_view(ext.extensionName.data()) == k_PortabilitySubset)
+			{
+				enabledExtensions.device.insert(k_PortabilitySubset);
 			}
 		}
 
