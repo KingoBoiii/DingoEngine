@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Cut a DingoEngine vX.Y.Z release end to end — the VERSION bump plus release notes in ROADMAP, README and project history pushed straight to master, the `build.yml` gate (Windows + Linux) on that commit, the lightweight tag, the GitHub release with its notes, the build-release workflow and its asset count, and the \"docs: mark released\" commit. Use when the owner says \"make a release\", \"release vX.Y.Z\", \"cut v0.9.1\", \"tag it\", \"make the gh release\", \"tag the RC\", \"cut v1.0.0-rc.1\", or asks what a release still needs. Also covers release candidates (vX.Y.Z-rc.N), which skip the bump."
+description: "Cut a DingoEngine vX.Y.Z release end to end — the VERSION bump plus release notes in ROADMAP, README and project history pushed straight to master, the `build.yml` gate (Windows, Linux and macOS) on that commit, the lightweight tag, the GitHub release with its notes, the build-release workflow and its asset count, and the \"docs: mark released\" commit. Use when the owner says \"make a release\", \"release vX.Y.Z\", \"cut v0.9.1\", \"tag it\", \"make the gh release\", \"tag the RC\", \"cut v1.0.0-rc.1\", or asks what a release still needs. Also covers release candidates (vX.Y.Z-rc.N), which skip the bump."
 ---
 
 # Release
@@ -30,7 +30,7 @@ No release branch or PR: a release touches only `VERSION` and markdown, and the 
 ## 3. Gate
 
 1. The release commit is the sha pushed in step 2.4. If code merged on top of it since, stop and ask which sha to release.
-2. Master pushes that touch only `VERSION` and markdown start no build (`paths-ignore`), so the release commit has no run. Start it: `gh workflow run build.yml --ref master` (it calls Build Windows and Build Linux, then Smoke test Windows and Smoke test Linux on their executables). `--ref` takes a branch or tag, never a sha, so it builds master's tip at dispatch: confirm the tip is the release sha first (`git fetch origin && git rev-parse origin/master`; if master moved, stop and ask). Then `gh run list --workflow build.yml --branch master --limit 3 --json databaseId,headSha,status` and pick the run whose `headSha` is the release sha. Wait with `gh run watch <id> --exit-status` in a background command. It must pass on that sha before tagging; tag only that sha. If it fails, stop and report the failing job and step.
+2. Master pushes that touch only `VERSION` and markdown start no build (`paths-ignore`), so the release commit has no run. Start it: `gh workflow run build.yml --ref master` (it calls Build Windows, Build Linux and Build macOS, then Smoke test Windows and Smoke test Linux on their executables). `--ref` takes a branch or tag, never a sha, so it builds master's tip at dispatch: confirm the tip is the release sha first (`git fetch origin && git rev-parse origin/master`; if master moved, stop and ask). Then `gh run list --workflow build.yml --branch master --limit 3 --json databaseId,headSha,status` and pick the run whose `headSha` is the release sha. Wait with `gh run watch <id> --exit-status` in a background command. It must pass on that sha before tagging; tag only that sha. If it fails, stop and report the failing job and step.
 
 ## 4. Tag and GitHub release
 

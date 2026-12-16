@@ -1,0 +1,53 @@
+name: Build macOS
+
+# Apple silicon through MoltenVK. The runners have no GPU a Vulkan device can use, so this builds and runs
+# the unit tests only; there is no smoke test. DingoNet ships no macOS package, so the networking module
+# and the games that use it stay out of the workspace.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        build-configuration: [Debug, Release, Distribution]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        lfs: true
+
+    # premake and assimp are built from source; the cached folder's name carries their versions and the
+    # Vulkan loader's, so a Homebrew update builds a fresh one beside the restored one.
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/dingo-toolchain
+        key: dingo-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-macos-toolchain.sh') }}
+
+    - name: Premake
+      run: ./Generate-macOS.sh --keep-symbols
+
+    - name: Build
+      run: |
+        source build/macos-env.sh
+        make -j"$(sysctl -n hw.ncpu)" config="$(echo '${{ matrix.build-configuration }}' | tr '[:upper:]' '[:lower:]')"
+
+    - name: Unit tests
+      if: matrix.build-configuration == 'Debug'
+      run: |
+        source build/macos-env.sh
+        build/bin/Debug-macosx-AARCH64/Dingo-UnitTests/Dingo-UnitTests
+
+    - name: Upload static library artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: dingo-engine-macos-${{ matrix.build-configuration }}
+        path: |
+          build/dist/${{ matrix.build-configuration }}-macosx-AARCH64/libDingoEngine.a
+          include/
