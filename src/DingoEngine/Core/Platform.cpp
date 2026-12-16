@@ -7,6 +7,10 @@
 #include <cstdlib>
 #include <string_view>
 
+#ifdef DE_PLATFORM_MACOS
+#include <mach-o/dyld.h>
+#endif
+
 namespace Dingo::Platform
 {
 
@@ -64,6 +68,16 @@ namespace Dingo::Platform
 		else
 		{
 			DE_CORE_ERROR("LOCALAPPDATA environment variable not set. Falling back to current directory for user data.");
+			directory = std::filesystem::current_path() / folder;
+		}
+#elif defined(DE_PLATFORM_MACOS)
+		if (const char* home = std::getenv("HOME"))
+		{
+			directory = std::filesystem::path(home) / "Library" / "Application Support" / folder;
+		}
+		else
+		{
+			DE_CORE_ERROR("HOME environment variable not set. Falling back to current directory for user data.");
 			directory = std::filesystem::current_path() / folder;
 		}
 #else
@@ -126,6 +140,21 @@ namespace Dingo::Platform
 
 			buffer.resize(buffer.size() * 2);
 		}
+#elif defined(DE_PLATFORM_MACOS)
+		uint32_t size = 0;
+		_NSGetExecutablePath(nullptr, &size);
+		std::string buffer(size, '\0');
+		if (_NSGetExecutablePath(buffer.data(), &size) != 0)
+		{
+			DE_CORE_ERROR("_NSGetExecutablePath failed; falling back to the current directory.");
+			return std::filesystem::current_path();
+		}
+		buffer.resize(std::char_traits<char>::length(buffer.c_str()));
+
+		std::error_code errorCode;
+		const std::filesystem::path raw = Internal::PathFromUtf8(buffer);
+		std::filesystem::path path = std::filesystem::canonical(raw, errorCode);
+		return errorCode ? raw : path;
 #else
 		std::error_code errorCode;
 		std::filesystem::path path = std::filesystem::read_symlink("/proc/self/exe", errorCode);

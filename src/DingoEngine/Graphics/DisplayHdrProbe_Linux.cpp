@@ -1,12 +1,12 @@
 #include "depch.h"
 #include "DingoEngine/Graphics/DisplayHdrProbe.h"
 
-#if defined(DE_PLATFORM_LINUX)
+#if defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 
 namespace Dingo::Internal
 {
 
-	// GLFW's X11 path reaches no colour-management protocol, so HDR on/off comes from the surface formats.
+	// GLFW's X11 and Cocoa paths reach no colour-management API, so HDR on/off comes from the surface formats.
 	struct DisplayHdrProbe::Impl
 	{
 	};

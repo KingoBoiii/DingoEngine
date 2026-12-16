@@ -16,7 +16,8 @@ namespace Dingo::Platform
 	/// one doesn't exist. When the OS
 	/// variables below are unset it logs an error and uses `./<appName>` instead.
 	/// Windows:	`%LOCALAPPDATA%\<appName>`
-	/// POSIX:	`$XDG_DATA_HOME/<appName>`, else `$HOME/.local/share/<appName>`, else `./<appName>`
+	/// macOS:	`$HOME/Library/Application Support/<appName>`, else `./<appName>`
+	/// Linux:	`$XDG_DATA_HOME/<appName>`, else `$HOME/.local/share/<appName>`, else `./<appName>`
 	std::filesystem::path GetUserDataDir(const std::string& appName);
 
 	/// Absolute path of the running executable; the current directory (logged) if the OS can't say.

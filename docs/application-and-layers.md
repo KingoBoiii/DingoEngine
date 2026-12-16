@@ -56,8 +56,8 @@ window or GPU: see [Headless](#headless).
 ### Logs and crashes
 
 The log goes to `Dingo.log` in the game's per-user folder, `GetUserDataDir(Name)/logs`:
-`%LOCALAPPDATA%\<Name>\logs` on Windows and `~/.local/share/<Name>/logs` (or under
-`$XDG_DATA_HOME`) on Linux. The folder is `Name` made into one Windows can create, on every
+`%LOCALAPPDATA%\<Name>\logs` on Windows, `~/.local/share/<Name>/logs` (or under
+`$XDG_DATA_HOME`) on Linux and `~/Library/Application Support/<Name>/logs` on macOS. The folder is `Name` made into one Windows can create, on every
 platform: control characters, a backslash, a double quote and `<>:/|?*` become `_`, trailing
 dots and spaces go, and a device name such as `CON` or `com1.save` gets a leading `_`. So
 `"Hearthvale: The Hollow"` writes to `Hearthvale_ The Hollow`. A folder an earlier version

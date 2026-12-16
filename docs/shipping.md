@@ -184,9 +184,10 @@ one folder named after the game:
 | Shader and font caches | `.cache/` beside the executable | none; a folder that can't be written falls back to `<user data>/DingoEngine/cache/<executable name>` |
 | `imgui.ini` (Debug window layout) | the working directory | none: the engine leaves Dear ImGui's default |
 
-`<user data>` is `%LOCALAPPDATA%` on Windows and `$XDG_DATA_HOME`, else `~/.local/share`, on
-Linux. So a game called `MyGame` logs to `%LOCALAPPDATA%\MyGame\logs` and
-`~/.local/share/MyGame/logs`, and saves to the `saves` folder beside it.
+`<user data>` is `%LOCALAPPDATA%` on Windows, `$XDG_DATA_HOME`, else `~/.local/share`, on
+Linux and `~/Library/Application Support` on macOS. So a game called `MyGame` logs to
+`%LOCALAPPDATA%\MyGame\logs`, `~/.local/share/MyGame/logs` and
+`~/Library/Application Support/MyGame/logs`, and saves to the `saves` folder beside it.
 
 **How `<Name>` is chosen.** It is `ApplicationParams::Name`. When that is empty, the engine uses
 the executable's file name without its extension (`Application::GetName()` returns the result).

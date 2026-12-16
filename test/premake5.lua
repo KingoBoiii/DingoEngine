@@ -30,6 +30,9 @@ project "Dingo-TestFramework"
 	filter "system:linux"
 		defines { "DE_PLATFORM_LINUX" }
 
+	filter "system:macosx"
+		defines { "DE_PLATFORM_MACOS" }
+
 	filter "configurations:Debug or configurations:Debug-ASan"
 		symbols "On"
 		defines { "DE_DEBUG" }
@@ -42,8 +45,12 @@ project "Dingo-TestFramework"
 		kind "WindowedApp"
 		optimize "On"
 		symbols "Off"
-		vectorextensions "AVX2"
 		defines { "DE_DISTRIBUTION" }
+
+	filter { "configurations:Distribution", "system:not macosx" }
+		vectorextensions "AVX2"
+
+	filter {}
 
 	distributionSymbols()
 	copyAssimpRuntime()

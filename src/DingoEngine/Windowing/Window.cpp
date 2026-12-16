@@ -7,10 +7,37 @@
 #include "DingoEngine/Events/MouseEvents.h"
 #include "DingoEngine/Events/GamepadEvents.h"
 
+#ifdef DE_PLATFORM_MACOS
+#include <vulkan/vulkan_core.h>
+#include <dlfcn.h>
+#endif
+
 #include <GLFW/glfw3.h>
 
 namespace Dingo
 {
+
+#ifdef DE_PLATFORM_MACOS
+	// GLFW looks for the loader only where dyld does by default, which misses Homebrew's lib folder,
+	// so it is handed one found in vk::detail::DynamicLoader's order: two loaders can't share a
+	// VkInstance. Kept open for the process's lifetime.
+	static void InitVulkanLoader()
+	{
+		const char* candidates[] = { "libvulkan.dylib", "libvulkan.1.dylib", "/usr/local/lib/libvulkan.dylib", "/opt/homebrew/lib/libvulkan.dylib", "libMoltenVK.dylib" };
+		for (const char* candidate : candidates)
+		{
+			if (void* library = dlopen(candidate, RTLD_NOW | RTLD_LOCAL))
+			{
+				if (auto getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr")))
+				{
+					glfwInitVulkanLoader(getInstanceProcAddr);
+					return;
+				}
+				dlclose(library);
+			}
+		}
+	}
+#endif
 
 	static void GLFWErrorCallback(int error, const char* description)
 	{
@@ -87,12 +114,20 @@ namespace Dingo
 
 	void Window::Initialize()
 	{
+#ifdef DE_PLATFORM_MACOS
+		InitVulkanLoader();
+#endif
 		DE_CORE_VERIFY(glfwInit(), "Failed to initialize GLFW library.");
 
 		glfwSetErrorCallback(GLFWErrorCallback);
 
 		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 		glfwWindowHint(GLFW_RESIZABLE, m_Params.Resizable ? GLFW_TRUE : GLFW_FALSE);
+#ifdef DE_PLATFORM_MACOS
+		// The engine sizes viewports, UI and mouse input in window units, which a Retina framebuffer
+		// would make half its pixel size: macOS scales the window up instead.
+		glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, GLFW_FALSE);
+#endif
 
 		m_WindowedWidth = m_Params.Width;
 		m_WindowedHeight = m_Params.Height;

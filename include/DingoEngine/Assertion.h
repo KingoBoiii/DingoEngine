@@ -9,9 +9,9 @@
 #if defined(DE_PLATFORM_WINDOWS)
 /// Breaks into the debugger (__debugbreak) on Windows.
 #define DE_DEBUG_BREAK __debugbreak()
-#elif defined(DE_PLATFORM_LINUX)
+#elif defined(DE_PLATFORM_LINUX) || defined(DE_PLATFORM_MACOS)
 #include <csignal>
-/// Raises SIGTRAP on Linux: a debugger stops there, and without one the process dies.
+/// Raises SIGTRAP on Linux and macOS: a debugger stops there, and without one the process dies.
 #define DE_DEBUG_BREAK std::raise(SIGTRAP)
 #else
 #include <cstdlib>

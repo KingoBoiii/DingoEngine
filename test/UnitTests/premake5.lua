@@ -32,6 +32,9 @@ project "Dingo-UnitTests"
     filter "system:linux"
         defines { "DE_PLATFORM_LINUX" }
 
+    filter "system:macosx"
+        defines { "DE_PLATFORM_MACOS" }
+
     filter "configurations:Debug or configurations:Debug-ASan"
         symbols "On"
         defines { "DE_DEBUG" }

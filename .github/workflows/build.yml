@@ -27,6 +27,9 @@ jobs:
   linux:
     uses: ./.github/workflows/build-linux.yml
 
+  macos:
+    uses: ./.github/workflows/build-macos.yml
+
   # A smoke-tested configuration whose build failed has no executables: its smoke job fails at the download.
   smoke-windows:
     needs: windows

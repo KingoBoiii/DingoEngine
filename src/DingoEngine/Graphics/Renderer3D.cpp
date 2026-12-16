@@ -29,7 +29,11 @@
 #include <array>
 #include <cstring>
 #include <type_traits>
-#include <xmmintrin.h>
+
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_IX86)
+	#include <xmmintrin.h>
+	#define DE_RENDERER3D_SSE 1
+#endif
 
 namespace
 {
@@ -95,6 +99,7 @@ namespace
 			return local;
 
 		const glm::vec3 reach = glm::max(glm::abs(local.Min), glm::abs(local.Max));
+#ifdef DE_RENDERER3D_SSE
 		const __m128 sign = _mm_set1_ps(-0.0f);
 		const __m128 translation = _mm_loadu_ps(&transform[3][0]);
 		__m128 low = translation;
@@ -121,6 +126,18 @@ namespace
 		_mm_store_ps(lows, low);
 		_mm_store_ps(highs, high);
 		return Dingo::AABB(glm::vec3(lows[0], lows[1], lows[2]), glm::vec3(highs[0], highs[1], highs[2]));
+#else
+		Dingo::AABB placed = local.Transformed(transform);
+		glm::vec3 magnitude = glm::abs(glm::vec3(transform[3]));
+		for (int column = 0; column < 3; ++column)
+			magnitude += glm::abs(glm::vec3(transform[column])) * reach[column];
+		if (!glm::any(glm::greaterThan(placed.Min, placed.Max)))
+		{
+			const glm::vec3 pad = magnitude * 1e-5f;
+			placed = Dingo::AABB(placed.Min - pad, placed.Max + pad);
+		}
+		return placed;
+#endif
 	}
 
 	// Wholly behind the plane, by more than the GPU's own rounding of the same test could undo:
@@ -158,6 +175,7 @@ namespace
 
 	// BoxOutsideSides with the four sides in the lanes of one register, each lane in BoxBehindPlane's
 	// arithmetic and order, so both cull the same boxes.
+#ifdef DE_RENDERER3D_SSE
 	class SidePlanes
 	{
 	public:
@@ -192,6 +210,20 @@ namespace
 	private:
 		__m128 m_X, m_Y, m_Z, m_W, m_AbsW;
 	};
+#else
+	class SidePlanes
+	{
+	public:
+		explicit SidePlanes(const std::array<glm::vec4, Dingo::Frustum::PlaneCount>& planes)
+			: m_Planes(planes)
+		{}
+
+		bool BoxOutside(const Dingo::AABB& box) const { return BoxOutsideSides(m_Planes, box); }
+
+	private:
+		std::array<glm::vec4, Dingo::Frustum::PlaneCount> m_Planes;
+	};
+#endif
 
 	bool BoxInside(const Dingo::AABB& box, const glm::vec3& low, const glm::vec3& high)
 	{

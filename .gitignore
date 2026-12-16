@@ -62,6 +62,10 @@ Intermediates/
 
 !Vendor/**
 
+# assimp built from source on macOS (scripts/build-macos-toolchain.sh). After the line above: macOS
+# matches paths without regard to case, so !Vendor/** would re-include it.
+/vendor/assimp/lib/macosx-arm64/
+
 # The DingoNet package and the zip cache, from scripts/fetch-dingonet.ps1 / .sh
 /vendor/DingoNet/
 # The Steamworks SDK the owner places for useDingoNetworking{ steam = true } (never redistributed)

@@ -127,11 +127,16 @@ workspace "DingoEngine"
             defines { "_DISABLE_STRING_ANNOTATION", "_DISABLE_VECTOR_ANNOTATION" }
 
         -- GCC has no /INFERASANLIBS: the ASan runtime only links in through the flag.
-        filter { "system:linux", "configurations:Debug-ASan" }
+        filter { "system:linux or macosx", "configurations:Debug-ASan" }
             linkoptions { "-fsanitize=address" }
 
 	    filter "system:windows"
 		    buildoptions { "/EHsc", "/Zc:preprocessor", "/Zc:__cplusplus" }
+
+    -- After the "language:" filter above, which sets x86_64 on every platform.
+    filter "system:macosx"
+        architecture "ARM64"
+    filter {}
 
 outputdir = "%{cfg.buildcfg}-%{cfg.system}-%{cfg.architecture}"
 
@@ -160,8 +165,8 @@ BundledVendorLibs = table.concat({
 
 SentryVendorLib = '"$(ProjectDir)build/bin/' .. outputdir .. '/sentry/sentry.lib"'
 
--- The same set for the Linux libDingoEngine.a, with the static assimp as well (Windows links
--- assimp's import library and ships its DLLs).
+-- The same set for the Linux and macOS libDingoEngine.a, with the static assimp as well (Windows
+-- links assimp's import library and ships its DLLs).
 local function linuxVendorLib(rel, name)
     return '"' .. path.join(_MAIN_SCRIPT_DIR, "vendor", rel, "bin") .. '/' .. outputdir .. '/' .. name .. '/lib' .. name .. '.a"'
 end
@@ -177,7 +182,7 @@ LinuxBundledVendorLibs = table.concat({
     linuxVendorLib("msdf-atlas-gen/msdfgen/freetype", "freetype"),
     linuxVendorLib("box2d", "box2d"),
     linuxVendorLib("JoltPhysics", "Jolt"),
-    '"' .. path.join(_MAIN_SCRIPT_DIR, "vendor/assimp/lib/linux-x86_64/libassimp.a") .. '"',
+    '"' .. path.join(_MAIN_SCRIPT_DIR, "vendor/assimp/lib", os.istarget("macosx") and "macosx-arm64" or "linux-x86_64", "libassimp.a") .. '"',
 }, " ")
 
 LinuxSentryVendorLib = '"' .. path.join(_MAIN_SCRIPT_DIR, "build/bin") .. '/' .. outputdir .. '/sentry/libsentry.a"'
@@ -214,8 +219,7 @@ function copyAssimpRuntime()
     filter { "system:windows", "configurations:Debug-ASan" }
         postbuildcommands { '{COPY} "$(VCToolsInstallDir)bin\\Hostx64\\x64\\clang_rt.asan_dynamic-x86_64.dll" "%{cfg.targetdir}"' }
 
-    filter { "system:linux", "kind:ConsoleApp or WindowedApp" }
-        linkgroups "On"
+    filter { "system:linux or macosx", "kind:ConsoleApp or WindowedApp" }
         libdirs { "%{LibraryDir.vulkan}", "%{LibraryDir.assimp}" }
         links {
             "DingoEngine", "spdlog", "GLFW", "NVRHI", "NVRHI-Vulkan", "ImGui",
@@ -224,7 +228,14 @@ function copyAssimpRuntime()
             "assimp", "z", "dl", "pthread"
         }
 
-    filter { "system:linux", "kind:ConsoleApp or WindowedApp", CrashReportingConfigs }
+    filter { "system:linux", "kind:ConsoleApp or WindowedApp" }
+        linkgroups "On"
+
+    -- GLFW's Cocoa backend. The Vulkan loader is opened at run time, as on the other platforms.
+    filter { "system:macosx", "kind:ConsoleApp or WindowedApp" }
+        links { "Cocoa.framework", "IOKit.framework", "QuartzCore.framework", "CoreFoundation.framework" }
+
+    filter { "system:linux or macosx", "kind:ConsoleApp or WindowedApp", CrashReportingConfigs }
         links { "sentry", "curl" }
 
     filter {}
@@ -360,7 +371,7 @@ function distributionSymbols()
         linkoptions { "/PDBALTPATH:%_PDB%" }
 
     if _OPTIONS["keep-symbols"] then
-        filter { "system:linux", "configurations:Release or configurations:Distribution" }
+        filter { "system:linux or macosx", "configurations:Release or configurations:Distribution" }
             symbols "On"
     end
 
@@ -573,10 +584,10 @@ Library["SPIRV_Cross_Release"] = "%{LibraryDir.vulkan}/spirv-cross-core.lib"
 Library["SPIRV_Cross_GLSL_Release"] = "%{LibraryDir.vulkan}/spirv-cross-glsl.lib"
 Library["SPIRV_Cross_HLSL_Release"] = "%{LibraryDir.vulkan}/spirv-cross-hlsl.lib"
 
--- The Linux SDK has no debug-suffixed libraries, and vendor/assimp only holds Windows
--- binaries: Linux links a static assimp built into vendor/assimp/lib/linux-x86_64.
-if os.istarget("linux") then
-    LibraryDir['assimp'] = "%{wks.location}/vendor/assimp/lib/linux-x86_64"
+-- The Linux and macOS SDKs have no debug-suffixed libraries, and vendor/assimp only holds Windows
+-- binaries: Linux and macOS link a static assimp built into vendor/assimp/lib/<system>-<arch>.
+if os.istarget("linux") or os.istarget("macosx") then
+    LibraryDir['assimp'] = "%{wks.location}/vendor/assimp/lib/" .. (os.istarget("macosx") and "macosx-arm64" or "linux-x86_64")
     Library['assimp_Debug']   = "assimp"
     Library['assimp_Release'] = "assimp"
     for _, cfg in ipairs({ "Debug", "Release" }) do
@@ -617,11 +628,29 @@ group "Dependencies"
 	project "GLFW"
 		filter "system:linux"
 			files { "vendor/glfw/src/posix_module.c", "vendor/glfw/src/posix_poll.c" }
+		filter "system:macosx"
+			files {
+				"vendor/glfw/src/cocoa_init.m",
+				"vendor/glfw/src/cocoa_joystick.m",
+				"vendor/glfw/src/cocoa_monitor.m",
+				"vendor/glfw/src/cocoa_window.m",
+				"vendor/glfw/src/cocoa_time.c",
+				"vendor/glfw/src/posix_module.c",
+				"vendor/glfw/src/posix_thread.c",
+				"vendor/glfw/src/nsgl_context.m",
+				"vendor/glfw/src/egl_context.c",
+				"vendor/glfw/src/osmesa_context.c"
+			}
+			defines { "_GLFW_COCOA" }
 		filter {}
 
 	project "NVRHI-Vulkan"
-		filter "system:linux"
+		filter "system:linux or macosx"
 			includedirs { "%{VULKAN_SDK}/include" }
+		filter "system:macosx"
+			-- As NVRHI's own Linux filter does: some of its sources use std::string without <string>.
+			excludes { "vendor/nvrhi/rtxmu/src/D3D12**.cpp", "vendor/nvrhi/src/common/dxgi-format.cpp" }
+			buildoptions { "-include string" }
 		filter {}
 
 	-- NVRHI builds Release at "Speed"; Distribution matches it rather than the workspace's "On".
@@ -790,15 +819,20 @@ group "Engine"
 
 		filter "system:linux"
 			defines { "DE_PLATFORM_LINUX" }
+
+		filter "system:macosx"
+			defines { "DE_PLATFORM_MACOS" }
+
+		filter "system:linux or macosx"
 			removefiles { "src/DingoEngine/Graphics/NVRHI/DirectX11/**", "src/DingoEngine/Graphics/NVRHI/DirectX12/**" }
 
 			-- The distributable libDingoEngine.a under build/dist, like Windows' DingoEngine.lib.
 			-- Consumers add only the Vulkan SDK's shaderc and SPIRV-Cross, zlib, dl and pthread, plus
 			-- curl where crash reporting is compiled in.
-		filter { "system:linux", CrashReportingConfigs }
+		filter { "system:linux or macosx", CrashReportingConfigs }
 			postbuildcommands { mergeLinuxEngineLib(LinuxBundledVendorLibs .. " " .. LinuxSentryVendorLib) }
 		if not _OPTIONS["crash-reporting"] then
-			filter { "system:linux", "configurations:Debug or configurations:Debug-ASan" }
+			filter { "system:linux or macosx", "configurations:Debug or configurations:Debug-ASan" }
 				postbuildcommands { mergeLinuxEngineLib(LinuxBundledVendorLibs) }
 		end
 
